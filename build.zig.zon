@@ -1,36 +1,36 @@
 .{
     .name = .oxc_parser_zig,
-    .version = "0.161.0",
+    .version = "0.161.0-patch1",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xa7e1cdeee655935c,
     .dependencies = .{
         .oxc_parser_x86_64_linux = .{
-            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0/oxc_parser-x86_64-linux.tar.gz",
+            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0-patch1/oxc_parser-x86_64-linux.tar.gz",
             .hash = "N-V-__8AACCDGgDwSJgs_aSRDu5lfI_N9rHmRcK2ga5ZPDOe",
             .lazy = true,
         },
         .oxc_parser_aarch64_linux = .{
-            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0/oxc_parser-aarch64-linux.tar.gz",
+            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0-patch1/oxc_parser-aarch64-linux.tar.gz",
             .hash = "N-V-__8AAPAPFwBRnhOqKEp8lenK399usoBfEAgFOLlQS2tT",
             .lazy = true,
         },
         .oxc_parser_x86_64_macos = .{
-            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0/oxc_parser-x86_64-macos.tar.gz",
+            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0-patch1/oxc_parser-x86_64-macos.tar.gz",
             .hash = "N-V-__8AAIiJEgDFKq9ZZmwtOE-t9qAHUDmTig8fY49zXsLd",
             .lazy = true,
         },
         .oxc_parser_aarch64_macos = .{
-            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0/oxc_parser-aarch64-macos.tar.gz",
+            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0-patch1/oxc_parser-aarch64-macos.tar.gz",
             .hash = "N-V-__8AAJgTEQC3uYbGpkL18S8xRHgwIWmYuc8mAs4S44jN",
             .lazy = true,
         },
         .oxc_parser_x86_64_windows = .{
-            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0/oxc_parser-x86_64-windows.tar.gz",
+            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0-patch1/oxc_parser-x86_64-windows.tar.gz",
             .hash = "N-V-__8AAICXGABlM54KJ6ID7P7U0YBQz2hDtuczLt6KmbVX",
             .lazy = true,
         },
         .oxc_parser_aarch64_windows = .{
-            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0/oxc_parser-aarch64-windows.tar.gz",
+            .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0-patch1/oxc_parser-aarch64-windows.tar.gz",
             .hash = "N-V-__8AAIirFQDUCwWScEOfDurZECAmY1fjgkZRC6RGp8Hz",
             .lazy = true,
         },
