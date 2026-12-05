@@ -1,0 +1,9 @@
+[package]
+name = "gen_zig_ast"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+syn = { version = "2", features = ["full", "parsing"] }
+proc-macro2 = "1"
+quote = "1"

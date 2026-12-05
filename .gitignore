@@ -2,3 +2,6 @@
 .zig-cache
 zig-pkg
 zig-out
+rslib/target
+rslib/gen_zig_ast/target
+dist
