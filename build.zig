@@ -3,7 +3,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const local_lib = b.option(bool, "local_lib", "Use locally built rslib/target/liboxc_parser_bare.a instead of lazy release binaries") orelse false;
+    const local_lib = b.option(bool, "local_lib", "Use locally built rslib/target/liboxc_*_bare.a instead of lazy release binaries") orelse false;
 
     const oxc_mod = b.addModule("oxc", .{
         .root_source_file = b.path("src/oxc.zig"),
@@ -12,30 +12,47 @@ pub fn build(b: *std.Build) void {
         .link_libc = false,
     });
 
+    const oxc_semantic_mod = b.addModule("oxc_semantic", .{
+        .root_source_file = b.path("src/semantic.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = false,
+        .imports = &.{
+            .{ .name = "oxc", .module = oxc_mod },
+        },
+    });
+
     if (local_lib) {
         oxc_mod.addObjectFile(b.path("rslib/target/liboxc_parser_bare.a"));
+        oxc_semantic_mod.addObjectFile(b.path("rslib/target/liboxc_semantic_bare.a"));
     } else {
-        const dep_name = switch (target.result.os.tag) {
+        const suffix = switch (target.result.os.tag) {
             .linux => switch (target.result.cpu.arch) {
-                .x86_64 => "oxc_parser_x86_64_linux",
-                .aarch64 => "oxc_parser_aarch64_linux",
+                .x86_64 => "x86_64_linux",
+                .aarch64 => "aarch64_linux",
                 else => @panic("unsupported linux architecture"),
             },
             .macos => switch (target.result.cpu.arch) {
-                .x86_64 => "oxc_parser_x86_64_macos",
-                .aarch64 => "oxc_parser_aarch64_macos",
+                .x86_64 => "x86_64_macos",
+                .aarch64 => "aarch64_macos",
                 else => @panic("unsupported macos architecture"),
             },
             .windows => switch (target.result.cpu.arch) {
-                .x86_64 => "oxc_parser_x86_64_windows",
-                .aarch64 => "oxc_parser_aarch64_windows",
+                .x86_64 => "x86_64_windows",
+                .aarch64 => "aarch64_windows",
                 else => @panic("unsupported windows architecture"),
             },
             else => @panic("unsupported target OS"),
         };
 
-        if (b.lazyDependency(dep_name, .{})) |dep| {
+        const parser_dep_name = b.fmt("oxc_parser_{s}", .{suffix});
+        if (b.lazyDependency(parser_dep_name, .{})) |dep| {
             oxc_mod.addObjectFile(dep.path("liboxc_parser.a"));
+        }
+
+        const semantic_dep_name = b.fmt("oxc_semantic_{s}", .{suffix});
+        if (b.lazyDependency(semantic_dep_name, .{})) |dep| {
+            oxc_semantic_mod.addObjectFile(dep.path("liboxc_semantic.a"));
         }
     }
 
@@ -48,6 +65,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = false,
             .imports = &.{
                 .{ .name = "oxc", .module = oxc_mod },
+                .{ .name = "oxc_semantic", .module = oxc_semantic_mod },
             },
         }),
     });
@@ -66,6 +84,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = false,
             .imports = &.{
                 .{ .name = "oxc", .module = oxc_mod },
+                .{ .name = "oxc_semantic", .module = oxc_semantic_mod },
             },
         }),
     });

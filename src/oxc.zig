@@ -43,6 +43,8 @@ pub const Options = struct {
     allow_return_outside_function: bool = false,
     preserve_parens: bool = true,
     allow_v8_intrinsics: bool = false,
+    /// Enable if you plan to pass the result to `oxc_semantic.analyze`.
+    enable_ident_hashes: bool = false,
 };
 
 pub const Severity = enum(u8) {
@@ -64,20 +66,57 @@ pub const Diagnostic = extern struct {
     severity: Severity,
 };
 
+pub const ModuleRecord = extern struct {
+    has_module_syntax: bool,
+    import_entries: ast.Vec(ast.ImportEntry),
+    local_export_entries: ast.Vec(ast.ExportEntry),
+    indirect_export_entries: ast.Vec(ast.ExportEntry),
+    star_export_entries: ast.Vec(ast.ExportEntry),
+    dynamic_imports: ast.Vec(ast.DynamicImport),
+    import_metas: ast.Vec(ast.Span),
+};
+
+pub const FfiParseResult = extern struct {
+    allocator: ?*anyopaque,
+    program: *const ast.Program,
+    module_record: *const ModuleRecord,
+    diagnostics_ptr: ?[*]const Diagnostic,
+    diagnostics_len: usize,
+    fatal_error: bool,
+    is_flow_language: bool,
+};
+
 pub const ParseResult = struct {
     program: *const ast.Program,
+    module_record: *const ModuleRecord,
     diagnostics: []const Diagnostic,
     fatal_error: bool,
     is_flow_language: bool,
 
     allocator: std.mem.Allocator,
-    raw_arena: ?*anyopaque,
+    raw: FfiParseResult,
 
     pub fn deinit(self: *ParseResult) void {
+        if (self.raw.allocator) |arena| {
+            const prev = setTlsAllocator(self.allocator);
+            defer restoreTlsAllocator(prev);
+            oxc_free(arena);
+            self.raw.allocator = null;
+        }
+    }
+};
+
+pub const ExpressionResult = struct {
+    expression: ?*const ast.Expression,
+    diagnostics: []const Diagnostic,
+
+    allocator: std.mem.Allocator,
+    raw_arena: ?*anyopaque,
+
+    pub fn deinit(self: *ExpressionResult) void {
         if (self.raw_arena) |arena| {
-            const prev = tls_allocator;
-            tls_allocator = self.allocator;
-            defer tls_allocator = prev;
+            const prev = setTlsAllocator(self.allocator);
+            defer restoreTlsAllocator(prev);
             oxc_free(arena);
             self.raw_arena = null;
         }
@@ -85,20 +124,10 @@ pub const ParseResult = struct {
 };
 
 pub fn parse(allocator: std.mem.Allocator, source: []const u8, options: Options) ParseResult {
-    const prev = tls_allocator;
-    tls_allocator = allocator;
-    defer tls_allocator = prev;
+    const prev = setTlsAllocator(allocator);
+    defer restoreTlsAllocator(prev);
 
-    const ffi_opts: FfiParseOptions = .{
-        .language = @backingInt(options.source_type.language),
-        .module_kind = @backingInt(options.source_type.module_kind),
-        .variant = @backingInt(options.source_type.variant),
-        .parse_regular_expression = options.parse_regular_expression,
-        .allow_return_outside_function = options.allow_return_outside_function,
-        .preserve_parens = options.preserve_parens,
-        .allow_v8_intrinsics = options.allow_v8_intrinsics,
-    };
-
+    const ffi_opts = toFfiOptions(options);
     const raw = oxc_parse(source.ptr, source.len, &ffi_opts);
     const diagnostics: []const Diagnostic = if (raw.diagnostics_len == 0)
         &.{}
@@ -107,17 +136,47 @@ pub fn parse(allocator: std.mem.Allocator, source: []const u8, options: Options)
 
     return .{
         .program = raw.program,
+        .module_record = raw.module_record,
         .diagnostics = diagnostics,
         .fatal_error = raw.fatal_error,
         .is_flow_language = raw.is_flow_language,
+        .allocator = allocator,
+        .raw = raw,
+    };
+}
+
+pub fn parseExpression(allocator: std.mem.Allocator, source: []const u8, options: Options) ExpressionResult {
+    const prev = setTlsAllocator(allocator);
+    defer restoreTlsAllocator(prev);
+
+    const ffi_opts = toFfiOptions(options);
+    const raw = oxc_parse_expression(source.ptr, source.len, &ffi_opts);
+    const diagnostics: []const Diagnostic = if (raw.diagnostics_len == 0)
+        &.{}
+    else
+        raw.diagnostics_ptr.?[0..raw.diagnostics_len];
+
+    return .{
+        .expression = if (raw.ok) raw.expression else null,
+        .diagnostics = diagnostics,
         .allocator = allocator,
         .raw_arena = raw.allocator,
     };
 }
 
-// --- FFI & Zig allocator bridge ---
+// --- Internal TLS allocator helpers (shared with oxc_semantic) ---
 
 threadlocal var tls_allocator: ?std.mem.Allocator = null;
+
+pub fn setTlsAllocator(alloc: std.mem.Allocator) ?std.mem.Allocator {
+    const prev = tls_allocator;
+    tls_allocator = alloc;
+    return prev;
+}
+
+pub fn restoreTlsAllocator(prev: ?std.mem.Allocator) void {
+    tls_allocator = prev;
+}
 
 const FfiParseOptions = extern struct {
     language: u8,
@@ -127,18 +186,32 @@ const FfiParseOptions = extern struct {
     allow_return_outside_function: bool,
     preserve_parens: bool,
     allow_v8_intrinsics: bool,
+    enable_ident_hashes: bool,
 };
 
-const FfiParseResult = extern struct {
+const FfiExpressionResult = extern struct {
     allocator: ?*anyopaque,
-    program: *const ast.Program,
+    expression: ?*const ast.Expression,
     diagnostics_ptr: ?[*]const Diagnostic,
     diagnostics_len: usize,
-    fatal_error: bool,
-    is_flow_language: bool,
+    ok: bool,
 };
 
+fn toFfiOptions(options: Options) FfiParseOptions {
+    return .{
+        .language = @backingInt(options.source_type.language),
+        .module_kind = @backingInt(options.source_type.module_kind),
+        .variant = @backingInt(options.source_type.variant),
+        .parse_regular_expression = options.parse_regular_expression,
+        .allow_return_outside_function = options.allow_return_outside_function,
+        .preserve_parens = options.preserve_parens,
+        .allow_v8_intrinsics = options.allow_v8_intrinsics,
+        .enable_ident_hashes = options.enable_ident_hashes,
+    };
+}
+
 extern fn oxc_parse(source_ptr: [*]const u8, source_len: usize, options: *const FfiParseOptions) callconv(.c) FfiParseResult;
+extern fn oxc_parse_expression(source_ptr: [*]const u8, source_len: usize, options: *const FfiParseOptions) callconv(.c) FfiExpressionResult;
 extern fn oxc_free(allocator: ?*anyopaque) callconv(.c) void;
 
 export fn oxc_zig_alloc(size: usize, align_bytes: usize) callconv(.c) ?[*]u8 {

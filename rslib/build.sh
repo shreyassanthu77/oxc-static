@@ -24,12 +24,79 @@ rust_triple_for() {
     esac
 }
 
+package_crate() {
+    local crate_name="$1"    # "oxc_parser_zig" or "oxc_semantic_zig"
+    local pkg_prefix="$2"    # "oxc_parser" or "oxc_semantic"
+    local header_file="$3"   # "oxc_parser.h" or "oxc_semantic.h"
+    local zig_target="$4"
+    local rust_triple="$5"
+    shift 5
+    local exports=("$@")
+
+    local out_dir="target/${rust_triple}/release"
+    local raw_archive
+    if [[ "$zig_target" == *-windows ]]; then
+        raw_archive="${out_dir}/${crate_name}.lib"
+    else
+        raw_archive="${out_dir}/lib${crate_name}.a"
+    fi
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+
+    local obj
+    obj="$(llvm-ar t "${raw_archive}" | grep "^${crate_name}")"
+    (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
+
+    local final_obj="${tmp_dir}/${pkg_prefix}.o"
+    local objcopy_args=()
+    local lld_args=()
+    for sym in "${exports[@]}"; do
+        if [[ "$zig_target" == *-macos ]]; then
+            objcopy_args+=(--keep-global-symbol="_${sym}")
+        else
+            objcopy_args+=(--keep-global-symbol="${sym}")
+            lld_args+=(-u "${sym}")
+        fi
+    done
+
+    case "$zig_target" in
+        *-linux)
+            llvm-objcopy "${objcopy_args[@]}" "${tmp_dir}/${obj}" "${tmp_dir}/localized.o"
+            ld.lld -r --gc-sections "${lld_args[@]}" -o "${final_obj}" "${tmp_dir}/localized.o"
+            llvm-strip --strip-unneeded "${final_obj}"
+            ;;
+        *-macos)
+            llvm-objcopy "${objcopy_args[@]}" "${tmp_dir}/${obj}" "${final_obj}"
+            ;;
+        *-windows)
+            cp "${tmp_dir}/${obj}" "${final_obj}"
+            ;;
+    esac
+
+    mkdir -p ../dist "${tmp_dir}/pkg"
+    llvm-ar rcs "${tmp_dir}/pkg/lib${pkg_prefix}.a" "${final_obj}"
+    cp ../LICENSE ../THIRD_PARTY_LICENSES "${tmp_dir}/pkg/"
+    if [[ -f "../include/${header_file}" ]]; then
+        cp "../include/${header_file}" "${tmp_dir}/pkg/"
+    fi
+
+    local tarball="../dist/${pkg_prefix}-${zig_target}.tar.gz"
+    tar -czf "${tarball}" -C "${tmp_dir}/pkg" .
+    echo "    Packaged ${tarball} ($(du -h "${tarball}" | cut -f1))"
+
+    if [[ "$zig_target" == "x86_64-linux" ]]; then
+        cp "${tmp_dir}/pkg/lib${pkg_prefix}.a" "target/lib${pkg_prefix}_bare.a"
+    fi
+    rm -rf "${tmp_dir}"
+}
+
 build_one() {
     local zig_target="$1"
     local rust_triple
     rust_triple="$(rust_triple_for "$zig_target")"
 
-    echo "==> Building ${zig_target} (${rust_triple})"
+    echo "==> Building oxc_parser + oxc_semantic for ${zig_target} (${rust_triple})"
 
     local rustflags="-Zunstable-options -Cpanic=immediate-abort"
     if [[ "$zig_target" == x86_64-* ]]; then
@@ -41,65 +108,14 @@ build_one() {
 
     RUSTFLAGS="${rustflags}" \
         cargo +nightly build --release \
+        -p oxc_parser_zig -p oxc_semantic_zig \
         -Z build-std=std,panic_abort \
         --target "${rust_triple}"
 
-    local out_dir="target/${rust_triple}/release"
-    local raw_archive
-    if [[ "$zig_target" == *-windows ]]; then
-        raw_archive="${out_dir}/oxc_parser_zig.lib"
-    else
-        raw_archive="${out_dir}/liboxc_parser_zig.a"
-    fi
-
-    local tmp_dir
-    tmp_dir="$(mktemp -d)"
-    trap 'rm -rf "${tmp_dir}"' RETURN
-
-    local obj
-    obj="$(llvm-ar t "${raw_archive}" | grep '^oxc_parser_zig')"
-
-    local final_obj="${tmp_dir}/oxc_parser.o"
-    case "$zig_target" in
-        *-linux)
-            (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
-            llvm-objcopy \
-                --keep-global-symbol=oxc_parse \
-                --keep-global-symbol=oxc_free \
-                "${tmp_dir}/${obj}" "${tmp_dir}/localized.o"
-            ld.lld -r --gc-sections \
-                -u oxc_parse -u oxc_free \
-                -o "${final_obj}" "${tmp_dir}/localized.o"
-            llvm-strip --strip-unneeded "${final_obj}"
-            ;;
-        *-macos)
-            (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
-            llvm-objcopy \
-                --keep-global-symbol=_oxc_parse \
-                --keep-global-symbol=_oxc_free \
-                "${tmp_dir}/${obj}" "${final_obj}"
-            ;;
-        *-windows)
-            (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
-            cp "${tmp_dir}/${obj}" "${final_obj}"
-            ;;
-    esac
-
-    mkdir -p ../dist "${tmp_dir}/pkg"
-    llvm-ar rcs "${tmp_dir}/pkg/liboxc_parser.a" "${final_obj}"
-    cp ../LICENSE ../THIRD_PARTY_LICENSES "${tmp_dir}/pkg/"
-    if [[ -f ../include/oxc_parser.h ]]; then
-        cp ../include/oxc_parser.h "${tmp_dir}/pkg/"
-    fi
-
-    local tarball="../dist/oxc_parser-${zig_target}.tar.gz"
-    tar -czf "${tarball}" -C "${tmp_dir}/pkg" .
-    echo "    Packaged ${tarball} ($(du -h "${tarball}" | cut -f1))"
-
-    # Also copy host linux archive to target/liboxc_parser_bare.a for local dev
-    if [[ "$zig_target" == "x86_64-linux" ]]; then
-        cp "${tmp_dir}/pkg/liboxc_parser.a" target/liboxc_parser_bare.a
-    fi
+    package_crate "oxc_parser_zig" "oxc_parser" "oxc_parser.h" "$zig_target" "$rust_triple" \
+        oxc_parse oxc_parse_expression oxc_free
+    package_crate "oxc_semantic_zig" "oxc_semantic" "oxc_semantic.h" "$zig_target" "$rust_triple" \
+        oxc_semantic_analyze
 }
 
 if [[ "${1:-}" == "--all" ]]; then

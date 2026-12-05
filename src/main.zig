@@ -1,5 +1,6 @@
 const std = @import("std");
 const oxc = @import("oxc");
+const oxc_semantic = @import("oxc_semantic");
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -145,4 +146,59 @@ test "parse syntax error returns diagnostics" {
 
     try std.testing.expect(res.diagnostics.len > 0);
     try std.testing.expect(res.diagnostics[0].message.slice().len > 0);
+}
+
+test "parseExpression parses a single expression" {
+    var res = oxc.parseExpression(std.testing.allocator, "1 + 2 * 3", .{ .source_type = .ts });
+    defer res.deinit();
+
+    try std.testing.expectEqual(@as(usize, 0), res.diagnostics.len);
+    const expr = res.expression.?;
+    try std.testing.expectEqual(oxc.ast.Expression.Tag.binary_expression, expr.tag);
+}
+
+test "module_record exposes imports and exports" {
+    const source =
+        \\import { foo } from "./foo";
+        \\export const bar = foo;
+    ;
+    var res = oxc.parse(std.testing.allocator, source, .{ .source_type = .ts });
+    defer res.deinit();
+
+    try std.testing.expect(res.module_record.has_module_syntax);
+    try std.testing.expectEqual(@as(usize, 1), res.module_record.import_entries.slice().len);
+    try std.testing.expectEqual(@as(usize, 1), res.module_record.local_export_entries.slice().len);
+}
+
+test "oxc_semantic resolves symbols, scopes, references, and early syntax errors" {
+    const source =
+        \\const x = 1;
+        \\function add(y: number) { return x + y; }
+        \\add(2);
+    ;
+    var parsed = oxc.parse(std.testing.allocator, source, .{
+        .source_type = .ts,
+        .enable_ident_hashes = true,
+    });
+    defer parsed.deinit();
+
+    const sem = oxc_semantic.analyze(&parsed, .{ .check_syntax_error = true });
+    try std.testing.expectEqual(@as(usize, 0), sem.diagnostics.len);
+    try std.testing.expect(sem.scopes.len >= 2);
+    try std.testing.expectEqual(@as(usize, 3), sem.symbols.len); // x, add, y
+    try std.testing.expectEqualStrings("x", sem.symbols[0].name.slice());
+    try std.testing.expect(sem.references.len >= 3); // x, y, add
+    // Root scope has no parent
+    try std.testing.expect(sem.scopes[0].parent_id.get() == null);
+    // AST node scope_id was populated in-place
+    try std.testing.expect(parsed.program.scope_id.get() != null);
+
+    // Duplicate `let` binding should be caught by semantic early-error check
+    var bad = oxc.parse(std.testing.allocator, "let a = 1; let a = 2;", .{
+        .source_type = .mjs,
+        .enable_ident_hashes = true,
+    });
+    defer bad.deinit();
+    const bad_sem = oxc_semantic.analyze(&bad, .{ .check_syntax_error = true });
+    try std.testing.expect(bad_sem.diagnostics.len > 0);
 }

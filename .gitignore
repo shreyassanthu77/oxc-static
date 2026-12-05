@@ -3,5 +3,6 @@
 zig-pkg
 zig-out
 rslib/target
+rslib/semantic/target
 rslib/gen_zig_ast/target
 dist

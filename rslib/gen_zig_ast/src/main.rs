@@ -748,9 +748,10 @@ pub fn OptVec(comptime T: type) type {
 pub const OptId = extern struct {
     raw: u32,
 
+    /// Decodes Rust `Option<NonMaxU32>` (`0` = null, otherwise `raw ^ u32::MAX`).
     pub fn get(self: OptId) ?u32 {
-        if (self.raw == std.math.maxInt(u32)) return null;
-        return self.raw;
+        if (self.raw == 0) return null;
+        return self.raw ^ std.math.maxInt(u32);
     }
 };
 
@@ -1539,6 +1540,7 @@ typedef struct OxcParseOptions {
     bool allow_return_outside_function;
     bool preserve_parens;
     bool allow_v8_intrinsics;
+    bool enable_ident_hashes;
 } OxcParseOptions;
 
 typedef uint8_t OxcSeverity;
@@ -1559,14 +1561,33 @@ typedef struct OxcDiagnostic {
     OxcSeverity severity;
 } OxcDiagnostic;
 
+typedef struct OxcModuleRecord {
+    bool has_module_syntax;
+    struct { const OxcImportEntry *ptr; uint32_t len; uint32_t cap; const void *alloc; } import_entries;
+    struct { const OxcExportEntry *ptr; uint32_t len; uint32_t cap; const void *alloc; } local_export_entries;
+    struct { const OxcExportEntry *ptr; uint32_t len; uint32_t cap; const void *alloc; } indirect_export_entries;
+    struct { const OxcExportEntry *ptr; uint32_t len; uint32_t cap; const void *alloc; } star_export_entries;
+    struct { const OxcDynamicImport *ptr; uint32_t len; uint32_t cap; const void *alloc; } dynamic_imports;
+    struct { const OxcSpan *ptr; uint32_t len; uint32_t cap; const void *alloc; } import_metas;
+} OxcModuleRecord;
+
 typedef struct OxcParseResult {
     void *allocator;
     const OxcProgram *program;
+    const OxcModuleRecord *module_record;
     const OxcDiagnostic *diagnostics_ptr;
     size_t diagnostics_len;
     bool fatal_error;
     bool is_flow_language;
 } OxcParseResult;
+
+typedef struct OxcExpressionResult {
+    void *allocator;
+    const OxcExpression *expression;
+    const OxcDiagnostic *diagnostics_ptr;
+    size_t diagnostics_len;
+    bool ok;
+} OxcExpressionResult;
 
 /* Allocator hooks that the host program must provide (or define OXC_PARSER_DEFAULT_ALLOCATOR in one .c file). */
 extern void *oxc_zig_alloc(size_t size, size_t align);
@@ -1574,6 +1595,7 @@ extern void  oxc_zig_dealloc(void *ptr, size_t size, size_t align);
 extern void *oxc_zig_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 
 extern OxcParseResult oxc_parse(const uint8_t *source_ptr, size_t source_len, const OxcParseOptions *options);
+extern OxcExpressionResult oxc_parse_expression(const uint8_t *source_ptr, size_t source_len, const OxcParseOptions *options);
 extern void oxc_free(void *allocator);
 
 #ifdef OXC_PARSER_DEFAULT_ALLOCATOR

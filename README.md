@@ -1,10 +1,10 @@
 # oxc-parser-zig
 
-Zero-dependency (no libc, no `libm`, no I/O, no `malloc`), zero-copy [`oxc_parser`](https://github.com/oxc-project/oxc) static library and bindings for **Zig** (0.17+) and **C / C++** (C11+).
+Zero-dependency (no libc, no `libm`, no I/O, no `malloc`), zero-copy [`oxc_parser`](https://github.com/oxc-project/oxc) + optional `oxc_semantic` static libraries and bindings for **Zig** (0.17+) and **C / C++** (C11+).
 
 - All allocations are routed through your allocator (`std.mem.Allocator` in Zig, or 3 allocator hooks in C).
 - AST nodes are read directly out of Oxc's arena via `#[repr(C)]` structs (comptime/`_Static_assert` layout-checked against `oxc_ast`).
-- Prebuilt bare static archives are shipped per target (`x86_64`/`aarch64` × `linux`/`macos`/`windows`, ~530 KB compressed) and lazily fetched by Zig.
+- Prebuilt bare static archives are shipped per target (`x86_64`/`aarch64` × `linux`/`macos`/`windows`): `oxc_parser` (~535 KB) and optional `oxc_semantic` (~150 KB), each lazily fetched by Zig only when imported.
 
 ## Zig
 
@@ -20,23 +20,41 @@ const oxc_dep = b.dependency("oxc_parser_zig", .{
     .optimize = optimize,
 });
 exe.root_module.addImport("oxc", oxc_dep.module("oxc"));
+// Optional: only fetches liboxc_semantic.a if imported
+exe.root_module.addImport("oxc_semantic", oxc_dep.module("oxc_semantic"));
 ```
 
 ```zig
 const std = @import("std");
 const oxc = @import("oxc");
+const oxc_semantic = @import("oxc_semantic");
 
 pub fn main(init: std.process.Init) !void {
-    const source = "const x: number = 1 + 2;";
+    const source =
+        \\import { foo } from "./foo";
+        \\const x: number = 1 + 2;
+        \\export const bar = foo(x);
+    ;
 
     var result = oxc.parse(init.gpa, source, .{
         .source_type = .ts, // .mjs, .cjs, .js, .jsx, .ts, .tsx, .d_ts, or .fromPath("app.tsx")
         .parse_regular_expression = true,
+        .enable_ident_hashes = true, // required if calling oxc_semantic.analyze
     });
     defer result.deinit();
 
-    for (result.diagnostics) |diag| {
-        std.log.err("{s}", .{diag.message.slice()});
+    // Parse a single expression:
+    // var expr_res = oxc.parseExpression(init.gpa, "1 + 2 * 3", .{ .source_type = .ts });
+    // defer expr_res.deinit();
+
+    // Static ESM imports/exports:
+    _ = result.module_record.import_entries.slice();
+
+    // Optional semantic analysis (in-place AST IDs + flat scope/symbol/reference tables,
+    // allocated in `result`'s arena and freed by `result.deinit()`):
+    const sem = oxc_semantic.analyze(&result, .{ .check_syntax_error = true });
+    for (sem.symbols) |sym| {
+        std.debug.print("symbol {s} (scope={d})\n", .{ sym.name.slice(), sym.scope_id });
     }
 
     for (result.program.body.slice()) |*stmt| {
@@ -56,9 +74,9 @@ pub fn main(init: std.process.Init) !void {
 
 ## C / C++
 
-Download `oxc_parser-<target>.tar.gz` from [Releases](https://github.com/shreyassanthu77/oxc-parser-zig/releases) — it contains `liboxc_parser.a` and `oxc_parser.h` (no `-lm` or external libs required).
+Download `oxc_parser-<target>.tar.gz` (and optionally `oxc_semantic-<target>.tar.gz`) from [Releases](https://github.com/shreyassanthu77/oxc-parser-zig/releases) — they contain `liboxc_parser.a` + `oxc_parser.h` (and `liboxc_semantic.a` + `oxc_semantic.h`).
 
-Either implement the 3 allocator hooks yourself (`oxc_zig_alloc`, `oxc_zig_dealloc`, `oxc_zig_realloc`), or define `OXC_PARSER_DEFAULT_ALLOCATOR` in **one** `.c` file to use `posix_memalign`/`_aligned_malloc`:
+Either implement the 3 allocator hooks yourself (`oxc_zig_alloc`, `oxc_zig_dealloc`, `oxc_zig_realloc`), or define `OXC_PARSER_DEFAULT_ALLOCATOR` in **one** `.c` file:
 
 ```c
 #define _POSIX_C_SOURCE 200112L
@@ -67,34 +85,27 @@ Either implement the 3 allocator hooks yourself (`oxc_zig_alloc`, `oxc_zig_deall
 
 #define OXC_PARSER_DEFAULT_ALLOCATOR
 #include "oxc_parser.h"
+#include "oxc_semantic.h" /* optional */
 
 int main(void) {
-    const char *src = "const x: number = 1 + 2;";
+    const char *src = "const x: number = 1 + 2; export const y = x;";
     OxcParseOptions opts = {
         .language = OXC_LANGUAGE_TYPE_SCRIPT,
         .module_kind = OXC_MODULE_KIND_MODULE,
         .variant = OXC_LANGUAGE_VARIANT_STANDARD,
         .parse_regular_expression = true,
         .preserve_parens = true,
+        .enable_ident_hashes = true, /* required for oxc_semantic_analyze */
     };
 
     OxcParseResult res = oxc_parse((const uint8_t *)src, strlen(src), &opts);
 
-    for (size_t i = 0; i < res.diagnostics_len; i++) {
-        OxcStr msg = res.diagnostics_ptr[i].message;
-        fprintf(stderr, "error: %.*s\n", (int)msg.len, (const char *)msg.ptr);
-    }
-
-    for (uint32_t i = 0; i < res.program->body.len; i++) {
-        OxcStatement stmt = res.program->body.ptr[i];
-        if (stmt.tag == OXC_STATEMENT_VARIABLE_DECLARATION) {
-            const OxcVariableDeclaration *vd = stmt.payload.variable_declaration;
-            const OxcVariableDeclarator *d = &vd->declarations.ptr[0];
-            if (d->id.tag == OXC_BINDING_PATTERN_BINDING_IDENTIFIER) {
-                OxcIdent id = d->id.payload.binding_identifier->name;
-                printf("var %.*s\n", (int)oxc_ident_len(id), (const char *)id.ptr);
-            }
-        }
+    /* Optional semantic analysis (lives in res.allocator, freed by oxc_free) */
+    OxcSemanticOptions sem_opts = { .check_syntax_error = true };
+    OxcSemanticResult sem = oxc_semantic_analyze(&res, &sem_opts);
+    for (size_t i = 0; i < sem.symbols_len; i++) {
+        OxcStr name = sem.symbols_ptr[i].name;
+        printf("symbol %.*s\n", (int)name.len, (const char *)name.ptr);
     }
 
     oxc_free(res.allocator);
@@ -105,7 +116,11 @@ int main(void) {
 Compile:
 
 ```sh
+# Parser only (no -lm needed):
 cc -std=c11 -O3 main.c liboxc_parser.a -o main
+
+# Parser + semantic:
+cc -std=c11 -O3 main.c liboxc_parser.a liboxc_semantic.a -lm -o main
 ```
 
 For custom / `nostd` allocators, omit `#define OXC_PARSER_DEFAULT_ALLOCATOR` and define:
@@ -119,15 +134,16 @@ void *oxc_zig_realloc(void *ptr, size_t old_size, size_t align, size_t new_size)
 ## Development
 
 ```sh
-# Build local bare static lib (requires Rust nightly + rust-src + llvm/lld)
+# Build local bare static libs (requires Rust nightly + rust-src + llvm/lld)
 ./rslib/build.sh
 
 # Regenerate src/ast.zig, src/ast_layout_test.zig, and include/oxc_parser.h
-cargo run --release --manifest-path rslib/gen_zig_ast/Cargo.toml
+cargo run --release --manifest-path rslib/Cargo.toml -p gen_zig_ast
 
 # Run Zig tests & C11 header layout checks
-zig build test
+zig build test -Dlocal_lib=true
 cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_parser.h
+cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_semantic.h
 ```
 
 ## License

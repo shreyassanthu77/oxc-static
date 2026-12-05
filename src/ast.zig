@@ -98,9 +98,10 @@ pub fn OptVec(comptime T: type) type {
 pub const OptId = extern struct {
     raw: u32,
 
+    /// Decodes Rust `Option<NonMaxU32>` (`0` = null, otherwise `raw ^ u32::MAX`).
     pub fn get(self: OptId) ?u32 {
-        if (self.raw == std.math.maxInt(u32)) return null;
-        return self.raw;
+        if (self.raw == 0) return null;
+        return self.raw ^ std.math.maxInt(u32);
     }
 };
 

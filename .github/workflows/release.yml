@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.161.0)"
+        description: "Release tag (e.g. v0.161.0-patch3)"
         required: true
-        default: "v0.161.0"
+        default: "v0.161.0-patch3"
 
 permissions:
   contents: write
@@ -50,11 +50,13 @@ jobs:
       - name: Build ${{ matrix.target }}
         run: ./rslib/build.sh "${{ matrix.target }}"
 
-      - name: Upload artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: oxc_parser-${{ matrix.target }}
-          path: dist/oxc_parser-${{ matrix.target }}.tar.gz
+          name: oxc-${{ matrix.target }}
+          path: |
+            dist/oxc_parser-${{ matrix.target }}.tar.gz
+            dist/oxc_semantic-${{ matrix.target }}.tar.gz
 
   release:
     needs: build
@@ -92,13 +94,13 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "rslib/gen_zig_ast -> target"
+          workspaces: "rslib -> target"
           key: gen-zig-ast
 
-      - name: Fetch oxc crates & regenerate Zig AST
+      - name: Fetch oxc crates & regenerate Zig AST + C headers
         run: |
           cargo +nightly fetch --manifest-path rslib/Cargo.toml
-          cargo +nightly run --release --manifest-path rslib/gen_zig_ast/Cargo.toml
+          cargo +nightly run --release --manifest-path rslib/Cargo.toml -p gen_zig_ast
 
       - name: Create or update GitHub Release
         env:
@@ -108,16 +110,17 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.tar.gz --clobber
           else
-            gh release create "$TAG" dist/*.tar.gz --title "$TAG" --notes "Prebuilt bare static oxc_parser binaries for ${TAG}"
+            gh release create "$TAG" dist/*.tar.gz --title "$TAG" --notes "Prebuilt bare static oxc_parser + oxc_semantic binaries for ${TAG}"
           fi
 
       - name: Update build.zig.zon URLs and hashes
         run: ./scripts/update_zon.sh "${{ steps.meta.outputs.tag }}" "${{ github.repository }}"
 
-      - name: Verify Zig tests & C11 header
+      - name: Verify Zig tests & C11 headers
         run: |
           zig build test
           cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_parser.h
+          cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_semantic.h
 
       - name: Commit and push updated AST + C header + build.zig.zon
         run: |
