@@ -15,7 +15,52 @@ permissions:
   contents: write
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-linux
+          - aarch64-linux
+          - x86_64-macos
+          - aarch64-macos
+          - x86_64-windows
+          - aarch64-windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LLVM/LLD tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm lld
+
+      - name: Install Rust nightly + rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rslib/Cargo.lock') }}
+
+      - name: Build ${{ matrix.target }}
+        run: ./rslib/build.sh "${{ matrix.target }}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oxc_parser-${{ matrix.target }}
+          path: dist/oxc_parser-${{ matrix.target }}.tar.gz
+
   release:
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -33,15 +78,14 @@ jobs:
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install LLVM/LLD tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y llvm lld
-
-      - name: Install Rust nightly + rust-src
-        uses: dtolnay/rust-toolchain@nightly
+      - name: Download all target artifacts
+        uses: actions/download-artifact@v4
         with:
-          components: rust-src
+          path: dist
+          merge-multiple: true
+
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
 
       - name: Install Zig 0.17.1
         uses: mlugg/setup-zig@v2
@@ -57,11 +101,10 @@ jobs:
             ~/.cargo/git/db/
           key: ${{ runner.os }}-cargo-${{ hashFiles('rslib/Cargo.lock') }}
 
-      - name: Build all target static libraries
-        run: ./rslib/build.sh --all
-
-      - name: Regenerate Zig AST & layout tests
-        run: cargo +nightly run --release --manifest-path rslib/gen_zig_ast/Cargo.toml
+      - name: Fetch oxc crates & regenerate Zig AST
+        run: |
+          cargo +nightly fetch --manifest-path rslib/Cargo.toml
+          cargo +nightly run --release --manifest-path rslib/gen_zig_ast/Cargo.toml
 
       - name: Create or update GitHub Release
         env:
