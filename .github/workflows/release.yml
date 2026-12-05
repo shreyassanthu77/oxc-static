@@ -42,13 +42,10 @@ jobs:
           components: rust-src
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('rslib/Cargo.lock') }}
+          workspaces: "rslib -> target"
+          key: ${{ matrix.target }}
 
       - name: Build ${{ matrix.target }}
         run: ./rslib/build.sh "${{ matrix.target }}"
@@ -93,13 +90,10 @@ jobs:
           version: 0.17.1
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('rslib/Cargo.lock') }}
+          workspaces: "rslib/gen_zig_ast -> target"
+          key: gen-zig-ast
 
       - name: Fetch oxc crates & regenerate Zig AST
         run: |
