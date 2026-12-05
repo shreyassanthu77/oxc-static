@@ -48,6 +48,7 @@ cat << 'EOF' >> build.zig.zon
         "build.zig.zon",
         "src",
         "LICENSE",
+        "THIRD_PARTY_LICENSES",
         "README.md",
     },
 }

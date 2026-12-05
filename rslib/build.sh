@@ -82,9 +82,10 @@ build_one() {
 
     mkdir -p ../dist "${tmp_dir}/pkg"
     llvm-ar rcs "${tmp_dir}/pkg/liboxc_parser.a" "${final_obj}"
+    cp ../LICENSE ../THIRD_PARTY_LICENSES "${tmp_dir}/pkg/"
 
     local tarball="../dist/oxc_parser-${zig_target}.tar.gz"
-    tar -czf "${tarball}" -C "${tmp_dir}/pkg" liboxc_parser.a
+    tar -czf "${tarball}" -C "${tmp_dir}/pkg" liboxc_parser.a LICENSE THIRD_PARTY_LICENSES
     echo "    Packaged ${tarball} ($(du -h "${tarball}" | cut -f1))"
 
     # Also copy host linux archive to target/liboxc_parser_bare.a for local dev

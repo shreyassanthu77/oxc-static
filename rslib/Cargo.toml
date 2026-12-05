@@ -2,6 +2,7 @@
 name = "oxc_parser_zig"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [lib]
 crate-type = ["staticlib"]
