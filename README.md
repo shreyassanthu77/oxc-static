@@ -1,4 +1,4 @@
-# oxc-parser-zig
+# oxc-static
 
 Zero-dependency (no libc, no `libm`, no I/O, no `malloc`), zero-copy [`oxc_parser`](https://github.com/oxc-project/oxc) + optional `oxc_semantic` static libraries and bindings for **Zig** (0.17+) and **C / C++** (C11+).
 
@@ -9,13 +9,13 @@ Zero-dependency (no libc, no `libm`, no I/O, no `malloc`), zero-copy [`oxc_parse
 ## Zig
 
 ```sh
-zig fetch --save git+https://github.com/shreyassanthu77/oxc-parser-zig
+zig fetch --save git+https://github.com/shreyassanthu77/oxc-static
 ```
 
 In `build.zig`:
 
 ```zig
-const oxc_dep = b.dependency("oxc_parser_zig", .{
+const oxc_dep = b.dependency("oxc_static", .{
     .target = target,
     .optimize = optimize,
 });
@@ -74,9 +74,9 @@ pub fn main(init: std.process.Init) !void {
 
 ## C / C++
 
-Download `oxc_parser-<target>.tar.gz` (and optionally `oxc_semantic-<target>.tar.gz`) from [Releases](https://github.com/shreyassanthu77/oxc-parser-zig/releases) — they contain `liboxc_parser.a` + `oxc_parser.h` (and `liboxc_semantic.a` + `oxc_semantic.h`).
+Download `oxc_parser-<target>.tar.gz` (and optionally `oxc_semantic-<target>.tar.gz`) from [Releases](https://github.com/shreyassanthu77/oxc-static/releases) — they contain `liboxc_parser.a` + `oxc_parser.h` (and `liboxc_semantic.a` + `oxc_semantic.h`).
 
-Either implement the 3 allocator hooks yourself (`oxc_zig_alloc`, `oxc_zig_dealloc`, `oxc_zig_realloc`), or define `OXC_PARSER_DEFAULT_ALLOCATOR` in **one** `.c` file:
+Either implement the 3 allocator hooks yourself (`oxc_alloc`, `oxc_dealloc`, `oxc_realloc`), or define `OXC_PARSER_DEFAULT_ALLOCATOR` in **one** `.c` file:
 
 ```c
 #define _POSIX_C_SOURCE 200112L
@@ -126,9 +126,9 @@ cc -std=c11 -O3 main.c liboxc_parser.a liboxc_semantic.a -lm -o main
 For custom / `nostd` allocators, omit `#define OXC_PARSER_DEFAULT_ALLOCATOR` and define:
 
 ```c
-void *oxc_zig_alloc(size_t size, size_t align);
-void  oxc_zig_dealloc(void *ptr, size_t size, size_t align);
-void *oxc_zig_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
+void *oxc_alloc(size_t size, size_t align);
+void  oxc_dealloc(void *ptr, size_t size, size_t align);
+void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 ```
 
 ## Development

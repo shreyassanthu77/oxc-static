@@ -214,28 +214,28 @@ extern fn oxc_parse(source_ptr: [*]const u8, source_len: usize, options: *const 
 extern fn oxc_parse_expression(source_ptr: [*]const u8, source_len: usize, options: *const FfiParseOptions) callconv(.c) FfiExpressionResult;
 extern fn oxc_free(allocator: ?*anyopaque) callconv(.c) void;
 
-export fn oxc_zig_alloc(size: usize, align_bytes: usize) callconv(.c) ?[*]u8 {
+export fn oxc_alloc(size: usize, align_bytes: usize) callconv(.c) ?[*]u8 {
     if (size == 0) return null;
-    const alloc = tls_allocator orelse @panic("oxc_zig_alloc called without active allocator");
+    const alloc = tls_allocator orelse @panic("oxc_alloc called without active allocator");
     const alignment = std.mem.Alignment.fromByteUnits(align_bytes);
     return alloc.rawAlloc(size, alignment, @returnAddress());
 }
 
-export fn oxc_zig_dealloc(ptr: ?[*]u8, size: usize, align_bytes: usize) callconv(.c) void {
+export fn oxc_dealloc(ptr: ?[*]u8, size: usize, align_bytes: usize) callconv(.c) void {
     const p = ptr orelse return;
     if (size == 0) return;
-    const alloc = tls_allocator orelse @panic("oxc_zig_dealloc called without active allocator");
+    const alloc = tls_allocator orelse @panic("oxc_dealloc called without active allocator");
     const alignment = std.mem.Alignment.fromByteUnits(align_bytes);
     alloc.rawFree(p[0..size], alignment, @returnAddress());
 }
 
-export fn oxc_zig_realloc(ptr: ?[*]u8, old_size: usize, align_bytes: usize, new_size: usize) callconv(.c) ?[*]u8 {
-    const p = ptr orelse return oxc_zig_alloc(new_size, align_bytes);
+export fn oxc_realloc(ptr: ?[*]u8, old_size: usize, align_bytes: usize, new_size: usize) callconv(.c) ?[*]u8 {
+    const p = ptr orelse return oxc_alloc(new_size, align_bytes);
     if (new_size == 0) {
-        oxc_zig_dealloc(p, old_size, align_bytes);
+        oxc_dealloc(p, old_size, align_bytes);
         return null;
     }
-    const alloc = tls_allocator orelse @panic("oxc_zig_realloc called without active allocator");
+    const alloc = tls_allocator orelse @panic("oxc_realloc called without active allocator");
     const alignment = std.mem.Alignment.fromByteUnits(align_bytes);
     return alloc.rawRemap(p[0..old_size], alignment, new_size, @returnAddress()) orelse blk: {
         const fresh = alloc.rawAlloc(new_size, alignment, @returnAddress()) orelse return null;

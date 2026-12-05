@@ -8,24 +8,24 @@ use oxc_str::Str;
 use oxc_syntax::module_record::{DynamicImport, ExportEntry, ImportEntry, ModuleRecord};
 
 unsafe extern "C" {
-    fn oxc_zig_alloc(size: usize, align: usize) -> *mut u8;
-    fn oxc_zig_dealloc(ptr: *mut u8, size: usize, align: usize);
-    fn oxc_zig_realloc(ptr: *mut u8, old_size: usize, align: usize, new_size: usize) -> *mut u8;
+    fn oxc_alloc(size: usize, align: usize) -> *mut u8;
+    fn oxc_dealloc(ptr: *mut u8, size: usize, align: usize);
+    fn oxc_realloc(ptr: *mut u8, old_size: usize, align: usize, new_size: usize) -> *mut u8;
 }
 
 pub struct ZigGlobalAlloc;
 
 unsafe impl GlobalAlloc for ZigGlobalAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        unsafe { oxc_zig_alloc(layout.size(), layout.align()) }
+        unsafe { oxc_alloc(layout.size(), layout.align()) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { oxc_zig_dealloc(ptr, layout.size(), layout.align()) }
+        unsafe { oxc_dealloc(ptr, layout.size(), layout.align()) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        unsafe { oxc_zig_realloc(ptr, layout.size(), layout.align(), new_size) }
+        unsafe { oxc_realloc(ptr, layout.size(), layout.align(), new_size) }
     }
 }
 

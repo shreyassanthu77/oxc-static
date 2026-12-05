@@ -1,8 +1,8 @@
 .{
-    .name = .oxc_parser_zig,
+    .name = .oxc_static,
     .version = "0.161.0-patch3",
     .minimum_zig_version = "0.17.1",
-    .fingerprint = 0xa7e1cdeee655935c,
+    .fingerprint = 0x32e6e1c6b23c6e03,
     .dependencies = .{
         .oxc_parser_x86_64_linux = .{
             .url = "https://github.com/shreyassanthu77/oxc-parser-zig/releases/download/v0.161.0-patch3/oxc_parser-x86_64-linux.tar.gz",

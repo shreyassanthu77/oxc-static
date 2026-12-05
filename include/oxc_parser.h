@@ -3869,9 +3869,9 @@ typedef struct OxcExpressionResult {
 } OxcExpressionResult;
 
 /* Allocator hooks that the host program must provide (or define OXC_PARSER_DEFAULT_ALLOCATOR in one .c file). */
-extern void *oxc_zig_alloc(size_t size, size_t align);
-extern void  oxc_zig_dealloc(void *ptr, size_t size, size_t align);
-extern void *oxc_zig_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
+extern void *oxc_alloc(size_t size, size_t align);
+extern void  oxc_dealloc(void *ptr, size_t size, size_t align);
+extern void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 
 extern OxcParseResult oxc_parse(const uint8_t *source_ptr, size_t source_len, const OxcParseOptions *options);
 extern OxcExpressionResult oxc_parse_expression(const uint8_t *source_ptr, size_t source_len, const OxcParseOptions *options);
@@ -3881,7 +3881,7 @@ extern void oxc_free(void *allocator);
 #include <stdlib.h>
 #include <string.h>
 
-void *oxc_zig_alloc(size_t size, size_t align) {
+void *oxc_alloc(size_t size, size_t align) {
     if (size == 0) return NULL;
 #ifdef _WIN32
     return _aligned_malloc(size, align < sizeof(void *) ? sizeof(void *) : align);
@@ -3893,7 +3893,7 @@ void *oxc_zig_alloc(size_t size, size_t align) {
 #endif
 }
 
-void oxc_zig_dealloc(void *ptr, size_t size, size_t align) {
+void oxc_dealloc(void *ptr, size_t size, size_t align) {
     (void)size;
     (void)align;
 #ifdef _WIN32
@@ -3903,13 +3903,13 @@ void oxc_zig_dealloc(void *ptr, size_t size, size_t align) {
 #endif
 }
 
-void *oxc_zig_realloc(void *ptr, size_t old_size, size_t align, size_t new_size) {
-    void *p = oxc_zig_alloc(new_size, align);
+void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size) {
+    void *p = oxc_alloc(new_size, align);
     if (p && ptr) {
         size_t n = old_size < new_size ? old_size : new_size;
         memcpy(p, ptr, n);
     }
-    oxc_zig_dealloc(ptr, old_size, align);
+    oxc_dealloc(ptr, old_size, align);
     return p;
 }
 #endif /* OXC_PARSER_DEFAULT_ALLOCATOR */

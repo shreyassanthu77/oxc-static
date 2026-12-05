@@ -5,7 +5,7 @@ set -euo pipefail
 # Example: ./scripts/update_zon.sh v0.161.0-patch3 shreyassanthu77/oxc-parser-zig
 
 TAG="${1:?missing tag (e.g. v0.161.0)}"
-REPO="${2:-shreyassanthu77/oxc-parser-zig}"
+REPO="${2:-shreyassanthu77/oxc-static}"
 VERSION="${TAG#v}"
 
 TARGETS=(
@@ -24,10 +24,10 @@ PACKAGES=(
 
 cat << EOF > build.zig.zon
 .{
-    .name = .oxc_parser_zig,
+    .name = .oxc_static,
     .version = "${VERSION}",
     .minimum_zig_version = "0.17.1",
-    .fingerprint = 0xa7e1cdeee655935c,
+    .fingerprint = 0x32e6e1c6b23c6e03,
     .dependencies = .{
 EOF
 
