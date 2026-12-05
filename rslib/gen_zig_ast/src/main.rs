@@ -1293,10 +1293,20 @@ fn emit_c_header(
 extern "C" {
 #endif
 
+#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#define OXC_ENUM(Name, Underlying) enum Name : Underlying; typedef enum Name Name; enum Name : Underlying
+#elif defined(__GNUC__) || defined(__clang__)
+#define OXC_ENUM(Name, Underlying) enum __attribute__((packed)) Name; typedef enum Name Name; enum __attribute__((packed)) Name
+#else
+#define OXC_ENUM(Name, Underlying) typedef Underlying Name; enum Name##Enum
+#endif
+
 /* --- Core primitive types --- */
 
 typedef struct OxcSpan {
-#ifdef _MSC_VER
+#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+    alignas(8) uint32_t start;
+#elif defined(_MSC_VER)
     __declspec(align(8)) uint32_t start;
 #else
     _Alignas(8) uint32_t start;
@@ -1395,16 +1405,16 @@ typedef struct OxcOptU8 {
                     4 => "uint32_t",
                     _ => "uint8_t",
                 };
-                out.push_str(&format!("typedef {c_repr} Oxc{name};\n"));
+                out.push_str(&format!("OXC_ENUM(Oxc{name}, {c_repr}) {{\n"));
                 let prefix = to_snake_case(name).to_ascii_uppercase();
                 let mut next_disc: u64 = 0;
                 for v in &variants {
                     let d = v.discriminant.unwrap_or(next_disc);
                     next_disc = d + 1;
                     let vname = to_snake_case(&v.name).to_ascii_uppercase();
-                    out.push_str(&format!("#define OXC_{prefix}_{vname} (({c_repr}){d})\n"));
+                    out.push_str(&format!("    OXC_{prefix}_{vname} = {d},\n"));
                 }
-                out.push('\n');
+                out.push_str("};\n\n");
             }
         }
     }
@@ -1427,18 +1437,20 @@ typedef struct OxcOptU8 {
             let prefix = to_snake_case(name).to_ascii_uppercase();
             let mut next_disc: u64 = 0;
             let mut resolved: Vec<(String, u64, Option<String>)> = Vec::new();
+            body.push_str(&format!("OXC_ENUM(Oxc{name}Tag, uint8_t) {{\n"));
             for v in &variants {
                 let d = v.discriminant.unwrap_or(next_disc);
                 next_disc = d + 1;
                 let cname = to_snake_case(&v.name).to_ascii_uppercase();
-                body.push_str(&format!("#define OXC_{prefix}_{cname} ((uint8_t){d})\n"));
+                body.push_str(&format!("    OXC_{prefix}_{cname} = {d},\n"));
                 let c_pay = v.payload.as_ref().map(|p| {
                     rust_to_c_type(p, layouts, enums, bitflags, structs, None, &mut deps)
                 });
                 resolved.push((c_ident(&to_snake_case(&v.name)), d, c_pay));
             }
+            body.push_str("};\n");
             body.push_str(&format!("struct Oxc{name} {{\n"));
-            body.push_str("    uint8_t tag;\n");
+            body.push_str(&format!("    Oxc{name}Tag tag;\n"));
             body.push_str("    union {\n");
             let mut any_pay = false;
             for (vname, _, cpay) in &resolved {
@@ -1543,10 +1555,11 @@ typedef struct OxcParseOptions {
     bool enable_ident_hashes;
 } OxcParseOptions;
 
-typedef uint8_t OxcSeverity;
-#define OXC_SEVERITY_WARNING ((uint8_t)0)
-#define OXC_SEVERITY_ERROR   ((uint8_t)1)
-#define OXC_SEVERITY_ADVICE  ((uint8_t)2)
+OXC_ENUM(OxcSeverity, uint8_t) {
+    OXC_SEVERITY_WARNING = 0,
+    OXC_SEVERITY_ERROR   = 1,
+    OXC_SEVERITY_ADVICE  = 2,
+};
 
 typedef struct OxcLabeledSpan {
     OxcSpan span;
