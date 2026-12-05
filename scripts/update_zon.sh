@@ -11,10 +11,15 @@ VERSION="${TAG#v}"
 TARGETS=(
     "x86_64-linux:x86_64_linux"
     "aarch64-linux:aarch64_linux"
+    "riscv64-linux:riscv64_linux"
+    "arm-linux:arm_linux"
+    "x86-linux:x86_linux"
     "x86_64-macos:x86_64_macos"
     "aarch64-macos:aarch64_macos"
     "x86_64-windows:x86_64_windows"
     "aarch64-windows:aarch64_windows"
+    "x86-windows:x86_windows"
+    "wasm32:wasm32"
 )
 
 PACKAGES=(

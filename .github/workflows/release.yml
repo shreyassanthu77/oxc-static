@@ -23,10 +23,15 @@ jobs:
         target:
           - x86_64-linux
           - aarch64-linux
+          - riscv64-linux
+          - arm-linux
+          - x86-linux
           - x86_64-macos
           - aarch64-macos
           - x86_64-windows
           - aarch64-windows
+          - x86-windows
+          - wasm32
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -116,11 +121,18 @@ jobs:
       - name: Update build.zig.zon URLs and hashes
         run: ./scripts/update_zon.sh "${{ steps.meta.outputs.tag }}" "${{ github.repository }}"
 
-      - name: Verify Zig tests & C11 headers
+      - name: Verify Zig tests & C/C++ headers (64-bit + 32-bit/wasm32)
         run: |
           zig build test
-          cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_parser.h
-          cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_semantic.h
+          zig test src/ast_layout_test.zig --test-no-exec -target wasm32-wasi
+          zig test src/ast_layout_test.zig --test-no-exec -target arm-linux-gnueabihf
+          zig test src/ast_layout_test.zig --test-no-exec -target x86-windows-msvc
+          printf '#include "include/oxc_parser.h"\n#include "include/oxc_semantic.h"\n' > /tmp/check_oxc.c
+          cc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
+          cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
+          c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/check_oxc.c -o /dev/null
+          zig cc -target wasm32-freestanding -std=c11 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
+          zig cc -target x86-windows-msvc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
 
       - name: Commit and push updated AST + C header + build.zig.zon
         run: |

@@ -6,20 +6,30 @@ cd "$(dirname "$0")"
 ALL_TARGETS=(
     "x86_64-linux"
     "aarch64-linux"
+    "riscv64-linux"
+    "arm-linux"
+    "x86-linux"
     "x86_64-macos"
     "aarch64-macos"
     "x86_64-windows"
     "aarch64-windows"
+    "x86-windows"
+    "wasm32"
 )
 
 rust_triple_for() {
     case "$1" in
         x86_64-linux)    echo "x86_64-unknown-linux-gnu" ;;
         aarch64-linux)   echo "aarch64-unknown-linux-gnu" ;;
+        riscv64-linux)   echo "riscv64gc-unknown-linux-gnu" ;;
+        arm-linux)       echo "armv7-unknown-linux-gnueabihf" ;;
+        x86-linux)       echo "i686-unknown-linux-gnu" ;;
         x86_64-macos)    echo "x86_64-apple-darwin" ;;
         aarch64-macos)   echo "aarch64-apple-darwin" ;;
         x86_64-windows)  echo "x86_64-pc-windows-msvc" ;;
         aarch64-windows) echo "aarch64-pc-windows-msvc" ;;
+        x86-windows)     echo "i686-pc-windows-msvc" ;;
+        wasm32)          echo "wasm32-unknown-unknown" ;;
         *) echo "Unsupported target: $1" >&2; exit 1 ;;
     esac
 }
@@ -71,6 +81,15 @@ package_crate() {
             ;;
         *-windows)
             cp "${tmp_dir}/${obj}" "${final_obj}"
+            local coff_keep=()
+            for sym in "${exports[@]}"; do
+                coff_keep+=("${sym}" "_${sym}")
+            done
+            python3 ./localize_coff.py "${final_obj}" "${coff_keep[@]}"
+            ;;
+        wasm32)
+            cp "${tmp_dir}/${obj}" "${final_obj}"
+            python3 ./localize_wasm.py "${final_obj}" "${exports[@]}"
             ;;
     esac
 
@@ -99,10 +118,10 @@ build_one() {
     echo "==> Building oxc_parser + oxc_semantic for ${zig_target} (${rust_triple})"
 
     local rustflags="-Zunstable-options -Cpanic=immediate-abort"
-    if [[ "$zig_target" == x86_64-* ]]; then
+    if [[ "$zig_target" == x86_64-* || "$zig_target" == x86-* ]]; then
         rustflags="${rustflags} -Ctarget-feature=+sse4.1"
     fi
-    if [[ "$zig_target" != *-windows ]]; then
+    if [[ "$zig_target" != *-windows && "$zig_target" != wasm32 ]]; then
         rustflags="${rustflags} -Cforce-unwind-tables=no"
     fi
 

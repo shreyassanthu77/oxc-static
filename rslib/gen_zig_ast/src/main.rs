@@ -95,21 +95,26 @@ fn find_crate_dirs(lock_path: &Path) -> HashMap<String, PathBuf> {
     result
 }
 
-fn parse_assert_layouts(path: &Path, layouts: &mut BTreeMap<String, LayoutInfo>) {
+fn parse_assert_layouts(
+    path: &Path,
+    ptr_width: &str,
+    layouts: &mut BTreeMap<String, LayoutInfo>,
+) {
     let Ok(content) = fs::read_to_string(path) else {
         return;
     };
-    let mut in_64 = false;
+    let needle = format!("target_pointer_width = \"{ptr_width}\"");
+    let mut in_block = false;
     let mut brace_depth: i32 = 0;
 
     for line in content.lines() {
         let t = line.trim();
-        if t.contains("target_pointer_width = \"64\"") {
-            in_64 = true;
+        if t.contains(&needle) {
+            in_block = true;
             brace_depth = 0;
             continue;
         }
-        if !in_64 {
+        if !in_block {
             continue;
         }
         for ch in t.chars() {
@@ -118,11 +123,11 @@ fn parse_assert_layouts(path: &Path, layouts: &mut BTreeMap<String, LayoutInfo>)
             } else if ch == '}' {
                 brace_depth -= 1;
                 if brace_depth <= 0 {
-                    in_64 = false;
+                    in_block = false;
                 }
             }
         }
-        if !in_64 {
+        if !in_block {
             continue;
         }
 
@@ -477,7 +482,8 @@ fn rust_to_zig_type(
         }
         "char" => return "u32".into(),
         "Span" => return "Span".into(),
-        "Str" | "JSStr" => return "Str".into(),
+        "Str" => return "Str".into(),
+        "JSStr" => return "JSStr".into(),
         "Ident" => return "Ident".into(),
         "NodeId" | "ScopeId" | "SymbolId" | "ReferenceId" | "LabelId" => return "u32".into(),
         "NonZeroU32" => return "u32".into(),
@@ -516,9 +522,13 @@ fn rust_to_zig_type(
             let z = rust_to_zig_type(boxed, layouts, enums, bitflags, structs, None);
             return format!("?*const {z}");
         }
-        // Option<Str> / Option<JSStr> -> OptStr (16 bytes, ptr == null means none)
-        if matches!(inner, "Str" | "JSStr") {
+        // Option<Str> -> OptStr (ptr == null means none)
+        if inner == "Str" {
             return "OptStr".into();
+        }
+        // Option<JSStr> -> OptJSStr (ptr == null means none)
+        if inner == "JSStr" {
+            return "OptJSStr".into();
         }
         // Option<Ident> -> OptIdent (16 bytes, ptr == null means none)
         if inner == "Ident" {
@@ -618,13 +628,16 @@ fn main() {
     let crate_dirs = find_crate_dirs(&lock_path);
 
     let mut layouts: BTreeMap<String, LayoutInfo> = BTreeMap::new();
+    let mut layouts_32: BTreeMap<String, LayoutInfo> = BTreeMap::new();
     let mut structs: HashMap<String, StructDef> = HashMap::new();
     let mut enums: HashMap<String, EnumDef> = HashMap::new();
     let mut bitflags: HashMap<String, BitflagsDef> = HashMap::new();
 
     for crate_name in ["oxc_span", "oxc_syntax", "oxc_regular_expression", "oxc_ast"] {
         let dir = &crate_dirs[crate_name];
-        parse_assert_layouts(&dir.join("src/generated/assert_layouts.rs"), &mut layouts);
+        let assert_path = dir.join("src/generated/assert_layouts.rs");
+        parse_assert_layouts(&assert_path, "64", &mut layouts);
+        parse_assert_layouts(&assert_path, "32", &mut layouts_32);
         let mut rs_files = Vec::new();
         collect_rs_files(&dir.join("src"), &mut rs_files);
         for f in rs_files {
@@ -633,10 +646,25 @@ fn main() {
     }
 
     // Remove non-AST helper types that shouldn't be emitted or have special handling
-    layouts.remove("Span");
-    layouts.remove("AstKind");
-    layouts.remove("AstType");
-    layouts.remove("ContentEq");
+    for skip in ["Span", "AstKind", "AstType", "ContentEq"] {
+        layouts.remove(skip);
+        layouts_32.remove(skip);
+    }
+
+    // Verify field order matches between 64-bit and 32-bit layouts
+    for (name, l64) in &layouts {
+        if let Some(l32) = layouts_32.get(name) {
+            let mut f64 = l64.fields.clone();
+            let mut f32 = l32.fields.clone();
+            f64.sort_by_key(|(_, off)| *off);
+            f32.sort_by_key(|(_, off)| *off);
+            let n64: Vec<&str> = f64.iter().map(|(n, _)| n.as_str()).collect();
+            let n32: Vec<&str> = f32.iter().map(|(n, _)| n.as_str()).collect();
+            if n64 != n32 {
+                eprintln!("WARNING: field order differs 64 vs 32 for {name}: {n64:?} vs {n32:?}");
+            }
+        }
+    }
 
     eprintln!(
         "Loaded {} layout specs, {} structs, {} enums, {} bitflags",
@@ -653,8 +681,15 @@ fn main() {
 
 const std = @import("std");
 
-pub const Span = extern struct {
+pub const Span = if (@sizeOf(usize) == 8) extern struct {
     start: u32 align(8),
+    end: u32,
+
+    pub fn text(self: Span, source: []const u8) []const u8 {
+        return source[self.start..self.end];
+    }
+} else extern struct {
+    start: u32,
     end: u32,
 
     pub fn text(self: Span, source: []const u8) []const u8 {
@@ -693,7 +728,30 @@ pub const OptStr = extern struct {
     }
 };
 
-pub const Ident = extern struct {
+pub const JSStr = extern struct {
+    ptr: [*]const u8,
+    len: u32,
+    has_lone_surrogate: bool,
+
+    pub fn slice(self: JSStr) []const u8 {
+        if (self.len == 0) return &.{};
+        return self.ptr[0..self.len];
+    }
+};
+
+pub const OptJSStr = extern struct {
+    ptr: ?[*]const u8,
+    len: u32,
+    has_lone_surrogate: bool,
+
+    pub fn slice(self: OptJSStr) ?[]const u8 {
+        const p = self.ptr orelse return null;
+        if (self.len == 0) return &.{};
+        return p[0..self.len];
+    }
+};
+
+pub const Ident = if (@sizeOf(usize) == 8) extern struct {
     ptr: [*]const u8,
     len_and_hash: u64,
 
@@ -702,9 +760,18 @@ pub const Ident = extern struct {
         if (len == 0) return &.{};
         return self.ptr[0..len];
     }
+} else extern struct {
+    ptr: [*]const u8,
+    len: u32,
+    hash: u32,
+
+    pub fn slice(self: Ident) []const u8 {
+        if (self.len == 0) return &.{};
+        return self.ptr[0..self.len];
+    }
 };
 
-pub const OptIdent = extern struct {
+pub const OptIdent = if (@sizeOf(usize) == 8) extern struct {
     ptr: ?[*]const u8,
     len_and_hash: u64,
 
@@ -713,6 +780,16 @@ pub const OptIdent = extern struct {
         const len: usize = @as(u32, @truncate(self.len_and_hash));
         if (len == 0) return &.{};
         return p[0..len];
+    }
+} else extern struct {
+    ptr: ?[*]const u8,
+    len: u32,
+    hash: u32,
+
+    pub fn slice(self: OptIdent) ?[]const u8 {
+        const p = self.ptr orelse return null;
+        if (self.len == 0) return &.{};
+        return p[0..self.len];
     }
 };
 
@@ -1079,34 +1156,55 @@ pub fn OptUnionNiche(comptime T: type, comptime union_field: []const u8) type {
     // Emit comptime layout assertions to a sibling test file so normal builds stay lazy & fast
     let mut layout_test = String::new();
     layout_test.push_str(
-        "// Auto-generated by rslib/gen_zig_ast. DO NOT EDIT DIRECTLY.\n\nconst ast = @import(\"ast.zig\");\n\ntest \"AST layout assertions\" {\n    comptime {\n",
+        "// Auto-generated by rslib/gen_zig_ast. DO NOT EDIT DIRECTLY.\n\nconst ast = @import(\"ast.zig\");\n\ntest \"AST layout assertions\" {\n    comptime {\n        if (@sizeOf(usize) == 8) {\n",
     );
     for name in &emitted_types {
         let layout = &layouts[name];
         layout_test.push_str(&format!(
-            "        if (@sizeOf(ast.{name}) != {}) @compileError(\"{name} size mismatch\");\n",
+            "            if (@sizeOf(ast.{name}) != {}) @compileError(\"{name} size mismatch\");\n",
             layout.size
         ));
         layout_test.push_str(&format!(
-            "        if (@alignOf(ast.{name}) != {}) @compileError(\"{name} align mismatch\");\n",
+            "            if (@alignOf(ast.{name}) != {}) @compileError(\"{name} align mismatch\");\n",
             layout.align
         ));
         for (fname, off) in &layout.fields {
             let zname = zig_ident(fname);
             let field_str = zname.trim_start_matches("@\"").trim_end_matches('"');
             layout_test.push_str(&format!(
-                "        if (@offsetOf(ast.{name}, \"{field_str}\") != {off}) @compileError(\"{name}.{field_str} offset mismatch\");\n"
+                "            if (@offsetOf(ast.{name}, \"{field_str}\") != {off}) @compileError(\"{name}.{field_str} offset mismatch\");\n"
             ));
         }
     }
-    layout_test.push_str("    }\n}\n");
+    layout_test.push_str("        } else if (@sizeOf(usize) == 4 and @alignOf(u64) == 8) {\n");
+    for name in &emitted_types {
+        let Some(layout) = layouts_32.get(name) else {
+            continue;
+        };
+        layout_test.push_str(&format!(
+            "            if (@sizeOf(ast.{name}) != {}) @compileError(\"{name} 32-bit size mismatch\");\n",
+            layout.size
+        ));
+        layout_test.push_str(&format!(
+            "            if (@alignOf(ast.{name}) != {}) @compileError(\"{name} 32-bit align mismatch\");\n",
+            layout.align
+        ));
+        for (fname, off) in &layout.fields {
+            let zname = zig_ident(fname);
+            let field_str = zname.trim_start_matches("@\"").trim_end_matches('"');
+            layout_test.push_str(&format!(
+                "            if (@offsetOf(ast.{name}, \"{field_str}\") != {off}) @compileError(\"{name}.{field_str} 32-bit offset mismatch\");\n"
+            ));
+        }
+    }
+    layout_test.push_str("        }\n    }\n}\n");
 
     let layout_test_path = repo_root.join("src/ast_layout_test.zig");
     fs::write(&layout_test_path, layout_test).expect("write src/ast_layout_test.zig");
 
     let c_header_path = repo_root.join("include/oxc_parser.h");
     fs::create_dir_all(c_header_path.parent().unwrap()).expect("mkdir include");
-    let c_header = emit_c_header(&emitted_types, &layouts, &structs, &enums, &bitflags);
+    let c_header = emit_c_header(&emitted_types, &layouts, &layouts_32, &structs, &enums, &bitflags);
     fs::write(&c_header_path, c_header).expect("write include/oxc_parser.h");
 
     eprintln!(
@@ -1164,7 +1262,8 @@ fn rust_to_c_type(
         "f32" => return "float".into(),
         "f64" => return "double".into(),
         "Span" => return "OxcSpan".into(),
-        "Str" | "JSStr" => return "OxcStr".into(),
+        "Str" => return "OxcStr".into(),
+        "JSStr" => return "OxcJSStr".into(),
         "Ident" => return "OxcIdent".into(),
         _ => {}
     }
@@ -1202,8 +1301,11 @@ fn rust_to_c_type(
             let ct = rust_to_c_type(boxed, layouts, enums, bitflags, structs, None, &mut dummy);
             return format!("const {ct} *");
         }
-        if matches!(inner, "Str" | "JSStr") {
+        if inner == "Str" {
             return "OxcStr".into();
+        }
+        if inner == "JSStr" {
+            return "OxcJSStr".into();
         }
         if inner == "Ident" {
             return "OxcIdent".into();
@@ -1275,6 +1377,7 @@ fn rust_to_c_type(
 fn emit_c_header(
     emitted_types: &[String],
     layouts: &BTreeMap<String, LayoutInfo>,
+    layouts_32: &BTreeMap<String, LayoutInfo>,
     structs: &HashMap<String, StructDef>,
     enums: &HashMap<String, EnumDef>,
     bitflags: &HashMap<String, BitflagsDef>,
@@ -1294,22 +1397,33 @@ extern "C" {
 #endif
 
 #if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
-#define OXC_ENUM(Name, Underlying) enum Name : Underlying; typedef enum Name Name; enum Name : Underlying
-#elif defined(__GNUC__) || defined(__clang__)
-#define OXC_ENUM(Name, Underlying) enum __attribute__((packed)) Name; typedef enum Name Name; enum __attribute__((packed)) Name
+#define OXC_ENUM_BEGIN(Name, Underlying) typedef enum Name : Underlying
+#define OXC_ENUM_END(Name) Name
+#elif (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
+#define OXC_ENUM_BEGIN(Name, Underlying) typedef enum __attribute__((packed)) Name
+#define OXC_ENUM_END(Name) Name
 #else
-#define OXC_ENUM(Name, Underlying) typedef Underlying Name; enum Name##Enum
+#define OXC_ENUM_BEGIN(Name, Underlying) typedef Underlying Name; enum Name##Enum
+#define OXC_ENUM_END(Name)
 #endif
 
 /* --- Core primitive types --- */
 
+#if UINTPTR_MAX == UINT32_MAX
+#define OXC_32BIT 1
+#endif
+
 typedef struct OxcSpan {
+#if !defined(OXC_32BIT)
 #if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
     alignas(8) uint32_t start;
 #elif defined(_MSC_VER)
     __declspec(align(8)) uint32_t start;
 #else
     _Alignas(8) uint32_t start;
+#endif
+#else
+    uint32_t start;
 #endif
     uint32_t end;
 } OxcSpan;
@@ -1324,13 +1438,28 @@ typedef struct OxcStr {
     size_t len;
 } OxcStr;
 
+typedef struct OxcJSStr {
+    const uint8_t *ptr; /* NULL when Option<JSStr> is None */
+    uint32_t len;
+    bool has_lone_surrogate;
+} OxcJSStr;
+
 typedef struct OxcIdent {
     const uint8_t *ptr; /* NULL when Option<Ident> is None */
+#if defined(OXC_32BIT)
+    uint32_t len;
+    uint32_t hash;
+#else
     uint64_t len_and_hash; /* lower 32 bits = byte length */
+#endif
 } OxcIdent;
 
 static inline uint32_t oxc_ident_len(OxcIdent id) {
+#if defined(OXC_32BIT)
+    return id.len;
+#else
     return (uint32_t)(id.len_and_hash & 0xFFFFFFFFu);
+#endif
 }
 
 typedef struct OxcOptU64 {
@@ -1405,7 +1534,7 @@ typedef struct OxcOptU8 {
                     4 => "uint32_t",
                     _ => "uint8_t",
                 };
-                out.push_str(&format!("OXC_ENUM(Oxc{name}, {c_repr}) {{\n"));
+                out.push_str(&format!("OXC_ENUM_BEGIN(Oxc{name}, {c_repr}) {{\n"));
                 let prefix = to_snake_case(name).to_ascii_uppercase();
                 let mut next_disc: u64 = 0;
                 for v in &variants {
@@ -1414,7 +1543,7 @@ typedef struct OxcOptU8 {
                     let vname = to_snake_case(&v.name).to_ascii_uppercase();
                     out.push_str(&format!("    OXC_{prefix}_{vname} = {d},\n"));
                 }
-                out.push_str("};\n\n");
+                out.push_str(&format!("}} OXC_ENUM_END(Oxc{name});\n\n"));
             }
         }
     }
@@ -1437,7 +1566,7 @@ typedef struct OxcOptU8 {
             let prefix = to_snake_case(name).to_ascii_uppercase();
             let mut next_disc: u64 = 0;
             let mut resolved: Vec<(String, u64, Option<String>)> = Vec::new();
-            body.push_str(&format!("OXC_ENUM(Oxc{name}Tag, uint8_t) {{\n"));
+            body.push_str(&format!("OXC_ENUM_BEGIN(Oxc{name}Tag, uint8_t) {{\n"));
             for v in &variants {
                 let d = v.discriminant.unwrap_or(next_disc);
                 next_disc = d + 1;
@@ -1448,7 +1577,7 @@ typedef struct OxcOptU8 {
                 });
                 resolved.push((c_ident(&to_snake_case(&v.name)), d, c_pay));
             }
-            body.push_str("};\n");
+            body.push_str(&format!("}} OXC_ENUM_END(Oxc{name}Tag);\n"));
             body.push_str(&format!("struct Oxc{name} {{\n"));
             body.push_str(&format!("    Oxc{name}Tag tag;\n"));
             body.push_str("    union {\n");
@@ -1555,11 +1684,11 @@ typedef struct OxcParseOptions {
     bool enable_ident_hashes;
 } OxcParseOptions;
 
-OXC_ENUM(OxcSeverity, uint8_t) {
+OXC_ENUM_BEGIN(OxcSeverity, uint8_t) {
     OXC_SEVERITY_WARNING = 0,
     OXC_SEVERITY_ERROR   = 1,
     OXC_SEVERITY_ADVICE  = 2,
-};
+} OXC_ENUM_END(OxcSeverity);
 
 typedef struct OxcLabeledSpan {
     OxcSpan span;
@@ -1651,8 +1780,9 @@ void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size) {
 "#,
     );
 
-    // Emit C11 _Static_assert checks (gated on 64-bit C11)
-    out.push_str("#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && UINTPTR_MAX == UINT64_MAX\n");
+    // Emit C11 _Static_assert checks (64-bit and 32-bit with 8-byte u64 alignment)
+    out.push_str("#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n");
+    out.push_str("#if !defined(OXC_32BIT)\n");
     for name in &order {
         if !emitted_set.contains(name) {
             continue;
@@ -1669,6 +1799,26 @@ void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size) {
             ));
         }
     }
+    out.push_str("#else\n");
+    for name in &order {
+        if !emitted_set.contains(name) {
+            continue;
+        }
+        let Some(layout) = layouts_32.get(name) else {
+            continue;
+        };
+        out.push_str(&format!(
+            "_Static_assert(_Alignof(uint64_t) != 8 || sizeof(Oxc{name}) == {}, \"Oxc{name} 32-bit size mismatch\");\n",
+            layout.size
+        ));
+        for (fname, off) in &layout.fields {
+            let cname = c_ident(fname);
+            out.push_str(&format!(
+                "_Static_assert(_Alignof(uint64_t) != 8 || offsetof(Oxc{name}, {cname}) == {off}, \"Oxc{name}.{cname} 32-bit offset mismatch\");\n"
+            ));
+        }
+    }
+    out.push_str("#endif\n");
     out.push_str("#endif\n\n");
 
     out.push_str("#ifdef __cplusplus\n}\n#endif\n\n#endif /* OXC_PARSER_H */\n");

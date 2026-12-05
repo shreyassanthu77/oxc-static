@@ -3,8 +3,15 @@
 
 const std = @import("std");
 
-pub const Span = extern struct {
+pub const Span = if (@sizeOf(usize) == 8) extern struct {
     start: u32 align(8),
+    end: u32,
+
+    pub fn text(self: Span, source: []const u8) []const u8 {
+        return source[self.start..self.end];
+    }
+} else extern struct {
+    start: u32,
     end: u32,
 
     pub fn text(self: Span, source: []const u8) []const u8 {
@@ -43,7 +50,30 @@ pub const OptStr = extern struct {
     }
 };
 
-pub const Ident = extern struct {
+pub const JSStr = extern struct {
+    ptr: [*]const u8,
+    len: u32,
+    has_lone_surrogate: bool,
+
+    pub fn slice(self: JSStr) []const u8 {
+        if (self.len == 0) return &.{};
+        return self.ptr[0..self.len];
+    }
+};
+
+pub const OptJSStr = extern struct {
+    ptr: ?[*]const u8,
+    len: u32,
+    has_lone_surrogate: bool,
+
+    pub fn slice(self: OptJSStr) ?[]const u8 {
+        const p = self.ptr orelse return null;
+        if (self.len == 0) return &.{};
+        return p[0..self.len];
+    }
+};
+
+pub const Ident = if (@sizeOf(usize) == 8) extern struct {
     ptr: [*]const u8,
     len_and_hash: u64,
 
@@ -52,9 +82,18 @@ pub const Ident = extern struct {
         if (len == 0) return &.{};
         return self.ptr[0..len];
     }
+} else extern struct {
+    ptr: [*]const u8,
+    len: u32,
+    hash: u32,
+
+    pub fn slice(self: Ident) []const u8 {
+        if (self.len == 0) return &.{};
+        return self.ptr[0..self.len];
+    }
 };
 
-pub const OptIdent = extern struct {
+pub const OptIdent = if (@sizeOf(usize) == 8) extern struct {
     ptr: ?[*]const u8,
     len_and_hash: u64,
 
@@ -63,6 +102,16 @@ pub const OptIdent = extern struct {
         const len: usize = @as(u32, @truncate(self.len_and_hash));
         if (len == 0) return &.{};
         return p[0..len];
+    }
+} else extern struct {
+    ptr: ?[*]const u8,
+    len: u32,
+    hash: u32,
+
+    pub fn slice(self: OptIdent) ?[]const u8 {
+        const p = self.ptr orelse return null;
+        if (self.len == 0) return &.{};
+        return p[0..self.len];
     }
 };
 
@@ -4484,7 +4533,7 @@ pub const StaticMemberExpression = extern struct {
 pub const StringLiteral = extern struct {
     span: Span,
     node_id: u32,
-    value: Str,
+    value: JSStr,
     raw: OptStr,
 };
 
@@ -5755,7 +5804,7 @@ pub const TemplateElement = extern struct {
 
 pub const TemplateElementValue = extern struct {
     raw: Str,
-    cooked: OptStr,
+    cooked: OptJSStr,
 };
 
 pub const TemplateLiteral = extern struct {

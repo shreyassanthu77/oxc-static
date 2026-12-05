@@ -4,7 +4,7 @@ Zero-dependency (no libc, no `libm`, no I/O, no `malloc`), zero-copy [`oxc_parse
 
 - All allocations are routed through your allocator (`std.mem.Allocator` in Zig, or 3 allocator hooks in C).
 - AST nodes are read directly out of Oxc's arena via `#[repr(C)]` structs (comptime/`_Static_assert` layout-checked against `oxc_ast`).
-- Prebuilt bare static archives are shipped per target (`x86_64`/`aarch64` × `linux`/`macos`/`windows`): `oxc_parser` (~535 KB) and optional `oxc_semantic` (~150 KB), each lazily fetched by Zig only when imported.
+- Prebuilt bare static archives are shipped for **11 targets** (`x86_64`/`aarch64`/`riscv64`/`arm`/`x86` Linux/ELF/BSD/freestanding, `x86_64`/`aarch64` macOS, `x86_64`/`aarch64`/`x86` Windows, and `wasm32` for `wasm32-freestanding`/`wasi`): `oxc_parser` (~430–620 KB) and optional `oxc_semantic` (~110–180 KB), each lazily fetched by Zig only when imported.
 
 ## Zig
 

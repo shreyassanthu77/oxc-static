@@ -7,8 +7,15 @@ comptime {
     if (!builtin.link_libc and builtin.os.tag == .windows) {
         @export(&_fltused_val, .{ .name = "_fltused" });
     }
+    if (!builtin.link_libc and builtin.cpu.arch == .arm) {
+        @export(&oxc_ceil, .{ .name = "ceil", .linkage = .weak });
+    }
 }
 const _fltused_val: i32 = 0;
+
+fn oxc_ceil(x: f64) callconv(.c) f64 {
+    return std.math.ceil(x);
+}
 
 pub const SourceType = struct {
     language: ast.Language = .java_script,

@@ -27,10 +27,26 @@ pub fn build(b: *std.Build) void {
         oxc_semantic_mod.addObjectFile(b.path("rslib/target/liboxc_semantic_bare.a"));
     } else {
         const suffix = switch (target.result.os.tag) {
-            .linux => switch (target.result.cpu.arch) {
+            .linux, .freebsd, .netbsd, .openbsd => switch (target.result.cpu.arch) {
                 .x86_64 => "x86_64_linux",
                 .aarch64 => "aarch64_linux",
-                else => @panic("unsupported linux architecture"),
+                .riscv64 => "riscv64_linux",
+                .arm => "arm_linux",
+                .x86 => "x86_linux",
+                else => @panic("unsupported ELF architecture"),
+            },
+            .freestanding => switch (target.result.cpu.arch) {
+                .wasm32 => "wasm32",
+                .x86_64 => "x86_64_linux",
+                .aarch64 => "aarch64_linux",
+                .riscv64 => "riscv64_linux",
+                .arm => "arm_linux",
+                .x86 => "x86_linux",
+                else => @panic("unsupported freestanding architecture"),
+            },
+            .wasi => switch (target.result.cpu.arch) {
+                .wasm32 => "wasm32",
+                else => @panic("unsupported WASI architecture"),
             },
             .macos => switch (target.result.cpu.arch) {
                 .x86_64 => "x86_64_macos",
@@ -40,6 +56,7 @@ pub fn build(b: *std.Build) void {
             .windows => switch (target.result.cpu.arch) {
                 .x86_64 => "x86_64_windows",
                 .aarch64 => "aarch64_windows",
+                .x86 => "x86_windows",
                 else => @panic("unsupported windows architecture"),
             },
             else => @panic("unsupported target OS"),
