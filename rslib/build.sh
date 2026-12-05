@@ -32,6 +32,9 @@ build_one() {
     echo "==> Building ${zig_target} (${rust_triple})"
 
     local rustflags="-Zunstable-options -Cpanic=immediate-abort"
+    if [[ "$zig_target" == x86_64-* ]]; then
+        rustflags="${rustflags} -Ctarget-feature=+sse4.1"
+    fi
     if [[ "$zig_target" != *-windows ]]; then
         rustflags="${rustflags} -Cforce-unwind-tables=no"
     fi
@@ -55,11 +58,11 @@ build_one() {
 
     local obj
     obj="$(llvm-ar t "${raw_archive}" | grep '^oxc_parser_zig')"
-    (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
 
     local final_obj="${tmp_dir}/oxc_parser.o"
     case "$zig_target" in
         *-linux)
+            (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
             llvm-objcopy \
                 --keep-global-symbol=oxc_parse \
                 --keep-global-symbol=oxc_free \
@@ -70,12 +73,14 @@ build_one() {
             llvm-strip --strip-unneeded "${final_obj}"
             ;;
         *-macos)
+            (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
             llvm-objcopy \
                 --keep-global-symbol=_oxc_parse \
                 --keep-global-symbol=_oxc_free \
                 "${tmp_dir}/${obj}" "${final_obj}"
             ;;
         *-windows)
+            (cd "${tmp_dir}" && llvm-ar x "${OLDPWD}/${raw_archive}" "${obj}")
             cp "${tmp_dir}/${obj}" "${final_obj}"
             ;;
     esac
@@ -83,9 +88,12 @@ build_one() {
     mkdir -p ../dist "${tmp_dir}/pkg"
     llvm-ar rcs "${tmp_dir}/pkg/liboxc_parser.a" "${final_obj}"
     cp ../LICENSE ../THIRD_PARTY_LICENSES "${tmp_dir}/pkg/"
+    if [[ -f ../include/oxc_parser.h ]]; then
+        cp ../include/oxc_parser.h "${tmp_dir}/pkg/"
+    fi
 
     local tarball="../dist/oxc_parser-${zig_target}.tar.gz"
-    tar -czf "${tarball}" -C "${tmp_dir}/pkg" liboxc_parser.a LICENSE THIRD_PARTY_LICENSES
+    tar -czf "${tarball}" -C "${tmp_dir}/pkg" .
     echo "    Packaged ${tarball} ($(du -h "${tarball}" | cut -f1))"
 
     # Also copy host linux archive to target/liboxc_parser_bare.a for local dev

@@ -1102,10 +1102,540 @@ pub fn OptUnionNiche(comptime T: type, comptime union_field: []const u8) type {
 
     let layout_test_path = repo_root.join("src/ast_layout_test.zig");
     fs::write(&layout_test_path, layout_test).expect("write src/ast_layout_test.zig");
+
+    let c_header_path = repo_root.join("include/oxc_parser.h");
+    fs::create_dir_all(c_header_path.parent().unwrap()).expect("mkdir include");
+    let c_header = emit_c_header(&emitted_types, &layouts, &structs, &enums, &bitflags);
+    fs::write(&c_header_path, c_header).expect("write include/oxc_parser.h");
+
     eprintln!(
-        "Wrote {} and {} ({} types)",
+        "Wrote {}, {}, and {} ({} types)",
         out_path.display(),
         layout_test_path.display(),
+        c_header_path.display(),
         emitted_types.len()
     );
+}
+
+fn c_ident(s: &str) -> String {
+    let s = s.strip_prefix("r#").unwrap_or(s);
+    const C_KEYWORDS: &[&str] = &[
+        "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+        "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
+        "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
+        "union", "unsigned", "void", "volatile", "while", "bool", "true", "false", "typeof", "asm",
+        // C++ keywords too so header works in C++
+        "class", "namespace", "template", "typename", "operator", "new", "delete", "try", "catch",
+        "throw", "export", "import", "public", "private", "protected", "virtual", "override",
+        "final", "explicit", "friend", "mutable", "nullptr", "this", "using", "and", "or", "not",
+        "xor", "bitand", "bitor", "compl",
+    ];
+    if C_KEYWORDS.contains(&s) {
+        format!("{s}_")
+    } else {
+        s.to_string()
+    }
+}
+
+fn rust_to_c_type(
+    raw_ty: &str,
+    layouts: &BTreeMap<String, LayoutInfo>,
+    enums: &HashMap<String, EnumDef>,
+    bitflags: &HashMap<String, BitflagsDef>,
+    structs: &HashMap<String, StructDef>,
+    field_slot_size: Option<usize>,
+    value_deps: &mut Vec<String>,
+) -> String {
+    let ty = strip_cell(raw_ty.trim());
+
+    match ty {
+        "bool" => return "bool".into(),
+        "u8" => return "uint8_t".into(),
+        "u16" => return "uint16_t".into(),
+        "u32" | "char" | "NodeId" | "ScopeId" | "SymbolId" | "ReferenceId" | "LabelId"
+        | "NonZeroU32" | "NonMaxU32" => return "uint32_t".into(),
+        "u64" => return "uint64_t".into(),
+        "usize" => return "size_t".into(),
+        "i8" => return "int8_t".into(),
+        "i16" => return "int16_t".into(),
+        "i32" => return "int32_t".into(),
+        "i64" => return "int64_t".into(),
+        "f32" => return "float".into(),
+        "f64" => return "double".into(),
+        "Span" => return "OxcSpan".into(),
+        "Str" | "JSStr" => return "OxcStr".into(),
+        "Ident" => return "OxcIdent".into(),
+        _ => {}
+    }
+
+    // Box<T> / ArenaBox<T> -> const OxcT *
+    if let Some(inner) = ty
+        .strip_prefix("Box<")
+        .or_else(|| ty.strip_prefix("ArenaBox<"))
+        .and_then(|s| s.strip_suffix('>'))
+    {
+        let mut dummy = Vec::new();
+        let ct = rust_to_c_type(inner, layouts, enums, bitflags, structs, None, &mut dummy);
+        return format!("const {ct} *");
+    }
+
+    // Vec<T> / ArenaVec<T> -> inline typed struct
+    if let Some(inner) = ty
+        .strip_prefix("Vec<")
+        .or_else(|| ty.strip_prefix("ArenaVec<"))
+        .and_then(|s| s.strip_suffix('>'))
+    {
+        let mut dummy = Vec::new();
+        let ct = rust_to_c_type(inner, layouts, enums, bitflags, structs, None, &mut dummy);
+        return format!("struct {{ const {ct} *ptr; uint32_t len; uint32_t cap; const void *alloc; }}");
+    }
+
+    // Option<...>
+    if let Some(inner) = ty.strip_prefix("Option<").and_then(|s| s.strip_suffix('>')) {
+        if let Some(boxed) = inner
+            .strip_prefix("Box<")
+            .or_else(|| inner.strip_prefix("ArenaBox<"))
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            let mut dummy = Vec::new();
+            let ct = rust_to_c_type(boxed, layouts, enums, bitflags, structs, None, &mut dummy);
+            return format!("const {ct} *");
+        }
+        if matches!(inner, "Str" | "JSStr") {
+            return "OxcStr".into();
+        }
+        if inner == "Ident" {
+            return "OxcIdent".into();
+        }
+        if let Some(vec_inner) = inner
+            .strip_prefix("Vec<")
+            .or_else(|| inner.strip_prefix("ArenaVec<"))
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            let mut dummy = Vec::new();
+            let ct = rust_to_c_type(vec_inner, layouts, enums, bitflags, structs, None, &mut dummy);
+            return format!("struct {{ const {ct} *ptr; uint32_t len; uint32_t cap; const void *alloc; }}");
+        }
+        if matches!(
+            inner,
+            "ScopeId" | "SymbolId" | "ReferenceId" | "LabelId" | "NodeId" | "NonZeroU32" | "NonMaxU32"
+        ) {
+            return "uint32_t".into();
+        }
+        if inner == "u64" {
+            return "OxcOptU64".into();
+        }
+        if inner == "u32" {
+            return "OxcOptU32".into();
+        }
+        if inner == "u8" {
+            return "OxcOptU8".into();
+        }
+        if inner == "bool" {
+            return "uint8_t".into();
+        }
+        if inner == "Span" {
+            return "OxcOptSpan".into();
+        }
+        if let Some(e) = enums.get(inner) {
+            let is_fieldless = e.variants.iter().all(|v| v.payload.is_none() && !v.is_inherit);
+            if is_fieldless {
+                return "uint8_t".into();
+            } else {
+                value_deps.push(inner.to_string());
+                return format!("Oxc{inner}");
+            }
+        }
+        if let Some(li) = layouts.get(inner) {
+            value_deps.push(inner.to_string());
+            if let Some(slot) = field_slot_size {
+                if slot < li.size + li.align {
+                    return format!("Oxc{inner}");
+                }
+            } else {
+                return format!("Oxc{inner}");
+            }
+            return format!("struct {{ uint8_t tag; Oxc{inner} value; }}");
+        }
+    }
+
+    if let Some(bf) = bitflags.get(ty) {
+        return format!("Oxc{}", bf.name);
+    }
+
+    if layouts.contains_key(ty) || enums.contains_key(ty) || structs.contains_key(ty) {
+        value_deps.push(ty.to_string());
+        return format!("Oxc{ty}");
+    }
+
+    format!("uint32_t /* UNKNOWN: {ty} */")
+}
+
+fn emit_c_header(
+    emitted_types: &[String],
+    layouts: &BTreeMap<String, LayoutInfo>,
+    structs: &HashMap<String, StructDef>,
+    enums: &HashMap<String, EnumDef>,
+    bitflags: &HashMap<String, BitflagsDef>,
+) -> String {
+    let mut out = String::new();
+    out.push_str(
+        r#"/* Auto-generated by rslib/gen_zig_ast. DO NOT EDIT DIRECTLY. */
+#ifndef OXC_PARSER_H
+#define OXC_PARSER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* --- Core primitive types --- */
+
+typedef struct OxcSpan {
+#ifdef _MSC_VER
+    __declspec(align(8)) uint32_t start;
+#else
+    _Alignas(8) uint32_t start;
+#endif
+    uint32_t end;
+} OxcSpan;
+
+typedef struct OxcOptSpan {
+    uint32_t tag;
+    OxcSpan span;
+} OxcOptSpan;
+
+typedef struct OxcStr {
+    const uint8_t *ptr; /* NULL when Option<Str> is None */
+    size_t len;
+} OxcStr;
+
+typedef struct OxcIdent {
+    const uint8_t *ptr; /* NULL when Option<Ident> is None */
+    uint64_t len_and_hash; /* lower 32 bits = byte length */
+} OxcIdent;
+
+static inline uint32_t oxc_ident_len(OxcIdent id) {
+    return (uint32_t)(id.len_and_hash & 0xFFFFFFFFu);
+}
+
+typedef struct OxcOptU64 {
+    uint64_t tag;
+    uint64_t value;
+} OxcOptU64;
+
+typedef struct OxcOptU32 {
+    uint32_t tag;
+    uint32_t value;
+} OxcOptU32;
+
+typedef struct OxcOptU8 {
+    uint8_t tag;
+    uint8_t value;
+} OxcOptU8;
+
+/* --- Bitflags --- */
+
+"#,
+    );
+
+    let mut bf_names: Vec<&String> = bitflags.keys().collect();
+    bf_names.sort();
+    for name in bf_names {
+        let bf = &bitflags[name];
+        let c_repr = match bf.repr.as_str() {
+            "u8" => "uint8_t",
+            "u16" => "uint16_t",
+            "u32" => "uint32_t",
+            "u64" => "uint64_t",
+            _ => "uint8_t",
+        };
+        out.push_str(&format!("typedef {c_repr} Oxc{};\n", bf.name));
+        let prefix = to_snake_case(&bf.name).to_ascii_uppercase();
+        for (bit, fname) in &bf.bits {
+            let cname = to_snake_case(fname).to_ascii_uppercase();
+            out.push_str(&format!("#define OXC_{prefix}_{cname} (({c_repr})(1u << {bit}))\n"));
+        }
+        out.push('\n');
+    }
+
+    // Forward declarations for all structs and tagged unions
+    out.push_str("/* --- Forward declarations --- */\n\n");
+    let emitted_set: HashSet<&String> = emitted_types.iter().collect();
+    for name in emitted_types {
+        if let Some(edef) = enums.get(name) {
+            let mut visited = HashSet::new();
+            let variants = flatten_enum_variants(name, enums, &mut visited);
+            let is_fieldless = variants.iter().all(|v| v.payload.is_none());
+            if !is_fieldless {
+                out.push_str(&format!("typedef struct Oxc{name} Oxc{name};\n"));
+            }
+            let _ = edef;
+        } else {
+            out.push_str(&format!("typedef struct Oxc{name} Oxc{name};\n"));
+        }
+    }
+    out.push('\n');
+
+    // Emit all fieldless enums first (no dependencies)
+    out.push_str("/* --- Fieldless enums --- */\n\n");
+    for name in emitted_types {
+        if enums.contains_key(name) {
+            let mut visited = HashSet::new();
+            let variants = flatten_enum_variants(name, enums, &mut visited);
+            if variants.iter().all(|v| v.payload.is_none()) {
+                let layout = &layouts[name];
+                let c_repr = match layout.size {
+                    1 => "uint8_t",
+                    2 => "uint16_t",
+                    4 => "uint32_t",
+                    _ => "uint8_t",
+                };
+                out.push_str(&format!("typedef {c_repr} Oxc{name};\n"));
+                let prefix = to_snake_case(name).to_ascii_uppercase();
+                let mut next_disc: u64 = 0;
+                for v in &variants {
+                    let d = v.discriminant.unwrap_or(next_disc);
+                    next_disc = d + 1;
+                    let vname = to_snake_case(&v.name).to_ascii_uppercase();
+                    out.push_str(&format!("#define OXC_{prefix}_{vname} (({c_repr}){d})\n"));
+                }
+                out.push('\n');
+            }
+        }
+    }
+
+    // Build body + value dependencies for every struct & tagged union
+    let mut bodies: HashMap<String, String> = HashMap::new();
+    let mut deps_map: HashMap<String, Vec<String>> = HashMap::new();
+
+    for name in emitted_types {
+        let layout = &layouts[name];
+        let mut deps = Vec::new();
+
+        if enums.contains_key(name) {
+            let mut visited = HashSet::new();
+            let variants = flatten_enum_variants(name, enums, &mut visited);
+            if variants.iter().all(|v| v.payload.is_none()) {
+                continue;
+            }
+            let mut body = String::new();
+            let prefix = to_snake_case(name).to_ascii_uppercase();
+            let mut next_disc: u64 = 0;
+            let mut resolved: Vec<(String, u64, Option<String>)> = Vec::new();
+            for v in &variants {
+                let d = v.discriminant.unwrap_or(next_disc);
+                next_disc = d + 1;
+                let cname = to_snake_case(&v.name).to_ascii_uppercase();
+                body.push_str(&format!("#define OXC_{prefix}_{cname} ((uint8_t){d})\n"));
+                let c_pay = v.payload.as_ref().map(|p| {
+                    rust_to_c_type(p, layouts, enums, bitflags, structs, None, &mut deps)
+                });
+                resolved.push((c_ident(&to_snake_case(&v.name)), d, c_pay));
+            }
+            body.push_str(&format!("struct Oxc{name} {{\n"));
+            body.push_str("    uint8_t tag;\n");
+            body.push_str("    union {\n");
+            let mut any_pay = false;
+            for (vname, _, cpay) in &resolved {
+                if let Some(cp) = cpay {
+                    body.push_str(&format!("        {cp} {vname};\n"));
+                    any_pay = true;
+                }
+            }
+            if !any_pay {
+                body.push_str("        uint8_t _empty;\n");
+            }
+            body.push_str("    } payload;\n");
+            body.push_str("};\n\n");
+            bodies.insert(name.clone(), body);
+            deps_map.insert(name.clone(), deps);
+        } else if let Some(sdef) = structs.get(name) {
+            let mut body = String::new();
+            body.push_str(&format!("struct Oxc{name} {{\n"));
+            if sdef.is_tuple && sdef.tuple_types.len() == 1 {
+                let ct = rust_to_c_type(
+                    &sdef.tuple_types[0],
+                    layouts,
+                    enums,
+                    bitflags,
+                    structs,
+                    Some(layout.size),
+                    &mut deps,
+                );
+                body.push_str(&format!("    {ct} value;\n"));
+            } else {
+                let mut sorted_fields = layout.fields.clone();
+                sorted_fields.sort_by_key(|(_, off)| *off);
+                for (idx, (fname, off)) in sorted_fields.iter().enumerate() {
+                    let next_off = if idx + 1 < sorted_fields.len() {
+                        sorted_fields[idx + 1].1
+                    } else {
+                        layout.size
+                    };
+                    let slot = next_off.saturating_sub(*off);
+                    if let Some(rty) = sdef.fields.get(fname) {
+                        let ct = rust_to_c_type(
+                            rty,
+                            layouts,
+                            enums,
+                            bitflags,
+                            structs,
+                            Some(slot),
+                            &mut deps,
+                        );
+                        let cname = c_ident(fname);
+                        body.push_str(&format!("    {ct} {cname};\n"));
+                    }
+                }
+            }
+            body.push_str("};\n\n");
+            bodies.insert(name.clone(), body);
+            deps_map.insert(name.clone(), deps);
+        }
+    }
+
+    // Topological sort so value-embedded structs are defined before use
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut order: Vec<String> = Vec::new();
+    fn topo_visit(
+        name: &str,
+        deps_map: &HashMap<String, Vec<String>>,
+        bodies: &HashMap<String, String>,
+        visited: &mut HashSet<String>,
+        order: &mut Vec<String>,
+    ) {
+        if !bodies.contains_key(name) || !visited.insert(name.to_string()) {
+            return;
+        }
+        if let Some(deps) = deps_map.get(name) {
+            for d in deps {
+                topo_visit(d, deps_map, bodies, visited, order);
+            }
+        }
+        order.push(name.to_string());
+    }
+    for name in emitted_types {
+        topo_visit(name, &deps_map, &bodies, &mut visited, &mut order);
+    }
+
+    out.push_str("/* --- AST structs & tagged unions --- */\n\n");
+    for name in &order {
+        out.push_str(&bodies[name]);
+    }
+
+    // FFI Parse API
+    out.push_str(
+        r#"/* --- Parser FFI API --- */
+
+typedef struct OxcParseOptions {
+    OxcLanguage language;
+    OxcModuleKind module_kind;
+    OxcLanguageVariant variant;
+    bool parse_regular_expression;
+    bool allow_return_outside_function;
+    bool preserve_parens;
+    bool allow_v8_intrinsics;
+} OxcParseOptions;
+
+typedef uint8_t OxcSeverity;
+#define OXC_SEVERITY_WARNING ((uint8_t)0)
+#define OXC_SEVERITY_ERROR   ((uint8_t)1)
+#define OXC_SEVERITY_ADVICE  ((uint8_t)2)
+
+typedef struct OxcLabeledSpan {
+    OxcSpan span;
+    OxcStr label;
+    bool primary;
+} OxcLabeledSpan;
+
+typedef struct OxcDiagnostic {
+    OxcStr message;
+    OxcStr help;
+    struct { const OxcLabeledSpan *ptr; uint32_t len; uint32_t cap; const void *alloc; } labels;
+    OxcSeverity severity;
+} OxcDiagnostic;
+
+typedef struct OxcParseResult {
+    void *allocator;
+    const OxcProgram *program;
+    const OxcDiagnostic *diagnostics_ptr;
+    size_t diagnostics_len;
+    bool fatal_error;
+    bool is_flow_language;
+} OxcParseResult;
+
+/* Allocator hooks that the host program must provide (or define OXC_PARSER_DEFAULT_ALLOCATOR in one .c file). */
+extern void *oxc_zig_alloc(size_t size, size_t align);
+extern void  oxc_zig_dealloc(void *ptr, size_t size, size_t align);
+extern void *oxc_zig_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
+
+extern OxcParseResult oxc_parse(const uint8_t *source_ptr, size_t source_len, const OxcParseOptions *options);
+extern void oxc_free(void *allocator);
+
+#ifdef OXC_PARSER_DEFAULT_ALLOCATOR
+#include <stdlib.h>
+#include <string.h>
+
+void *oxc_zig_alloc(size_t size, size_t align) {
+    if (size == 0) return NULL;
+#ifdef _WIN32
+    return _aligned_malloc(size, align < sizeof(void *) ? sizeof(void *) : align);
+#else
+    void *p = NULL;
+    if (align < sizeof(void *)) align = sizeof(void *);
+    if (posix_memalign(&p, align, size) != 0) return NULL;
+    return p;
+#endif
+}
+
+void oxc_zig_dealloc(void *ptr, size_t size, size_t align) {
+    (void)size;
+    (void)align;
+#ifdef _WIN32
+    _aligned_free(ptr);
+#else
+    free(ptr);
+#endif
+}
+
+void *oxc_zig_realloc(void *ptr, size_t old_size, size_t align, size_t new_size) {
+    void *p = oxc_zig_alloc(new_size, align);
+    if (p && ptr) {
+        size_t n = old_size < new_size ? old_size : new_size;
+        memcpy(p, ptr, n);
+    }
+    oxc_zig_dealloc(ptr, old_size, align);
+    return p;
+}
+#endif /* OXC_PARSER_DEFAULT_ALLOCATOR */
+
+"#,
+    );
+
+    // Emit C11 _Static_assert checks (gated on 64-bit C11)
+    out.push_str("#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && UINTPTR_MAX == UINT64_MAX\n");
+    for name in &order {
+        if !emitted_set.contains(name) {
+            continue;
+        }
+        let layout = &layouts[name];
+        out.push_str(&format!(
+            "_Static_assert(sizeof(Oxc{name}) == {}, \"Oxc{name} size mismatch\");\n",
+            layout.size
+        ));
+        for (fname, off) in &layout.fields {
+            let cname = c_ident(fname);
+            out.push_str(&format!(
+                "_Static_assert(offsetof(Oxc{name}, {cname}) == {off}, \"Oxc{name}.{cname} offset mismatch\");\n"
+            ));
+        }
+    }
+    out.push_str("#endif\n\n");
+
+    out.push_str("#ifdef __cplusplus\n}\n#endif\n\n#endif /* OXC_PARSER_H */\n");
+    out
 }

@@ -4,20 +4,11 @@ const builtin = @import("builtin");
 pub const ast = @import("ast.zig");
 
 comptime {
-    if (!builtin.link_libc) {
-        if (builtin.os.tag == .windows) {
-            @export(&_fltused_val, .{ .name = "_fltused" });
-            @export(&oxc_ceil, .{ .name = "ceil" });
-        } else {
-            @export(&oxc_ceil, .{ .name = "ceil", .linkage = .weak });
-        }
+    if (!builtin.link_libc and builtin.os.tag == .windows) {
+        @export(&_fltused_val, .{ .name = "_fltused" });
     }
 }
 const _fltused_val: i32 = 0;
-
-fn oxc_ceil(x: f64) callconv(.c) f64 {
-    return @ceil(x);
-}
 
 pub const SourceType = struct {
     language: ast.Language = .java_script,

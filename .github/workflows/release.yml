@@ -114,15 +114,17 @@ jobs:
       - name: Update build.zig.zon URLs and hashes
         run: ./scripts/update_zon.sh "${{ steps.meta.outputs.tag }}" "${{ github.repository }}"
 
-      - name: Verify Zig tests with lazy-fetched release binary
-        run: zig build test
+      - name: Verify Zig tests & C11 header
+        run: |
+          zig build test
+          cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_parser.h
 
-      - name: Commit and push updated AST + build.zig.zon
+      - name: Commit and push updated AST + C header + build.zig.zon
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/ast.zig src/ast_layout_test.zig build.zig.zon
+          git add src/ast.zig src/ast_layout_test.zig include/oxc_parser.h build.zig.zon
           if ! git diff --cached --quiet; then
-            git commit -m "chore: update generated AST and build.zig.zon for ${{ steps.meta.outputs.tag }}"
+            git commit -m "chore: update generated AST, C header, and build.zig.zon for ${{ steps.meta.outputs.tag }}"
             git push origin main
           fi
