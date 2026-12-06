@@ -119,7 +119,7 @@ jobs:
           fi
 
       - name: Update build.zig.zon URLs and hashes
-        run: ./scripts/update_zon.sh "${{ steps.meta.outputs.tag }}" "${{ github.repository }}"
+        run: zig build update-zon -- "${{ steps.meta.outputs.tag }}" "${{ github.repository }}"
 
       - name: Verify Zig tests & C/C++ headers (64-bit + 32-bit/wasm32)
         run: |
