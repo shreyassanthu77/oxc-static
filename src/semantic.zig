@@ -1,28 +1,7 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const oxc = @import("oxc");
 
 pub const ast = oxc.ast;
-
-comptime {
-    if (!builtin.link_libc) {
-        if (builtin.os.tag == .windows) {
-            @export(&oxc_fmod, .{ .name = "fmod" });
-            @export(&oxc_pow, .{ .name = "pow" });
-        } else {
-            @export(&oxc_fmod, .{ .name = "fmod", .linkage = .weak });
-            @export(&oxc_pow, .{ .name = "pow", .linkage = .weak });
-        }
-    }
-}
-
-fn oxc_fmod(x: f64, y: f64) callconv(.c) f64 {
-    return @rem(x, y);
-}
-
-fn oxc_pow(x: f64, y: f64) callconv(.c) f64 {
-    return std.math.pow(f64, x, y);
-}
 
 pub const Options = struct {
     check_syntax_error: bool = false,

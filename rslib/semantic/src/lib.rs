@@ -13,6 +13,39 @@ use oxc_zig_common::{FfiDiagnostic, FfiParseResult, ZigGlobalAlloc, alloc_str, f
 #[global_allocator]
 static ALLOC: ZigGlobalAlloc = ZigGlobalAlloc;
 
+// Self-contained math & Linux aarch64 std_detect shims.
+// These are localized inside oxc_semantic.o during packaging so they never
+// leak into the global symbol table or require -lm / libc.
+#[unsafe(no_mangle)]
+pub extern "C" fn fmod(x: f64, y: f64) -> f64 {
+    libm::fmod(x, y)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pow(x: f64, y: f64) -> f64 {
+    libm::pow(x, y)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+mod aarch64_linux_stubs {
+    use core::ffi::c_void;
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn open(_path: *const u8, _oflag: i32, _args: ...) -> i32 {
+        -1
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn read(_fd: i32, _buf: *mut c_void, _count: usize) -> isize {
+        -1
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn close(_fd: i32) -> i32 {
+        -1
+    }
+}
+
 #[repr(C)]
 pub struct FfiSemanticOptions {
     pub check_syntax_error: bool,

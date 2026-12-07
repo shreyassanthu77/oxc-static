@@ -15,3 +15,4 @@ oxc_span.workspace = true
 oxc_str.workspace = true
 oxc_syntax.workspace = true
 oxc_zig_common = { path = "../common" }
+libm = "0.2"

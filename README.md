@@ -119,8 +119,8 @@ Compile:
 # Parser only (no -lm needed):
 cc -std=c11 -O3 main.c liboxc_parser.a -o main
 
-# Parser + semantic:
-cc -std=c11 -O3 main.c liboxc_parser.a liboxc_semantic.a -lm -o main
+# Parser + semantic (no -lm needed):
+cc -std=c11 -O3 main.c liboxc_parser.a liboxc_semantic.a -o main
 ```
 
 For custom / `nostd` allocators, omit `#define OXC_PARSER_DEFAULT_ALLOCATOR` and define:

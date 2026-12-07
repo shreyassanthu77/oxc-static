@@ -121,17 +121,13 @@ fn runCargo(
     target: releases.Target,
     quiet: bool,
 ) !void {
-    var rustflags: std.ArrayList(u8) = .empty;
-    try rustflags.appendSlice(allocator, "-Zunstable-options -Cpanic=immediate-abort");
-    if (target.has_sse41) {
-        try rustflags.appendSlice(allocator, " -Ctarget-feature=+sse4.1");
-    }
-    if (target.no_unwind_tables) {
-        try rustflags.appendSlice(allocator, " -Cforce-unwind-tables=no");
-    }
+    const rustflags = if (target.extra_rustflags.len > 0)
+        try std.fmt.allocPrint(allocator, "-Zunstable-options -Cpanic=immediate-abort {s}", .{target.extra_rustflags})
+    else
+        "-Zunstable-options -Cpanic=immediate-abort";
 
     var env = try base_env.clone(allocator);
-    try env.put("RUSTFLAGS", rustflags.items);
+    try env.put("RUSTFLAGS", rustflags);
 
     const argv = &.{
         "cargo",
