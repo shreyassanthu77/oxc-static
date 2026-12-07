@@ -20,7 +20,7 @@ pub const Span = if (@sizeOf(usize) == 8) extern struct {
 };
 
 pub const OptSpan = extern struct {
-    tag: u32,
+    tag: u8,
     span: Span,
 
     pub fn get(self: OptSpan) ?Span {
@@ -64,12 +64,21 @@ pub const JSStr = extern struct {
 pub const OptJSStr = extern struct {
     ptr: ?[*]const u8,
     len: u32,
-    has_lone_surrogate: bool,
+    /// Niche-encoded `Option<JSStr>`: `0` = false, `1` = true, `2` = None (other fields uninitialized).
+    has_lone_surrogate: u8,
+
+    pub fn get(self: OptJSStr) ?JSStr {
+        if (self.has_lone_surrogate == 2) return null;
+        return .{
+            .ptr = self.ptr.?,
+            .len = self.len,
+            .has_lone_surrogate = self.has_lone_surrogate != 0,
+        };
+    }
 
     pub fn slice(self: OptJSStr) ?[]const u8 {
-        const p = self.ptr orelse return null;
-        if (self.len == 0) return &.{};
-        return p[0..self.len];
+        const js = self.get() orelse return null;
+        return js.slice();
     }
 };
 
@@ -134,7 +143,7 @@ pub fn OptVec(comptime T: type) type {
         ptr: ?[*]const T,
         len: u32,
         cap: u32,
-        alloc: *const anyopaque,
+        alloc: ?*const anyopaque,
 
         pub fn slice(self: @This()) ?[]const T {
             const p = self.ptr orelse return null;
@@ -143,6 +152,15 @@ pub fn OptVec(comptime T: type) type {
         }
     };
 }
+
+pub const Id = extern struct {
+    raw: u32,
+
+    /// Decodes Rust `NonMaxU32` (`raw ^ u32::MAX`).
+    pub fn get(self: Id) u32 {
+        return self.raw ^ std.math.maxInt(u32);
+    }
+};
 
 pub const OptId = extern struct {
     raw: u32,
@@ -155,7 +173,7 @@ pub const OptId = extern struct {
 };
 
 pub const OptU64 = extern struct {
-    tag: u64,
+    tag: u8,
     value: u64,
 
     pub fn get(self: OptU64) ?u64 {
@@ -165,7 +183,7 @@ pub const OptU64 = extern struct {
 };
 
 pub const OptU32 = extern struct {
-    tag: u32,
+    tag: u8,
     value: u32,
 
     pub fn get(self: OptU32) ?u32 {
@@ -282,6 +300,17 @@ pub const ElementKind = packed struct(u8) {
     _pad0: u3 = 0,
 };
 
+pub const Flags = packed struct(u8) {
+    d: bool = false,
+    g: bool = false,
+    i: bool = false,
+    m: bool = false,
+    s: bool = false,
+    u: bool = false,
+    v: bool = false,
+    y: bool = false,
+};
+
 pub const Modifier = packed struct(u8) {
     i: bool = false,
     m: bool = false,
@@ -296,7 +325,12 @@ pub const NodeFlags = packed struct(u8) {
 
 pub const ReferenceFlags = packed struct(u8) {
     read: bool = false,
-    _pad0: u7 = 0,
+    write: bool = false,
+    @"type": bool = false,
+    value_as_type: bool = false,
+    namespace: bool = false,
+    member_write_target: bool = false,
+    _pad0: u2 = 0,
 };
 
 pub const RegExpFlags = packed struct(u8) {
@@ -330,14 +364,29 @@ pub const ScopeFlags = packed struct(u16) {
 pub const SymbolFlags = packed struct(u32) {
     function_scoped_variable: bool = false,
     block_scoped_variable: bool = false,
-    _pad0: u1 = 0,
+    const_variable: bool = false,
     class: bool = false,
-    _pad1: u28 = 0,
+    catch_variable: bool = false,
+    function: bool = false,
+    import: bool = false,
+    type_import: bool = false,
+    type_alias: bool = false,
+    interface: bool = false,
+    regular_enum: bool = false,
+    const_enum: bool = false,
+    enum_member: bool = false,
+    type_parameter: bool = false,
+    namespace_module: bool = false,
+    value_module: bool = false,
+    ambient: bool = false,
+    function_expression: bool = false,
+    async_or_generator_function: bool = false,
+    _pad0: u13 = 0,
 };
 
 pub const AccessorProperty = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"type": AccessorPropertyType,
     static: bool,
     override: bool,
@@ -566,14 +615,14 @@ pub const Argument = extern struct {
 
 pub const ArrayAssignmentTarget = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     elements: Vec(OptUnion(AssignmentTargetMaybeDefault)),
     rest: ?*const AssignmentTargetRest,
 };
 
 pub const ArrayExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     elements: Vec(ArrayExpressionElement),
 };
 
@@ -788,7 +837,7 @@ pub const ArrayExpressionElement = extern struct {
 
 pub const ArrayPattern = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     elements: Vec(OptUnion(BindingPattern)),
     rest: ?*const BindingRestElement,
 };
@@ -1000,7 +1049,7 @@ pub const ArrowFunctionBody = extern struct {
 
 pub const ArrowFunctionExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     type_parameters: ?*const TSTypeParameterDeclaration,
     params: *const FormalParameters,
@@ -1013,7 +1062,7 @@ pub const ArrowFunctionExpression = extern struct {
 
 pub const AssignmentExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     operator: AssignmentOperator,
     left: AssignmentTarget,
     right: Expression,
@@ -1040,7 +1089,7 @@ pub const AssignmentOperator = enum(u8) {
 
 pub const AssignmentPattern = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     left: BindingPattern,
     right: Expression,
 };
@@ -1247,47 +1296,47 @@ pub const AssignmentTargetProperty = extern struct {
 
 pub const AssignmentTargetPropertyIdentifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     binding: IdentifierReference,
     init: OptUnion(Expression),
 };
 
 pub const AssignmentTargetPropertyProperty = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: PropertyKey,
     binding: AssignmentTargetMaybeDefault,
 };
 
 pub const AssignmentTargetRest = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     target: AssignmentTarget,
 };
 
 pub const AssignmentTargetWithDefault = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     binding: AssignmentTarget,
     init: Expression,
 };
 
 pub const AwaitExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     argument: Expression,
 };
 
 pub const BigIntLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     value: Str,
     raw: OptStr,
 };
 
 pub const BinaryExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     operator: BinaryOperator,
     left: Expression,
     right: Expression,
@@ -1320,7 +1369,7 @@ pub const BinaryOperator = enum(u8) {
 
 pub const BindingIdentifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     symbol_id: OptId,
     name: Ident,
 };
@@ -1368,7 +1417,7 @@ pub const BindingPattern = extern struct {
 
 pub const BindingProperty = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     shorthand: bool,
     key: PropertyKey,
     value: BindingPattern,
@@ -1376,20 +1425,20 @@ pub const BindingProperty = extern struct {
 
 pub const BindingRestElement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     argument: BindingPattern,
 };
 
 pub const BlockStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     body: Vec(Statement),
 };
 
 pub const BooleanLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     value: bool,
 };
 
@@ -1410,13 +1459,13 @@ pub const BoundaryAssertionKind = enum(u8) {
 
 pub const BreakStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     label: OptPtrNiche(LabelIdentifier, "name"),
 };
 
 pub const CallExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     optional: bool,
     pure: bool,
     callee: Expression,
@@ -1432,7 +1481,7 @@ pub const CapturingGroup = extern struct {
 
 pub const CatchClause = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     param: OptUnionNiche(CatchParameter, "pattern"),
     body: *const BlockStatement,
@@ -1440,7 +1489,7 @@ pub const CatchClause = extern struct {
 
 pub const CatchParameter = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     pattern: BindingPattern,
     type_annotation: ?*const TSTypeAnnotation,
 };
@@ -1492,7 +1541,7 @@ pub const ChainElement = extern struct {
 
 pub const ChainExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: ChainElement,
 };
 
@@ -1600,7 +1649,7 @@ pub const CharacterKind = enum(u8) {
 
 pub const Class = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     decorators: Vec(Decorator),
     id: OptPtrNiche(BindingIdentifier, "name"),
@@ -1615,7 +1664,7 @@ pub const Class = extern struct {
 
 pub const ClassBody = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     body: Vec(ClassElement),
 };
 
@@ -1688,7 +1737,7 @@ pub const ClassType = enum(u8) {
 
 pub const Comment = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     attached_to: u32,
     placement: CommentPlacement,
     kind: CommentKind,
@@ -1735,7 +1784,7 @@ pub const CommentPosition = enum(u8) {
 
 pub const ComputedMemberExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     optional: bool,
     object: Expression,
     expression: Expression,
@@ -1743,7 +1792,7 @@ pub const ComputedMemberExpression = extern struct {
 
 pub const ConditionalExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"test": Expression,
     consequent: Expression,
     alternate: Expression,
@@ -1751,13 +1800,13 @@ pub const ConditionalExpression = extern struct {
 
 pub const ContinueStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     label: OptPtrNiche(LabelIdentifier, "name"),
 };
 
 pub const DebuggerStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const Declaration = extern struct {
@@ -1827,13 +1876,13 @@ pub const Declaration = extern struct {
 
 pub const Decorator = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
 };
 
 pub const Directive = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: StringLiteral,
     directive: Str,
 };
@@ -1845,7 +1894,7 @@ pub const Disjunction = extern struct {
 
 pub const DoWhileStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     body: Statement,
     @"test": Expression,
 };
@@ -1861,17 +1910,17 @@ pub const DynamicImport = extern struct {
 
 pub const Elision = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const EmptyStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const ExportAllDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     export_kind: ImportOrExportKind,
     exported: OptUnion(ModuleExportName),
     source: StringLiteral,
@@ -1880,13 +1929,13 @@ pub const ExportAllDeclaration = extern struct {
 
 pub const ExportDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     declaration: Declaration,
 };
 
 pub const ExportDefaultDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     declaration: ExportDefaultDeclarationKind,
 };
 
@@ -2151,7 +2200,7 @@ pub const ExportExportName = extern struct {
 
 pub const ExportFromDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     export_kind: ImportOrExportKind,
     specifiers: Vec(ExportSpecifier),
     source: StringLiteral,
@@ -2238,14 +2287,14 @@ pub const ExportLocalName = extern struct {
 
 pub const ExportNamedDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     export_kind: ImportOrExportKind,
     specifiers: Vec(ExportSpecifier),
 };
 
 pub const ExportSpecifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     export_kind: ImportOrExportKind,
     local: ModuleExportName,
     exported: ModuleExportName,
@@ -2454,7 +2503,7 @@ pub const Expression = extern struct {
 
 pub const ExpressionStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
 };
 
@@ -2471,7 +2520,7 @@ pub const FileExtension = enum(u8) {
 
 pub const ForInStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     left: ForStatementLeft,
     right: Expression,
@@ -2480,7 +2529,7 @@ pub const ForInStatement = extern struct {
 
 pub const ForOfStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     left: ForStatementLeft,
     right: Expression,
@@ -2490,7 +2539,7 @@ pub const ForOfStatement = extern struct {
 
 pub const ForStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     init: OptUnion(ForStatementInit),
     @"test": OptUnion(Expression),
@@ -2774,7 +2823,7 @@ pub const ForStatementLeft = extern struct {
 
 pub const FormalParameter = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     optional: bool,
     accessibility: OptEnum(TSAccessibility),
     readonly: bool,
@@ -2794,7 +2843,7 @@ pub const FormalParameterKind = enum(u8) {
 
 pub const FormalParameterRest = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     decorators: Vec(Decorator),
     rest: BindingRestElement,
     type_annotation: ?*const TSTypeAnnotation,
@@ -2802,7 +2851,7 @@ pub const FormalParameterRest = extern struct {
 
 pub const FormalParameters = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     kind: FormalParameterKind,
     items: Vec(FormalParameter),
     rest: ?*const FormalParameterRest,
@@ -2810,7 +2859,7 @@ pub const FormalParameters = extern struct {
 
 pub const Function = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     id: OptPtrNiche(BindingIdentifier, "name"),
     type_parameters: ?*const TSTypeParameterDeclaration,
@@ -2828,7 +2877,7 @@ pub const Function = extern struct {
 
 pub const FunctionBody = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     directives: Vec(Directive),
     statements: Vec(Statement),
 };
@@ -2842,7 +2891,7 @@ pub const FunctionType = enum(u8) {
 
 pub const Hashbang = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     value: Str,
 };
 
@@ -2852,20 +2901,20 @@ pub const I32Dummy = extern struct {
 
 pub const IdentifierName = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: Ident,
 };
 
 pub const IdentifierReference = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     reference_id: OptId,
     name: Ident,
 };
 
 pub const IfStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"test": Expression,
     consequent: Statement,
     alternate: OptUnion(Statement),
@@ -2879,7 +2928,7 @@ pub const IgnoreGroup = extern struct {
 
 pub const ImportAttribute = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     key: ImportAttributeKey,
     value: StringLiteral,
 };
@@ -2919,7 +2968,7 @@ pub const ImportAttributeKey = extern struct {
 
 pub const ImportDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     phase: OptEnum(ImportPhase),
     import_kind: ImportOrExportKind,
     specifiers: OptVec(ImportDeclarationSpecifier),
@@ -2966,7 +3015,7 @@ pub const ImportDeclarationSpecifier = extern struct {
 
 pub const ImportDefaultSpecifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     local: BindingIdentifier,
 };
 
@@ -2980,7 +3029,7 @@ pub const ImportEntry = extern struct {
 
 pub const ImportExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     phase: OptEnum(ImportPhase),
     source: Expression,
     options: OptUnion(Expression),
@@ -3028,12 +3077,12 @@ pub const ImportImportName = extern struct {
 
 pub const ImportMeta = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const ImportNamespaceSpecifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     local: BindingIdentifier,
 };
 
@@ -3049,7 +3098,7 @@ pub const ImportPhase = enum(u8) {
 
 pub const ImportSpecifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     import_kind: ImportOrExportKind,
     imported: ModuleExportName,
     local: BindingIdentifier,
@@ -3062,26 +3111,26 @@ pub const IndexedReference = extern struct {
 
 pub const JSDocNonNullableType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     postfix: bool,
     type_annotation: TSType,
 };
 
 pub const JSDocNullableType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     postfix: bool,
     type_annotation: TSType,
 };
 
 pub const JSDocUnknownType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const JSXAttribute = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: JSXAttributeName,
     value: OptUnion(JSXAttributeValue),
 };
@@ -3240,18 +3289,18 @@ pub const JSXChild = extern struct {
 
 pub const JSXClosingElement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: JSXElementName,
 };
 
 pub const JSXClosingFragment = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const JSXElement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     opening_element: *const JSXOpeningElement,
     children: Vec(JSXChild),
     closing_element: ?*const JSXClosingElement,
@@ -3304,7 +3353,7 @@ pub const JSXElementName = extern struct {
 
 pub const JSXEmptyExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const JSXExpression = extern struct {
@@ -3514,13 +3563,13 @@ pub const JSXExpression = extern struct {
 
 pub const JSXExpressionContainer = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: JSXExpression,
 };
 
 pub const JSXFragment = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     opening_fragment: JSXOpeningFragment,
     children: Vec(JSXChild),
     closing_fragment: JSXClosingFragment,
@@ -3528,13 +3577,13 @@ pub const JSXFragment = extern struct {
 
 pub const JSXIdentifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: Str,
 };
 
 pub const JSXMemberExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     object: JSXMemberExpressionObject,
     property: JSXIdentifier,
 };
@@ -3578,14 +3627,14 @@ pub const JSXMemberExpressionObject = extern struct {
 
 pub const JSXNamespacedName = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     namespace: JSXIdentifier,
     name: JSXIdentifier,
 };
 
 pub const JSXOpeningElement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: JSXElementName,
     type_arguments: ?*const TSTypeParameterInstantiation,
     attributes: Vec(JSXAttributeItem),
@@ -3593,38 +3642,38 @@ pub const JSXOpeningElement = extern struct {
 
 pub const JSXOpeningFragment = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const JSXSpreadAttribute = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     argument: Expression,
 };
 
 pub const JSXSpreadChild = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
 };
 
 pub const JSXText = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     value: Str,
     raw: OptStr,
 };
 
 pub const LabelIdentifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     label_id: OptId,
     name: Ident,
 };
 
 pub const LabeledStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     label: LabelIdentifier,
     body: Statement,
 };
@@ -3642,7 +3691,7 @@ pub const LanguageVariant = enum(u8) {
 
 pub const LogicalExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     operator: LogicalOperator,
     left: Expression,
     right: Expression,
@@ -3706,7 +3755,7 @@ pub const MemberExpression = extern struct {
 
 pub const MethodDefinition = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"type": MethodDefinitionType,
     kind: MethodDefinitionKind,
     static: bool,
@@ -3849,7 +3898,7 @@ pub const NamedReference = extern struct {
 
 pub const NewExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     pure: bool,
     callee: Expression,
     type_arguments: ?*const TSTypeParameterInstantiation,
@@ -3858,31 +3907,31 @@ pub const NewExpression = extern struct {
 
 pub const NewTarget = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const NullLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const NumericLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     raw: OptStr,
     value: f64,
 };
 
 pub const ObjectAssignmentTarget = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     properties: Vec(AssignmentTargetProperty),
     rest: ?*const AssignmentTargetRest,
 };
 
 pub const ObjectExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     properties: Vec(ObjectPropertyKind),
 };
 
@@ -3894,7 +3943,7 @@ pub const ObjectMethodKind = enum(u8) {
 
 pub const ObjectMethodProperty = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     kind: ObjectMethodKind,
     key: PropertyKey,
     value: *const Function,
@@ -3902,14 +3951,14 @@ pub const ObjectMethodProperty = extern struct {
 
 pub const ObjectPattern = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     properties: Vec(BindingProperty),
     rest: ?*const BindingRestElement,
 };
 
 pub const ObjectProperty = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     shorthand: bool,
     key: PropertyKey,
     value: Expression,
@@ -3954,7 +4003,7 @@ pub const ObjectPropertyKind = extern struct {
 
 pub const ParenthesizedExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
 };
 
@@ -3965,7 +4014,7 @@ pub const Pattern = extern struct {
 
 pub const PrivateFieldExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     optional: bool,
     object: Expression,
     field: PrivateIdentifier,
@@ -3973,20 +4022,20 @@ pub const PrivateFieldExpression = extern struct {
 
 pub const PrivateIdentifier = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: Ident,
 };
 
 pub const PrivateInExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     left: PrivateIdentifier,
     right: Expression,
 };
 
 pub const Program = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     source_text: Str,
     comments: Vec(Comment),
@@ -3998,7 +4047,7 @@ pub const Program = extern struct {
 
 pub const PropertyDefinition = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"type": PropertyDefinitionType,
     static: bool,
     declare: bool,
@@ -4254,7 +4303,7 @@ pub const RegExp = extern struct {
 
 pub const RegExpLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     regex: RegExp,
     raw: OptStr,
 };
@@ -4266,13 +4315,13 @@ pub const RegExpPattern = extern struct {
 
 pub const ReturnStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     argument: OptUnion(Expression),
 };
 
 pub const SequenceExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expressions: Vec(Expression),
 };
 
@@ -4342,7 +4391,7 @@ pub const SourceType = extern struct {
 
 pub const SpreadElement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     argument: Expression,
 };
 
@@ -4517,14 +4566,14 @@ pub const Statement = extern struct {
 
 pub const StaticBlock = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     body: Vec(Statement),
 };
 
 pub const StaticMemberExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     optional: bool,
     object: Expression,
     property: IdentifierName,
@@ -4532,26 +4581,26 @@ pub const StaticMemberExpression = extern struct {
 
 pub const StringLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     value: JSStr,
     raw: OptStr,
 };
 
 pub const Super = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const SwitchCase = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"test": OptUnion(Expression),
     consequent: Vec(Statement),
 };
 
 pub const SwitchStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     discriminant: Expression,
     cases: Vec(SwitchCase),
@@ -4565,35 +4614,35 @@ pub const TSAccessibility = enum(u8) {
 
 pub const TSAnyKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSArrayType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     element_type: TSType,
 };
 
 pub const TSAsExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
     type_annotation: TSType,
 };
 
 pub const TSBigIntKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSBooleanKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSCallSignatureDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     type_parameters: ?*const TSTypeParameterDeclaration,
     this_param: ?*const TSThisParameter,
@@ -4603,14 +4652,14 @@ pub const TSCallSignatureDeclaration = extern struct {
 
 pub const TSClassImplements = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: TSTypeName,
     type_arguments: ?*const TSTypeParameterInstantiation,
 };
 
 pub const TSConditionalType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     check_type: TSType,
     extends_type: TSType,
@@ -4620,7 +4669,7 @@ pub const TSConditionalType = extern struct {
 
 pub const TSConstructSignatureDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     type_parameters: ?*const TSTypeParameterDeclaration,
     params: *const FormalParameters,
@@ -4629,7 +4678,7 @@ pub const TSConstructSignatureDeclaration = extern struct {
 
 pub const TSConstructorType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     type_parameters: ?*const TSTypeParameterDeclaration,
     params: *const FormalParameters,
@@ -4639,14 +4688,14 @@ pub const TSConstructorType = extern struct {
 
 pub const TSEnumBody = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     members: Vec(TSEnumMember),
 };
 
 pub const TSEnumDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"const": bool,
     declare: bool,
     id: BindingIdentifier,
@@ -4655,7 +4704,7 @@ pub const TSEnumDeclaration = extern struct {
 
 pub const TSEnumMember = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     id: TSEnumMemberName,
     initializer: OptUnion(Expression),
 };
@@ -4703,13 +4752,13 @@ pub const TSEnumMemberName = extern struct {
 
 pub const TSExportAssignment = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
 };
 
 pub const TSExternalModuleDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     id: StringLiteral,
     body: ?*const TSModuleBlock,
@@ -4718,13 +4767,13 @@ pub const TSExternalModuleDeclaration = extern struct {
 
 pub const TSExternalModuleReference = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: StringLiteral,
 };
 
 pub const TSFunctionType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     type_parameters: ?*const TSTypeParameterDeclaration,
     this_param: ?*const TSThisParameter,
@@ -4734,7 +4783,7 @@ pub const TSFunctionType = extern struct {
 
 pub const TSGlobalDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     global_span: Span,
     body: TSModuleBlock,
@@ -4743,7 +4792,7 @@ pub const TSGlobalDeclaration = extern struct {
 
 pub const TSImportEqualsDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     import_kind: ImportOrExportKind,
     id: BindingIdentifier,
     module_reference: TSModuleReference,
@@ -4751,7 +4800,7 @@ pub const TSImportEqualsDeclaration = extern struct {
 
 pub const TSImportType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     source: StringLiteral,
     options: ?*const ObjectExpression,
     qualifier: OptUnion(TSImportTypeQualifier),
@@ -4760,7 +4809,7 @@ pub const TSImportType = extern struct {
 
 pub const TSImportTypeQualifiedName = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     left: TSImportTypeQualifier,
     right: IdentifierName,
 };
@@ -4800,7 +4849,7 @@ pub const TSImportTypeQualifier = extern struct {
 
 pub const TSIndexSignature = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     readonly: bool,
     static: bool,
     parameter: TSIndexSignatureName,
@@ -4809,40 +4858,40 @@ pub const TSIndexSignature = extern struct {
 
 pub const TSIndexSignatureName = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: Ident,
     type_annotation: *const TSTypeAnnotation,
 };
 
 pub const TSIndexedAccessType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     object_type: TSType,
     index_type: TSType,
 };
 
 pub const TSInferType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_parameter: *const TSTypeParameter,
 };
 
 pub const TSInstantiationExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
     type_arguments: *const TSTypeParameterInstantiation,
 };
 
 pub const TSInterfaceBody = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     body: Vec(TSSignature),
 };
 
 pub const TSInterfaceDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     id: BindingIdentifier,
     type_parameters: ?*const TSTypeParameterDeclaration,
@@ -4853,20 +4902,20 @@ pub const TSInterfaceDeclaration = extern struct {
 
 pub const TSInterfaceHeritage = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_name: TSTypeName,
     type_arguments: ?*const TSTypeParameterInstantiation,
 };
 
 pub const TSIntersectionType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     types: Vec(TSType),
 };
 
 pub const TSIntrinsicKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSLiteral = extern struct {
@@ -4920,13 +4969,13 @@ pub const TSLiteral = extern struct {
 
 pub const TSLiteralType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     literal: TSLiteral,
 };
 
 pub const TSMappedType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     key: BindingIdentifier,
     constraint: TSType,
@@ -4944,7 +4993,7 @@ pub const TSMappedTypeModifierOperator = enum(u8) {
 
 pub const TSMethodSignature = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     key: PropertyKey,
     type_parameters: ?*const TSTypeParameterDeclaration,
@@ -4963,7 +5012,7 @@ pub const TSMethodSignatureKind = enum(u8) {
 
 pub const TSModuleBlock = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     directives: Vec(Directive),
     body: Vec(Statement),
 };
@@ -5007,7 +5056,7 @@ pub const TSModuleReference = extern struct {
 
 pub const TSNamedTupleMember = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     optional: bool,
     label: IdentifierName,
     element_type: TSTupleElement,
@@ -5015,7 +5064,7 @@ pub const TSNamedTupleMember = extern struct {
 
 pub const TSNamespaceDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     id: BindingIdentifier,
     body: TSNamespaceDeclarationBody,
@@ -5063,51 +5112,51 @@ pub const TSNamespaceDeclarationKind = enum(u8) {
 
 pub const TSNamespaceExportDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     id: IdentifierName,
 };
 
 pub const TSNeverKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSNonNullExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
 };
 
 pub const TSNullKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSNumberKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSObjectKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSOptionalType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_annotation: TSType,
 };
 
 pub const TSParenthesizedType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_annotation: TSType,
 };
 
 pub const TSPropertySignature = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     optional: bool,
     readonly: bool,
     key: PropertyKey,
@@ -5116,20 +5165,20 @@ pub const TSPropertySignature = extern struct {
 
 pub const TSQualifiedName = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     left: TSTypeName,
     right: IdentifierName,
 };
 
 pub const TSRestType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_annotation: TSType,
 };
 
 pub const TSSatisfiesExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expression: Expression,
     type_annotation: TSType,
 };
@@ -5181,31 +5230,31 @@ pub const TSSignature = extern struct {
 
 pub const TSStringKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSSymbolKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSTemplateLiteralType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     quasis: Vec(TemplateElement),
     types: Vec(TSType),
 };
 
 pub const TSThisParameter = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     this_span: Span,
     type_annotation: ?*const TSTypeAnnotation,
 };
 
 pub const TSThisType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSTupleElement = extern struct {
@@ -5391,7 +5440,7 @@ pub const TSTupleElement = extern struct {
 
 pub const TSTupleType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     element_types: Vec(TSTupleElement),
 };
 
@@ -5570,7 +5619,7 @@ pub const TSType = extern struct {
 
 pub const TSTypeAliasDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     id: BindingIdentifier,
     type_parameters: ?*const TSTypeParameterDeclaration,
@@ -5580,20 +5629,20 @@ pub const TSTypeAliasDeclaration = extern struct {
 
 pub const TSTypeAnnotation = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_annotation: TSType,
 };
 
 pub const TSTypeAssertion = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_annotation: TSType,
     expression: Expression,
 };
 
 pub const TSTypeLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     members: Vec(TSSignature),
 };
 
@@ -5636,7 +5685,7 @@ pub const TSTypeName = extern struct {
 
 pub const TSTypeOperator = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     operator: TSTypeOperatorOperator,
     type_annotation: TSType,
 };
@@ -5649,7 +5698,7 @@ pub const TSTypeOperatorOperator = enum(u8) {
 
 pub const TSTypeParameter = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     in: bool,
     out: bool,
     @"const": bool,
@@ -5660,19 +5709,19 @@ pub const TSTypeParameter = extern struct {
 
 pub const TSTypeParameterDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     params: Vec(TSTypeParameter),
 };
 
 pub const TSTypeParameterInstantiation = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     params: Vec(TSType),
 };
 
 pub const TSTypePredicate = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     asserts: bool,
     parameter_name: TSTypePredicateName,
     type_annotation: ?*const TSTypeAnnotation,
@@ -5713,7 +5762,7 @@ pub const TSTypePredicateName = extern struct {
 
 pub const TSTypeQuery = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     expr_name: TSTypeQueryExprName,
     type_arguments: ?*const TSTypeParameterInstantiation,
 };
@@ -5761,35 +5810,35 @@ pub const TSTypeQueryExprName = extern struct {
 
 pub const TSTypeReference = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     type_name: TSTypeName,
     type_arguments: ?*const TSTypeParameterInstantiation,
 };
 
 pub const TSUndefinedKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSUnionType = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     types: Vec(TSType),
 };
 
 pub const TSUnknownKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TSVoidKeyword = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const TaggedTemplateExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     tag: Expression,
     type_arguments: ?*const TSTypeParameterInstantiation,
     quasi: TemplateLiteral,
@@ -5797,7 +5846,7 @@ pub const TaggedTemplateExpression = extern struct {
 
 pub const TemplateElement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     tail: bool,
     value: TemplateElementValue,
 };
@@ -5809,7 +5858,7 @@ pub const TemplateElementValue = extern struct {
 
 pub const TemplateLiteral = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     quasis: Vec(TemplateElement),
     expressions: Vec(Expression),
 };
@@ -5889,18 +5938,18 @@ pub const Term = extern struct {
 
 pub const ThisExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
 };
 
 pub const ThrowStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     argument: Expression,
 };
 
 pub const TryStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     block: *const BlockStatement,
     handler: ?*const CatchClause,
     finalizer: ?*const BlockStatement,
@@ -5908,7 +5957,7 @@ pub const TryStatement = extern struct {
 
 pub const UnaryExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     operator: UnaryOperator,
     argument: Expression,
 };
@@ -5933,7 +5982,7 @@ pub const UnicodePropertyEscape = extern struct {
 
 pub const UpdateExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     operator: UpdateOperator,
     prefix: bool,
     argument: SimpleAssignmentTarget,
@@ -5946,14 +5995,14 @@ pub const UpdateOperator = enum(u8) {
 
 pub const V8IntrinsicExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     name: IdentifierName,
     arguments: Vec(Argument),
 };
 
 pub const VariableDeclaration = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     kind: VariableDeclarationKind,
     declare: bool,
     declarations: Vec(VariableDeclarator),
@@ -5969,7 +6018,7 @@ pub const VariableDeclarationKind = enum(u8) {
 
 pub const VariableDeclarator = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     definite: bool,
     id: BindingPattern,
     type_annotation: ?*const TSTypeAnnotation,
@@ -5978,14 +6027,14 @@ pub const VariableDeclarator = extern struct {
 
 pub const WhileStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     @"test": Expression,
     body: Statement,
 };
 
 pub const WithClause = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     keyword: WithClauseKeyword,
     with_entries: Vec(ImportAttribute),
 };
@@ -5997,7 +6046,7 @@ pub const WithClauseKeyword = enum(u8) {
 
 pub const WithStatement = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     scope_id: OptId,
     object: Expression,
     body: Statement,
@@ -6005,7 +6054,7 @@ pub const WithStatement = extern struct {
 
 pub const YieldExpression = extern struct {
     span: Span,
-    node_id: u32,
+    node_id: Id,
     delegate: bool,
     argument: OptUnion(Expression),
 };

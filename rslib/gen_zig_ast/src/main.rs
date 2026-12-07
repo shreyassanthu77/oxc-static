@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::{Attribute, Expr, Fields, GenericArgument, Item, Lit, PathArguments, Type, UnOp};
 
 #[derive(Debug, Clone)]
@@ -352,47 +353,119 @@ fn parse_source_file(
                     .last()
                     .is_some_and(|s| s.ident == "bitflags")
                 {
-                    let tokens = m.mac.tokens.to_string();
-                    for part in tokens.split("pub struct ").skip(1) {
-                        if let Some((head, body_rest)) = part.split_once('{') {
-                            let body = body_rest.split('}').next().unwrap_or("");
-                            if let Some((name, repr)) = head.split_once(':') {
-                                let name = name.trim().to_string();
-                                let repr = repr.trim().to_string();
-                                if !name.is_empty()
-                                    && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-                                    && matches!(repr.as_str(), "u8" | "u16" | "u32" | "u64")
-                                {
-                                    let mut bits: Vec<(u32, String)> = Vec::new();
-                                    for stmt in body.split(';') {
-                                        if let Some(after_const) = stmt.split("const ").nth(1) {
-                                            if let Some((fname, expr)) = after_const.split_once('=') {
-                                                let fname = fname.trim();
-                                                let expr = expr.trim();
-                                                if let Some((lhs, rhs)) = expr.split_once("<<") {
-                                                    if lhs.trim() == "1" {
-                                                        if let Ok(bit) = rhs.trim().parse::<u32>() {
-                                                            bits.push((bit, fname.to_string()));
-                                                        }
-                                                    }
-                                                } else if expr == "1" || expr == "0x1" || expr == "0b1" {
-                                                    bits.push((0, fname.to_string()));
-                                                }
-                                            }
-                                        }
-                                    }
-                                    bits.sort_by_key(|(b, _)| *b);
-                                    bits.dedup_by_key(|(b, _)| *b);
-                                    bitflags.insert(name.clone(), BitflagsDef { name, repr, bits });
-                                }
-                            }
-                        }
-                    }
+                    parse_bitflags_macro(m.mac.tokens, bitflags);
                 }
             }
             _ => {}
         }
     }
+}
+
+fn parse_bitflags_macro(tokens: TokenStream, bitflags: &mut HashMap<String, BitflagsDef>) {
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut i = 0;
+    while i < trees.len() {
+        // Skip #[...] attributes (including doc comments)
+        if let TokenTree::Punct(p) = &trees[i] {
+            if p.as_char() == '#' {
+                i += 1;
+                if i < trees.len() {
+                    if let TokenTree::Group(g) = &trees[i] {
+                        if g.delimiter() == Delimiter::Bracket {
+                            i += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+        // Look for `struct <Name> : <Repr> { ... }`
+        if let TokenTree::Ident(kw) = &trees[i] {
+            if kw == "struct" && i + 4 < trees.len() {
+                if let (
+                    TokenTree::Ident(name_id),
+                    TokenTree::Punct(colon),
+                    TokenTree::Ident(repr_id),
+                    TokenTree::Group(body_group),
+                ) = (&trees[i + 1], &trees[i + 2], &trees[i + 3], &trees[i + 4])
+                {
+                    if colon.as_char() == ':' && body_group.delimiter() == Delimiter::Brace {
+                        let name = name_id.to_string();
+                        let repr = repr_id.to_string();
+                        if matches!(repr.as_str(), "u8" | "u16" | "u32" | "u64") {
+                            let bits = parse_bitflags_body(body_group.stream());
+                            bitflags.insert(name.clone(), BitflagsDef { name, repr, bits });
+                        }
+                        i += 5;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+fn parse_bitflags_body(tokens: TokenStream) -> Vec<(u32, String)> {
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut bits: Vec<(u32, String)> = Vec::new();
+    let mut i = 0;
+    while i < trees.len() {
+        // Skip #[...] attributes (including doc comments)
+        if let TokenTree::Punct(p) = &trees[i] {
+            if p.as_char() == '#' {
+                i += 1;
+                if i < trees.len() {
+                    if let TokenTree::Group(g) = &trees[i] {
+                        if g.delimiter() == Delimiter::Bracket {
+                            i += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+        // Match `const <NAME> = <expr> ;`
+        if let TokenTree::Ident(kw) = &trees[i] {
+            if kw == "const" && i + 3 < trees.len() {
+                if let (TokenTree::Ident(fname), TokenTree::Punct(eq)) = (&trees[i + 1], &trees[i + 2]) {
+                    if eq.as_char() == '=' {
+                        let start = i + 3;
+                        let mut end = start;
+                        while end < trees.len() {
+                            if let TokenTree::Punct(semi) = &trees[end] {
+                                if semi.as_char() == ';' {
+                                    break;
+                                }
+                            }
+                            end += 1;
+                        }
+                        let expr_str: String = trees[start..end]
+                            .iter()
+                            .map(|t| t.to_string())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let expr_compact = expr_str.replace(' ', "");
+                        if let Some((lhs, rhs)) = expr_compact.split_once("<<") {
+                            if lhs == "1" {
+                                if let Ok(bit) = rhs.parse::<u32>() {
+                                    bits.push((bit, fname.to_string()));
+                                }
+                            }
+                        } else if matches!(expr_compact.as_str(), "1" | "0x1" | "0b1") {
+                            bits.push((0, fname.to_string()));
+                        }
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    bits.sort_by_key(|(b, _)| *b);
+    bits.dedup_by_key(|(b, _)| *b);
+    bits
 }
 
 fn flatten_enum_variants(
@@ -485,9 +558,10 @@ fn rust_to_zig_type(
         "Str" => return "Str".into(),
         "JSStr" => return "JSStr".into(),
         "Ident" => return "Ident".into(),
-        "NodeId" | "ScopeId" | "SymbolId" | "ReferenceId" | "LabelId" => return "u32".into(),
+        "NodeId" | "ScopeId" | "SymbolId" | "ReferenceId" | "LabelId" | "NonMaxU32" => {
+            return "Id".into();
+        }
         "NonZeroU32" => return "u32".into(),
-        "NonMaxU32" => return "u32".into(),
         _ => {}
     }
 
@@ -543,12 +617,16 @@ fn rust_to_zig_type(
             let z = rust_to_zig_type(vec_inner, layouts, enums, bitflags, structs, None);
             return format!("OptVec({z})");
         }
-        // Option<ScopeId/SymbolId/ReferenceId/LabelId/NodeId/NonZeroU32/NonMaxU32> -> OptId (u32)
+        // Option<ScopeId/SymbolId/ReferenceId/LabelId/NodeId/NonMaxU32> -> OptId (u32, XOR-encoded)
         if matches!(
             inner,
-            "ScopeId" | "SymbolId" | "ReferenceId" | "LabelId" | "NodeId" | "NonZeroU32" | "NonMaxU32"
+            "ScopeId" | "SymbolId" | "ReferenceId" | "LabelId" | "NodeId" | "NonMaxU32"
         ) {
             return "OptId".into();
+        }
+        // Option<NonZeroU32> -> u32 (0 = None, otherwise raw value)
+        if inner == "NonZeroU32" {
+            return "u32".into();
         }
         // Option<u64> -> OptU64 (16 bytes: tag + val)
         if inner == "u64" {
@@ -698,7 +776,7 @@ pub const Span = if (@sizeOf(usize) == 8) extern struct {
 };
 
 pub const OptSpan = extern struct {
-    tag: u32,
+    tag: u8,
     span: Span,
 
     pub fn get(self: OptSpan) ?Span {
@@ -742,12 +820,21 @@ pub const JSStr = extern struct {
 pub const OptJSStr = extern struct {
     ptr: ?[*]const u8,
     len: u32,
-    has_lone_surrogate: bool,
+    /// Niche-encoded `Option<JSStr>`: `0` = false, `1` = true, `2` = None (other fields uninitialized).
+    has_lone_surrogate: u8,
+
+    pub fn get(self: OptJSStr) ?JSStr {
+        if (self.has_lone_surrogate == 2) return null;
+        return .{
+            .ptr = self.ptr.?,
+            .len = self.len,
+            .has_lone_surrogate = self.has_lone_surrogate != 0,
+        };
+    }
 
     pub fn slice(self: OptJSStr) ?[]const u8 {
-        const p = self.ptr orelse return null;
-        if (self.len == 0) return &.{};
-        return p[0..self.len];
+        const js = self.get() orelse return null;
+        return js.slice();
     }
 };
 
@@ -812,7 +899,7 @@ pub fn OptVec(comptime T: type) type {
         ptr: ?[*]const T,
         len: u32,
         cap: u32,
-        alloc: *const anyopaque,
+        alloc: ?*const anyopaque,
 
         pub fn slice(self: @This()) ?[]const T {
             const p = self.ptr orelse return null;
@@ -821,6 +908,15 @@ pub fn OptVec(comptime T: type) type {
         }
     };
 }
+
+pub const Id = extern struct {
+    raw: u32,
+
+    /// Decodes Rust `NonMaxU32` (`raw ^ u32::MAX`).
+    pub fn get(self: Id) u32 {
+        return self.raw ^ std.math.maxInt(u32);
+    }
+};
 
 pub const OptId = extern struct {
     raw: u32,
@@ -833,7 +929,7 @@ pub const OptId = extern struct {
 };
 
 pub const OptU64 = extern struct {
-    tag: u64,
+    tag: u8,
     value: u64,
 
     pub fn get(self: OptU64) ?u64 {
@@ -843,7 +939,7 @@ pub const OptU64 = extern struct {
 };
 
 pub const OptU32 = extern struct {
-    tag: u32,
+    tag: u8,
     value: u32,
 
     pub fn get(self: OptU32) ?u32 {
@@ -1305,7 +1401,7 @@ fn rust_to_c_type(
             return "OxcStr".into();
         }
         if inner == "JSStr" {
-            return "OxcJSStr".into();
+            return "OxcOptJSStr".into();
         }
         if inner == "Ident" {
             return "OxcIdent".into();
@@ -1396,7 +1492,7 @@ fn emit_c_header(
 extern "C" {
 #endif
 
-#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#if (defined(__cplusplus) && __cplusplus >= 201103L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
 #define OXC_ENUM_BEGIN(Name, Underlying) typedef enum Name : Underlying
 #define OXC_ENUM_END(Name) Name
 #elif (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
@@ -1415,7 +1511,7 @@ extern "C" {
 
 typedef struct OxcSpan {
 #if !defined(OXC_32BIT)
-#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#if (defined(__cplusplus) && __cplusplus >= 201103L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
     alignas(8) uint32_t start;
 #elif defined(_MSC_VER)
     __declspec(align(8)) uint32_t start;
@@ -1429,7 +1525,7 @@ typedef struct OxcSpan {
 } OxcSpan;
 
 typedef struct OxcOptSpan {
-    uint32_t tag;
+    uint8_t tag;
     OxcSpan span;
 } OxcOptSpan;
 
@@ -1439,10 +1535,20 @@ typedef struct OxcStr {
 } OxcStr;
 
 typedef struct OxcJSStr {
-    const uint8_t *ptr; /* NULL when Option<JSStr> is None */
+    const uint8_t *ptr;
     uint32_t len;
     bool has_lone_surrogate;
 } OxcJSStr;
+
+typedef struct OxcOptJSStr {
+    const uint8_t *ptr;
+    uint32_t len;
+    uint8_t has_lone_surrogate; /* 0 = false, 1 = true, 2 = None (ptr/len uninitialized) */
+} OxcOptJSStr;
+
+static inline bool oxc_opt_js_str_is_some(OxcOptJSStr s) {
+    return s.has_lone_surrogate != 2;
+}
 
 typedef struct OxcIdent {
     const uint8_t *ptr; /* NULL when Option<Ident> is None */
@@ -1462,13 +1568,23 @@ static inline uint32_t oxc_ident_len(OxcIdent id) {
 #endif
 }
 
+/* Decode Rust NonMaxU32 (NodeId / ScopeId / SymbolId / ReferenceId / LabelId). */
+static inline uint32_t oxc_id_decode(uint32_t raw) {
+    return raw ^ UINT32_MAX;
+}
+
+/* Decode Rust Option<NonMaxU32>: returns UINT32_MAX when None, otherwise the index. */
+static inline uint32_t oxc_opt_id_decode(uint32_t raw) {
+    return raw == 0 ? UINT32_MAX : (raw ^ UINT32_MAX);
+}
+
 typedef struct OxcOptU64 {
-    uint64_t tag;
+    uint8_t tag;
     uint64_t value;
 } OxcOptU64;
 
 typedef struct OxcOptU32 {
-    uint32_t tag;
+    uint8_t tag;
     uint32_t value;
 } OxcOptU32;
 

@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#if (defined(__cplusplus) && __cplusplus >= 201103L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
 #define OXC_ENUM_BEGIN(Name, Underlying) typedef enum Name : Underlying
 #define OXC_ENUM_END(Name) Name
 #elif (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
@@ -29,7 +29,7 @@ extern "C" {
 
 typedef struct OxcSpan {
 #if !defined(OXC_32BIT)
-#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#if (defined(__cplusplus) && __cplusplus >= 201103L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
     alignas(8) uint32_t start;
 #elif defined(_MSC_VER)
     __declspec(align(8)) uint32_t start;
@@ -43,7 +43,7 @@ typedef struct OxcSpan {
 } OxcSpan;
 
 typedef struct OxcOptSpan {
-    uint32_t tag;
+    uint8_t tag;
     OxcSpan span;
 } OxcOptSpan;
 
@@ -53,10 +53,20 @@ typedef struct OxcStr {
 } OxcStr;
 
 typedef struct OxcJSStr {
-    const uint8_t *ptr; /* NULL when Option<JSStr> is None */
+    const uint8_t *ptr;
     uint32_t len;
     bool has_lone_surrogate;
 } OxcJSStr;
+
+typedef struct OxcOptJSStr {
+    const uint8_t *ptr;
+    uint32_t len;
+    uint8_t has_lone_surrogate; /* 0 = false, 1 = true, 2 = None (ptr/len uninitialized) */
+} OxcOptJSStr;
+
+static inline bool oxc_opt_js_str_is_some(OxcOptJSStr s) {
+    return s.has_lone_surrogate != 2;
+}
 
 typedef struct OxcIdent {
     const uint8_t *ptr; /* NULL when Option<Ident> is None */
@@ -76,13 +86,23 @@ static inline uint32_t oxc_ident_len(OxcIdent id) {
 #endif
 }
 
+/* Decode Rust NonMaxU32 (NodeId / ScopeId / SymbolId / ReferenceId / LabelId). */
+static inline uint32_t oxc_id_decode(uint32_t raw) {
+    return raw ^ UINT32_MAX;
+}
+
+/* Decode Rust Option<NonMaxU32>: returns UINT32_MAX when None, otherwise the index. */
+static inline uint32_t oxc_opt_id_decode(uint32_t raw) {
+    return raw == 0 ? UINT32_MAX : (raw ^ UINT32_MAX);
+}
+
 typedef struct OxcOptU64 {
-    uint64_t tag;
+    uint8_t tag;
     uint64_t value;
 } OxcOptU64;
 
 typedef struct OxcOptU32 {
-    uint32_t tag;
+    uint8_t tag;
     uint32_t value;
 } OxcOptU32;
 
@@ -104,6 +124,16 @@ typedef uint8_t OxcElementKind;
 #define OXC_ELEMENT_KIND_SETTER ((uint8_t)(1u << 3))
 #define OXC_ELEMENT_KIND_GETTER ((uint8_t)(1u << 4))
 
+typedef uint8_t OxcFlags;
+#define OXC_FLAGS_D ((uint8_t)(1u << 0))
+#define OXC_FLAGS_G ((uint8_t)(1u << 1))
+#define OXC_FLAGS_I ((uint8_t)(1u << 2))
+#define OXC_FLAGS_M ((uint8_t)(1u << 3))
+#define OXC_FLAGS_S ((uint8_t)(1u << 4))
+#define OXC_FLAGS_U ((uint8_t)(1u << 5))
+#define OXC_FLAGS_V ((uint8_t)(1u << 6))
+#define OXC_FLAGS_Y ((uint8_t)(1u << 7))
+
 typedef uint8_t OxcModifier;
 #define OXC_MODIFIER_I ((uint8_t)(1u << 0))
 #define OXC_MODIFIER_M ((uint8_t)(1u << 1))
@@ -114,6 +144,11 @@ typedef uint8_t OxcNodeFlags;
 
 typedef uint8_t OxcReferenceFlags;
 #define OXC_REFERENCE_FLAGS_READ ((uint8_t)(1u << 0))
+#define OXC_REFERENCE_FLAGS_WRITE ((uint8_t)(1u << 1))
+#define OXC_REFERENCE_FLAGS_TYPE ((uint8_t)(1u << 2))
+#define OXC_REFERENCE_FLAGS_VALUE_AS_TYPE ((uint8_t)(1u << 3))
+#define OXC_REFERENCE_FLAGS_NAMESPACE ((uint8_t)(1u << 4))
+#define OXC_REFERENCE_FLAGS_MEMBER_WRITE_TARGET ((uint8_t)(1u << 5))
 
 typedef uint8_t OxcRegExpFlags;
 #define OXC_REG_EXP_FLAGS_G ((uint8_t)(1u << 0))
@@ -143,7 +178,23 @@ typedef uint16_t OxcScopeFlags;
 typedef uint32_t OxcSymbolFlags;
 #define OXC_SYMBOL_FLAGS_FUNCTION_SCOPED_VARIABLE ((uint32_t)(1u << 0))
 #define OXC_SYMBOL_FLAGS_BLOCK_SCOPED_VARIABLE ((uint32_t)(1u << 1))
+#define OXC_SYMBOL_FLAGS_CONST_VARIABLE ((uint32_t)(1u << 2))
 #define OXC_SYMBOL_FLAGS_CLASS ((uint32_t)(1u << 3))
+#define OXC_SYMBOL_FLAGS_CATCH_VARIABLE ((uint32_t)(1u << 4))
+#define OXC_SYMBOL_FLAGS_FUNCTION ((uint32_t)(1u << 5))
+#define OXC_SYMBOL_FLAGS_IMPORT ((uint32_t)(1u << 6))
+#define OXC_SYMBOL_FLAGS_TYPE_IMPORT ((uint32_t)(1u << 7))
+#define OXC_SYMBOL_FLAGS_TYPE_ALIAS ((uint32_t)(1u << 8))
+#define OXC_SYMBOL_FLAGS_INTERFACE ((uint32_t)(1u << 9))
+#define OXC_SYMBOL_FLAGS_REGULAR_ENUM ((uint32_t)(1u << 10))
+#define OXC_SYMBOL_FLAGS_CONST_ENUM ((uint32_t)(1u << 11))
+#define OXC_SYMBOL_FLAGS_ENUM_MEMBER ((uint32_t)(1u << 12))
+#define OXC_SYMBOL_FLAGS_TYPE_PARAMETER ((uint32_t)(1u << 13))
+#define OXC_SYMBOL_FLAGS_NAMESPACE_MODULE ((uint32_t)(1u << 14))
+#define OXC_SYMBOL_FLAGS_VALUE_MODULE ((uint32_t)(1u << 15))
+#define OXC_SYMBOL_FLAGS_AMBIENT ((uint32_t)(1u << 16))
+#define OXC_SYMBOL_FLAGS_FUNCTION_EXPRESSION ((uint32_t)(1u << 17))
+#define OXC_SYMBOL_FLAGS_ASYNC_OR_GENERATOR_FUNCTION ((uint32_t)(1u << 18))
 
 /* --- Forward declarations --- */
 
@@ -3871,7 +3922,7 @@ struct OxcTaggedTemplateExpression {
 
 struct OxcTemplateElementValue {
     OxcStr raw;
-    OxcJSStr cooked;
+    OxcOptJSStr cooked;
 };
 
 struct OxcTemplateElement {

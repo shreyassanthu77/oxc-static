@@ -192,6 +192,11 @@ test "oxc_semantic resolves symbols, scopes, references, and early syntax errors
     try std.testing.expect(sem.scopes[0].parent_id.get() == null);
     // AST node scope_id was populated in-place
     try std.testing.expect(parsed.program.scope_id.get() != null);
+    // AST node_id (NonMaxU32) decodes to match semantic table node_id
+    try std.testing.expectEqual(sem.scopes[0].node_id, parsed.program.node_id.get());
+    try std.testing.expect(sem.symbols[0].flags.const_variable);
+    try std.testing.expect(sem.symbols[0].flags.block_scoped_variable);
+    try std.testing.expect(sem.symbols[1].flags.function);
 
     // Duplicate `let` binding should be caught by semantic early-error check
     var bad = oxc.parse(std.testing.allocator, "let a = 1; let a = 2;", .{
@@ -201,4 +206,46 @@ test "oxc_semantic resolves symbols, scopes, references, and early syntax errors
     defer bad.deinit();
     const bad_sem = oxc_semantic.analyze(&bad, .{ .check_syntax_error = true });
     try std.testing.expect(bad_sem.diagnostics.len > 0);
+}
+
+test "OptJSStr niche (tagged template cooked None vs Some) and OptU64 quantifier" {
+    const source =
+        \\tag`\unicode`;
+        \\tag`hello`;
+        \\const r1 = /a{2,}/;
+        \\const r2 = /a{2,5}/;
+    ;
+    var res = oxc.parse(std.testing.allocator, source, .{
+        .source_type = .mjs,
+        .parse_regular_expression = true,
+    });
+    defer res.deinit();
+
+    try std.testing.expectEqual(@as(usize, 0), res.diagnostics.len);
+    const stmts = res.program.body.slice();
+    try std.testing.expectEqual(@as(usize, 4), stmts.len);
+
+    // tag`\unicode` -> cooked is None (has_lone_surrogate == 2 niche)
+    const t1 = stmts[0].unpack().expression_statement.expression.unpack().tagged_template_expression;
+    const q1 = &t1.quasi.quasis.slice()[0];
+    try std.testing.expectEqualStrings("\\unicode", q1.value.raw.slice());
+    try std.testing.expect(q1.value.cooked.get() == null);
+    try std.testing.expect(q1.value.cooked.slice() == null);
+
+    // tag`hello` -> cooked is Some("hello")
+    const t2 = stmts[1].unpack().expression_statement.expression.unpack().tagged_template_expression;
+    const q2 = &t2.quasi.quasis.slice()[0];
+    try std.testing.expectEqualStrings("hello", q2.value.cooked.slice().?);
+
+    // /a{2,}/ -> Quantifier.max is None
+    const r1 = stmts[2].unpack().variable_declaration.declarations.slice()[0].init.unpack().?.reg_exp_literal;
+    const term1 = r1.regex.pattern.pattern.?.body.body.slice()[0].body.slice()[0].unpack().quantifier;
+    try std.testing.expectEqual(@as(u64, 2), term1.min);
+    try std.testing.expect(term1.max.get() == null);
+
+    // /a{2,5}/ -> Quantifier.max is Some(5)
+    const r2 = stmts[3].unpack().variable_declaration.declarations.slice()[0].init.unpack().?.reg_exp_literal;
+    const term2 = r2.regex.pattern.pattern.?.body.body.slice()[0].body.slice()[0].unpack().quantifier;
+    try std.testing.expectEqual(@as(u64, 2), term2.min);
+    try std.testing.expectEqual(@as(?u64, 5), term2.max.get());
 }
