@@ -134,14 +134,15 @@ void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 ## Development
 
 ```sh
-# Build local bare static libs (requires Rust nightly + rust-src + llvm/lld)
-./rslib/build.sh
+# Build & package bare static libs into dist/ (requires Rust nightly + rust-src + Zig 0.17+)
+zig build rslib            # current target (or pass -Dtarget=...)
+zig build rslib -- --all   # all 11 release targets
 
 # Regenerate src/ast.zig, src/ast_layout_test.zig, and include/oxc_parser.h
 cargo run --release --manifest-path rslib/Cargo.toml -p gen_zig_ast
 
-# Run Zig tests & C11 header layout checks
-zig build test -Dlocal_lib=true
+# Build local rslib automatically and run Zig tests & C11 header layout checks
+zig build test -Dlocal=true
 cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_parser.h
 cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_semantic.h
 ```

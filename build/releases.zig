@@ -2,88 +2,218 @@ const std = @import("std");
 
 pub const repo = "https://github.com/shreyassanthu77/oxc-static";
 
-pub const artifacts = &[_][]const u8{
-    "oxc_parser",
-    "oxc_semantic",
+pub const Format = enum {
+    elf,
+    macho,
+    coff,
+    wasm,
 };
 
-pub const platforms = &[_][]const u8{
-    "x86_64-linux",
-    "aarch64-linux",
-    "riscv64-linux",
-    "arm-linux",
-    "x86-linux",
-    "x86_64-macos",
-    "aarch64-macos",
-    "x86_64-windows",
-    "aarch64-windows",
-};
+pub const Target = struct {
+    /// Release / CLI target name (e.g. "x86_64-linux").
+    name: []const u8,
+    /// Suffix used in build.zig.zon dependency names (e.g. "x86_64_linux").
+    dep_suffix: []const u8,
+    /// Rust target triple passed to `cargo --target`.
+    rust_triple: []const u8,
+    format: Format,
+    has_sse41: bool,
+    no_unwind_tables: bool,
 
-pub const dependency_names = zipLists([2]List{
-    .{ artifacts, .snake },
-    .{ platforms, .snake },
-}, "_", "", "");
-
-pub const release_artifact_names = zipLists([2]List{
-    .{ artifacts, .snake },
-    .{ platforms, .unchanged },
-}, "-", "", ".tar.gz");
-
-const List = struct { []const []const u8, Case };
-fn zipLists(
-    comptime lists: [2]List,
-    comptime delimiter: []const u8,
-    comptime leading: []const u8,
-    comptime trailing: []const u8,
-) [lists[0].@"0".len * lists[1].@"0".len][]const u8 {
-    const list0 = changeCase(lists[0].@"0", lists[0].@"1");
-    const list1 = changeCase(lists[1].@"0", lists[1].@"1");
-
-    var res: [list0.len * list1.len][]const u8 = undefined;
-    for (list0, 0..) |str0, i| {
-        for (list1, 0..) |str1, j| {
-            const str = leading ++ str0 ++ delimiter ++ str1 ++ trailing;
-            res[i * list1.len + j] = str;
-        }
+    pub fn rawArchiveName(self: Target, comptime crate_name: []const u8) []const u8 {
+        return switch (self.format) {
+            .coff => crate_name ++ ".lib",
+            else => "lib" ++ crate_name ++ ".a",
+        };
     }
 
-    const final = res[0..res.len].*;
-    return final;
-}
-
-const Case = enum {
-    snake,
-    kebab,
-    unchanged,
+    pub fn rawArchiveNameAlloc(self: Target, allocator: std.mem.Allocator, crate_name: []const u8) ![]u8 {
+        return switch (self.format) {
+            .coff => std.fmt.allocPrint(allocator, "{s}.lib", .{crate_name}),
+            else => std.fmt.allocPrint(allocator, "lib{s}.a", .{crate_name}),
+        };
+    }
 };
 
-fn changeCase(comptime list: []const []const u8, comptime case: Case) [list.len][]const u8 {
-    if (case == .unchanged) return list[0..].*;
+pub const Crate = struct {
+    /// Cargo package / library crate name (e.g. "oxc_parser_zig").
+    cargo_name: []const u8,
+    /// Release package prefix (e.g. "oxc_parser").
+    pkg_prefix: []const u8,
+    /// Header file inside `include/` (e.g. "oxc_parser.h").
+    header_file: []const u8,
+    /// Public C ABI symbols to keep exported.
+    exports: []const []const u8,
+};
 
-    const target_ch = switch (case) {
-        .snake => '-',
-        .kebab => '_',
-        else => unreachable,
-    };
-    const replacement_ch = switch (case) {
-        .snake => '_',
-        .kebab => '-',
-        else => unreachable,
-    };
+pub const targets = [_]Target{
+    .{
+        .name = "x86_64-linux",
+        .dep_suffix = "x86_64_linux",
+        .rust_triple = "x86_64-unknown-linux-gnu",
+        .format = .elf,
+        .has_sse41 = true,
+        .no_unwind_tables = true,
+    },
+    .{
+        .name = "aarch64-linux",
+        .dep_suffix = "aarch64_linux",
+        .rust_triple = "aarch64-unknown-linux-gnu",
+        .format = .elf,
+        .has_sse41 = false,
+        .no_unwind_tables = true,
+    },
+    .{
+        .name = "riscv64-linux",
+        .dep_suffix = "riscv64_linux",
+        .rust_triple = "riscv64gc-unknown-linux-gnu",
+        .format = .elf,
+        .has_sse41 = false,
+        .no_unwind_tables = true,
+    },
+    .{
+        .name = "arm-linux",
+        .dep_suffix = "arm_linux",
+        .rust_triple = "armv7-unknown-linux-gnueabihf",
+        .format = .elf,
+        .has_sse41 = false,
+        .no_unwind_tables = true,
+    },
+    .{
+        .name = "x86-linux",
+        .dep_suffix = "x86_linux",
+        .rust_triple = "i686-unknown-linux-gnu",
+        .format = .elf,
+        .has_sse41 = true,
+        .no_unwind_tables = true,
+    },
+    .{
+        .name = "x86_64-macos",
+        .dep_suffix = "x86_64_macos",
+        .rust_triple = "x86_64-apple-darwin",
+        .format = .macho,
+        .has_sse41 = true,
+        .no_unwind_tables = true,
+    },
+    .{
+        .name = "aarch64-macos",
+        .dep_suffix = "aarch64_macos",
+        .rust_triple = "aarch64-apple-darwin",
+        .format = .macho,
+        .has_sse41 = false,
+        .no_unwind_tables = true,
+    },
+    .{
+        .name = "x86_64-windows",
+        .dep_suffix = "x86_64_windows",
+        .rust_triple = "x86_64-pc-windows-msvc",
+        .format = .coff,
+        .has_sse41 = true,
+        .no_unwind_tables = false,
+    },
+    .{
+        .name = "aarch64-windows",
+        .dep_suffix = "aarch64_windows",
+        .rust_triple = "aarch64-pc-windows-msvc",
+        .format = .coff,
+        .has_sse41 = false,
+        .no_unwind_tables = false,
+    },
+    .{
+        .name = "x86-windows",
+        .dep_suffix = "x86_windows",
+        .rust_triple = "i686-pc-windows-msvc",
+        .format = .coff,
+        .has_sse41 = true,
+        .no_unwind_tables = false,
+    },
+    .{
+        .name = "wasm32",
+        .dep_suffix = "wasm32",
+        .rust_triple = "wasm32-unknown-unknown",
+        .format = .wasm,
+        .has_sse41 = false,
+        .no_unwind_tables = false,
+    },
+};
 
-    var res: [list.len][]const u8 = undefined;
-    for (list, 0..) |str, i| {
-        var a: [str.len]u8 = undefined;
-        for (str, 0..) |c, j| {
-            if (c == target_ch) {
-                a[j] = replacement_ch;
-            } else {
-                a[j] = c;
-            }
-        }
-        const final = a[0..].*;
-        res[i] = final[0..];
+pub const crates = [_]Crate{
+    .{
+        .cargo_name = "oxc_parser_zig",
+        .pkg_prefix = "oxc_parser",
+        .header_file = "oxc_parser.h",
+        .exports = &.{ "oxc_parse", "oxc_parse_expression", "oxc_free" },
+    },
+    .{
+        .cargo_name = "oxc_semantic_zig",
+        .pkg_prefix = "oxc_semantic",
+        .header_file = "oxc_semantic.h",
+        .exports = &.{"oxc_semantic_analyze"},
+    },
+};
+
+pub fn findTarget(name: []const u8) ?Target {
+    for (targets) |t| {
+        if (std.mem.eql(u8, t.name, name)) return t;
     }
-    const final = res[0..res.len].*;
-    return final;
+    return null;
 }
+
+pub fn targetForResolved(target: std.Target) ?Target {
+    const name = switch (target.os.tag) {
+        .linux, .freebsd, .netbsd, .openbsd => switch (target.cpu.arch) {
+            .x86_64 => "x86_64-linux",
+            .aarch64 => "aarch64-linux",
+            .riscv64 => "riscv64-linux",
+            .arm => "arm-linux",
+            .x86 => "x86-linux",
+            else => return null,
+        },
+        .freestanding => switch (target.cpu.arch) {
+            .wasm32 => "wasm32",
+            .x86_64 => "x86_64-linux",
+            .aarch64 => "aarch64-linux",
+            .riscv64 => "riscv64-linux",
+            .arm => "arm-linux",
+            .x86 => "x86-linux",
+            else => return null,
+        },
+        .wasi => switch (target.cpu.arch) {
+            .wasm32 => "wasm32",
+            else => return null,
+        },
+        .macos => switch (target.cpu.arch) {
+            .x86_64 => "x86_64-macos",
+            .aarch64 => "aarch64-macos",
+            else => return null,
+        },
+        .windows => switch (target.cpu.arch) {
+            .x86_64 => "x86_64-windows",
+            .aarch64 => "aarch64-windows",
+            .x86 => "x86-windows",
+            else => return null,
+        },
+        else => return null,
+    };
+    return findTarget(name);
+}
+
+pub const dependency_names: [crates.len * targets.len][]const u8 = blk: {
+    var res: [crates.len * targets.len][]const u8 = undefined;
+    for (crates, 0..) |c, i| {
+        for (targets, 0..) |t, j| {
+            res[i * targets.len + j] = c.pkg_prefix ++ "_" ++ t.dep_suffix;
+        }
+    }
+    break :blk res;
+};
+
+pub const release_artifact_names: [crates.len * targets.len][]const u8 = blk: {
+    var res: [crates.len * targets.len][]const u8 = undefined;
+    for (crates, 0..) |c, i| {
+        for (targets, 0..) |t, j| {
+            res[i * targets.len + j] = c.pkg_prefix ++ "-" ++ t.name ++ ".tar.gz";
+        }
+    }
+    break :blk res;
+};

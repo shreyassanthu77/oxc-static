@@ -1,9 +1,10 @@
 const std = @import("std");
+const releases = @import("build/releases.zig");
 
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const local_lib = b.option(bool, "local", "Use locally built rslib/target/liboxc_*_bare.a instead of lazy release binaries") orelse false;
+    const local_lib = b.option(bool, "local", "Build and link local rslib static archives instead of prebuilt release binaries") orelse false;
 
     const oxc = try Oxc.get(b, target, local_lib);
 
@@ -46,6 +47,20 @@ pub fn build(b: *std.Build) !void {
     const run_step = b.step("run", "Run the demo");
     run_step.dependOn(&run_cmd.step);
 
+    // Build and package bare static archives into dist/<pkg>-<target>.tar.gz:
+    //   zig build rslib                   (builds for -Dtarget / host)
+    //   zig build rslib -- aarch64-macos  (builds for explicit target)
+    //   zig build rslib -- --all          (builds all release targets)
+    const rslib_step = b.step("rslib", "Build and package Rust static libraries into dist/");
+    const run_rslib = addZigRun(b, "rslib", b.path("build/rslib.zig"));
+    run_rslib.addArg(b.graph.zig_exe);
+    run_rslib.addArgs(&.{ "--dist-dir", "dist" });
+    if (releases.targetForResolved(target.result)) |rel_target| {
+        run_rslib.addArgs(&.{ "--default-target", rel_target.name });
+    }
+    run_rslib.addPassthruArgs();
+    rslib_step.dependOn(&run_rslib.step);
+
     // Regenerates build.zig.zon after a release has been published:
     //   zig build update-zon -- v0.161.0-patch7
     const update_zon_step = b.step("update-zon", "Update build.zig.zon release URLs and hashes");
@@ -78,9 +93,19 @@ pub fn build(b: *std.Build) !void {
     });
     const run_layout_tests = b.addRunArtifact(layout_tests);
 
+    const localize_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("build/localize.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    const run_localize_tests = b.addRunArtifact(localize_tests);
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
     test_step.dependOn(&run_layout_tests.step);
+    test_step.dependOn(&run_localize_tests.step);
 }
 
 const Oxc = struct {
@@ -95,46 +120,12 @@ const Oxc = struct {
     }
 
     fn getPrebuilt(b: *std.Build, target: std.Build.ResolvedTarget) !Libs {
-        const suffix = switch (target.result.os.tag) {
-            .linux, .freebsd, .netbsd, .openbsd => switch (target.result.cpu.arch) {
-                .x86_64 => "x86_64_linux",
-                .aarch64 => "aarch64_linux",
-                .riscv64 => "riscv64_linux",
-                .arm => "arm_linux",
-                .x86 => "x86_linux",
-                else => @panic("unsupported ELF architecture"),
-            },
-            .freestanding => switch (target.result.cpu.arch) {
-                .wasm32 => "wasm32",
-                .x86_64 => "x86_64_linux",
-                .aarch64 => "aarch64_linux",
-                .riscv64 => "riscv64_linux",
-                .arm => "arm_linux",
-                .x86 => "x86_linux",
-                else => @panic("unsupported freestanding architecture"),
-            },
-            .wasi => switch (target.result.cpu.arch) {
-                .wasm32 => "wasm32",
-                else => @panic("unsupported WASI architecture"),
-            },
-            .macos => switch (target.result.cpu.arch) {
-                .x86_64 => "x86_64_macos",
-                .aarch64 => "aarch64_macos",
-                else => @panic("unsupported macos architecture"),
-            },
-            .windows => switch (target.result.cpu.arch) {
-                .x86_64 => "x86_64_windows",
-                .aarch64 => "aarch64_windows",
-                .x86 => "x86_windows",
-                else => @panic("unsupported windows architecture"),
-            },
-            else => @panic("unsupported target OS"),
-        };
+        const rel_target = releases.targetForResolved(target.result) orelse @panic("unsupported target");
 
-        const parser_dep_name = b.fmt("oxc_parser_{s}", .{suffix});
+        const parser_dep_name = b.fmt("oxc_parser_{s}", .{rel_target.dep_suffix});
         const parser = try b.dependencyLazy(parser_dep_name, .{});
 
-        const semantic_dep_name = b.fmt("oxc_semantic_{s}", .{suffix});
+        const semantic_dep_name = b.fmt("oxc_semantic_{s}", .{rel_target.dep_suffix});
         const semantic = try b.dependencyLazy(semantic_dep_name, .{});
 
         return .{
@@ -144,45 +135,18 @@ const Oxc = struct {
     }
 
     fn getLocalLib(b: *std.Build, target: std.Build.ResolvedTarget) !Libs {
-        const rust_triple = try getRustTriple(b, target);
+        const rel_target = releases.targetForResolved(target.result) orelse @panic("unsupported target");
 
-        const target_dir = b.fmt("rslib/target/{s}/release", .{rust_triple});
-
-        const parser_path = b.path(b.pathJoin(&.{ target_dir, "liboxc_parser_zig.a" }));
-        const semantic_path = b.path(b.pathJoin(&.{ target_dir, "liboxc_semantic_zig.a" }));
+        const run_rslib = addZigRun(b, "rslib", b.path("build/rslib.zig"));
+        run_rslib.has_side_effects = true;
+        run_rslib.addArg(b.graph.zig_exe);
+        run_rslib.addArgs(&.{ "--quiet", "--target", rel_target.name });
+        run_rslib.addArg("--out-parser");
+        const parser_path = run_rslib.addOutputFileArg("liboxc_parser.a");
+        run_rslib.addArg("--out-semantic");
+        const semantic_path = run_rslib.addOutputFileArg("liboxc_semantic.a");
 
         return .{ .parser = parser_path, .semantic = semantic_path };
-    }
-
-    fn getRustTriple(b: *std.Build, target: std.Build.ResolvedTarget) ![]const u8 {
-        const arch = switch (target.result.cpu.arch) {
-            .x86_64 => "x86_64",
-            .aarch64 => "aarch64",
-            .riscv64 => "riscv64gc",
-            .arm => "armv7",
-            .x86 => "i686",
-            .wasm32 => "wasm32",
-            else => return error.UnsupportedTarget,
-        };
-        const os = switch (target.result.os.tag) {
-            .windows => "pc-windows",
-            .macos => "apple-darwin",
-            .linux, .freebsd, .netbsd, .openbsd => "unknown-linux",
-            .wasi => "unknown",
-            else => return error.UnsupportedTarget,
-        };
-        const abi = switch (target.result.os.tag) {
-            .macos => "",
-            .windows, .linux, .freebsd, .netbsd, .openbsd => switch (target.result.abi) {
-                .gnu => "gnu",
-                .musl => "musl",
-                .msvc => "msvc",
-                else => return error.UnsupportedTarget,
-            },
-            .wasi => "unknown",
-            else => return error.UnsupportedTarget,
-        };
-        return b.fmt("{s}-{s}-{s}", .{ arch, os, abi });
     }
 };
 
