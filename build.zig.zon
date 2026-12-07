@@ -120,6 +120,7 @@
         "build.zig.zon",
         "src",
         "include",
+        "build",
         "LICENSE",
         "THIRD_PARTY_LICENSES",
         "README.md",
