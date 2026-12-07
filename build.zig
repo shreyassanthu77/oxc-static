@@ -1,9 +1,11 @@
 const std = @import("std");
 
-pub fn build(b: *std.Build) void {
+pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const local_lib = b.option(bool, "local_lib", "Use locally built rslib/target/liboxc_*_bare.a instead of lazy release binaries") orelse false;
+    const local_lib = b.option(bool, "local", "Use locally built rslib/target/liboxc_*_bare.a instead of lazy release binaries") orelse false;
+
+    const oxc = try Oxc.get(b, target, local_lib);
 
     const oxc_mod = b.addModule("oxc", .{
         .root_source_file = b.path("src/oxc.zig"),
@@ -11,6 +13,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = false,
     });
+    oxc_mod.addObjectFile(oxc.parser);
 
     const oxc_semantic_mod = b.addModule("oxc_semantic", .{
         .root_source_file = b.path("src/semantic.zig"),
@@ -21,57 +24,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "oxc", .module = oxc_mod },
         },
     });
-
-    if (local_lib) {
-        oxc_mod.addObjectFile(b.path("rslib/target/liboxc_parser_bare.a"));
-        oxc_semantic_mod.addObjectFile(b.path("rslib/target/liboxc_semantic_bare.a"));
-    } else {
-        const suffix = switch (target.result.os.tag) {
-            .linux, .freebsd, .netbsd, .openbsd => switch (target.result.cpu.arch) {
-                .x86_64 => "x86_64_linux",
-                .aarch64 => "aarch64_linux",
-                .riscv64 => "riscv64_linux",
-                .arm => "arm_linux",
-                .x86 => "x86_linux",
-                else => @panic("unsupported ELF architecture"),
-            },
-            .freestanding => switch (target.result.cpu.arch) {
-                .wasm32 => "wasm32",
-                .x86_64 => "x86_64_linux",
-                .aarch64 => "aarch64_linux",
-                .riscv64 => "riscv64_linux",
-                .arm => "arm_linux",
-                .x86 => "x86_linux",
-                else => @panic("unsupported freestanding architecture"),
-            },
-            .wasi => switch (target.result.cpu.arch) {
-                .wasm32 => "wasm32",
-                else => @panic("unsupported WASI architecture"),
-            },
-            .macos => switch (target.result.cpu.arch) {
-                .x86_64 => "x86_64_macos",
-                .aarch64 => "aarch64_macos",
-                else => @panic("unsupported macos architecture"),
-            },
-            .windows => switch (target.result.cpu.arch) {
-                .x86_64 => "x86_64_windows",
-                .aarch64 => "aarch64_windows",
-                .x86 => "x86_windows",
-                else => @panic("unsupported windows architecture"),
-            },
-            else => @panic("unsupported target OS"),
-        };
-
-        const parser_dep_name = b.fmt("oxc_parser_{s}", .{suffix});
-        if (b.lazyDependency(parser_dep_name, .{})) |dep| {
-            oxc_mod.addObjectFile(dep.path("liboxc_parser.a"));
-        }
-
-        const semantic_dep_name = b.fmt("oxc_semantic_{s}", .{suffix});
-        if (b.lazyDependency(semantic_dep_name, .{})) |dep| {
-            oxc_semantic_mod.addObjectFile(dep.path("liboxc_semantic.a"));
-        }
-    }
+    oxc_semantic_mod.addObjectFile(oxc.semantic);
 
     const exe = b.addExecutable(.{
         .name = "oxc-test",
@@ -158,6 +111,109 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_tests.step);
     test_step.dependOn(&run_layout_tests.step);
 }
+
+const Oxc = struct {
+    const Libs = struct {
+        parser: std.Build.LazyPath,
+        semantic: std.Build.LazyPath,
+    };
+
+    pub fn get(b: *std.Build, target: std.Build.ResolvedTarget, local_lib: bool) !Libs {
+        if (local_lib) return getLocalLib(b, target);
+        return getPrebuilt(b, target);
+    }
+
+    fn getPrebuilt(b: *std.Build, target: std.Build.ResolvedTarget) !Libs {
+        const suffix = switch (target.result.os.tag) {
+            .linux, .freebsd, .netbsd, .openbsd => switch (target.result.cpu.arch) {
+                .x86_64 => "x86_64_linux",
+                .aarch64 => "aarch64_linux",
+                .riscv64 => "riscv64_linux",
+                .arm => "arm_linux",
+                .x86 => "x86_linux",
+                else => @panic("unsupported ELF architecture"),
+            },
+            .freestanding => switch (target.result.cpu.arch) {
+                .wasm32 => "wasm32",
+                .x86_64 => "x86_64_linux",
+                .aarch64 => "aarch64_linux",
+                .riscv64 => "riscv64_linux",
+                .arm => "arm_linux",
+                .x86 => "x86_linux",
+                else => @panic("unsupported freestanding architecture"),
+            },
+            .wasi => switch (target.result.cpu.arch) {
+                .wasm32 => "wasm32",
+                else => @panic("unsupported WASI architecture"),
+            },
+            .macos => switch (target.result.cpu.arch) {
+                .x86_64 => "x86_64_macos",
+                .aarch64 => "aarch64_macos",
+                else => @panic("unsupported macos architecture"),
+            },
+            .windows => switch (target.result.cpu.arch) {
+                .x86_64 => "x86_64_windows",
+                .aarch64 => "aarch64_windows",
+                .x86 => "x86_windows",
+                else => @panic("unsupported windows architecture"),
+            },
+            else => @panic("unsupported target OS"),
+        };
+
+        const parser_dep_name = b.fmt("oxc_parser_{s}", .{suffix});
+        const parser = try b.dependencyLazy(parser_dep_name, .{});
+
+        const semantic_dep_name = b.fmt("oxc_semantic_{s}", .{suffix});
+        const semantic = try b.dependencyLazy(semantic_dep_name, .{});
+
+        return .{
+            .parser = parser.path("liboxc_parser.a"),
+            .semantic = semantic.path("liboxc_semantic.a"),
+        };
+    }
+
+    fn getLocalLib(b: *std.Build, target: std.Build.ResolvedTarget) !Libs {
+        const rust_triple = try getRustTriple(b, target);
+
+        const target_dir = b.fmt("rslib/target/{s}/release", .{rust_triple});
+
+        const parser_path = b.path(b.pathJoin(&.{ target_dir, "liboxc_parser_zig.a" }));
+        const semantic_path = b.path(b.pathJoin(&.{ target_dir, "liboxc_semantic_zig.a" }));
+
+        return .{ .parser = parser_path, .semantic = semantic_path };
+    }
+
+    fn getRustTriple(b: *std.Build, target: std.Build.ResolvedTarget) ![]const u8 {
+        const arch = switch (target.result.cpu.arch) {
+            .x86_64 => "x86_64",
+            .aarch64 => "aarch64",
+            .riscv64 => "riscv64gc",
+            .arm => "armv7",
+            .x86 => "i686",
+            .wasm32 => "wasm32",
+            else => return error.UnsupportedTarget,
+        };
+        const os = switch (target.result.os.tag) {
+            .windows => "pc-windows",
+            .macos => "apple-darwin",
+            .linux, .freebsd, .netbsd, .openbsd => "unknown-linux",
+            .wasi => "unknown",
+            else => return error.UnsupportedTarget,
+        };
+        const abi = switch (target.result.os.tag) {
+            .macos => "",
+            .windows, .linux, .freebsd, .netbsd, .openbsd => switch (target.result.abi) {
+                .gnu => "gnu",
+                .musl => "musl",
+                .msvc => "msvc",
+                else => return error.UnsupportedTarget,
+            },
+            .wasi => "unknown",
+            else => return error.UnsupportedTarget,
+        };
+        return b.fmt("{s}-{s}-{s}", .{ arch, os, abi });
+    }
+};
 
 /// Updates the release tag, URLs, and hashes of the prebuilt archives owned by
 /// this package in build.zig.zon.
