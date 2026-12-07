@@ -1,6 +1,6 @@
 .{
     .name = .oxc_static,
-    .version = "0.161.0-patch6",
+    .version = "0.161.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x32e6e1c6b23c6e03,
     .dependencies = .{
