@@ -164,7 +164,7 @@ pub fn parseExpression(allocator: std.mem.Allocator, source: []const u8, options
     };
 }
 
-// --- Internal TLS allocator helpers (shared with oxc_semantic) ---
+// --- Internal TLS allocator helpers (shared with oxc_semantic and oxc_flat) ---
 
 threadlocal var tls_allocator: ?std.mem.Allocator = null;
 

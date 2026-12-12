@@ -360,6 +360,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e2c5adae30b653eafa2493a7bd70e87bac1bb6b66f988a215b30bd67d8f7f0d"
 
 [[package]]
+name = "oxc_flat_zig"
+version = "0.1.0"
+dependencies = [
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_span",
+ "oxc_zig_common",
+]
+
+[[package]]
 name = "oxc_index"
 version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

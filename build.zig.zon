@@ -4,6 +4,12 @@
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x32e6e1c6b23c6e03,
     .dependencies = .{
+        .ffizz = .{
+            .url = "git+https://github.com/shreyassanthu77/ffizz#9d9f0dd05d7159e0b1bae6257573fe6f5c5b7ccf",
+            .hash = "ffizz-0.0.1-xuR_QWA5AgD-845b9lH3vb7lc9xfZPEsG_P4nqSWPdyD",
+            .lazy = true,
+        },
+        // BEGIN release archives (zig build update-zon)
         .oxc_parser_x86_64_linux = .{
             .url = "https://github.com/shreyassanthu77/oxc-static/releases/download/v0.161.0-patch9/oxc_parser-x86_64-linux.tar.gz",
             .hash = "N-V-__8AAGHZIwAxXw7NkL1MUCv98lSPSQTyISWU5kKc1KUw",
@@ -114,6 +120,7 @@
             .hash = "N-V-__8AAEtkBQDwa-RdENN1AJUEhFme9AhC8Virvc4s4cds",
             .lazy = true,
         },
+        // END release archives
     },
     .paths = .{
         "build.zig",

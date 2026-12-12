@@ -13,49 +13,64 @@ pub fn main(init: std.process.Init) !void {
 
     const download_base = releases.repo ++ "/releases/download";
 
+    // Fetch hashes concurrently, then write the manifest once. Concurrent
+    // `zig fetch --save` processes can overwrite each other's changes.
+    var archives: [releases.dependency_names.len]Archive = undefined;
     var wg: std.Io.Group = .init;
     defer wg.cancel(io);
 
-    for (releases.dependency_names, releases.release_artifact_names) |dep_name, artifact_name| {
-        const url = try std.fmt.allocPrint(arena, "{s}/{s}/{s}", .{ download_base, tag, artifact_name });
-        const save_arg = try std.fmt.allocPrint(arena, "--save={s}", .{dep_name});
-        std.log.info("Running zig fetch {s} {s}", .{ save_arg, url });
-        wg.async(io, fetch, .{ io, init.environ_map, zig_exe, save_arg, url });
+    for (&archives, releases.release_artifact_names) |*archive, artifact_name| {
+        archive.* = .{ .url = try std.fmt.allocPrint(arena, "{s}/{s}/{s}", .{ download_base, tag, artifact_name }) };
+        wg.async(io, fetch, .{ init, zig_exe, archive });
     }
 
     try wg.await(io);
+    const cwd = std.Io.Dir.cwd();
+    const path = "build.zig.zon";
+    const manifest = try cwd.readFileAlloc(io, path, arena, .unlimited);
+    const begin = "        // BEGIN release archives (zig build update-zon)\n";
+    const end = "        // END release archives";
+    const start = (std.mem.indexOf(u8, manifest, begin) orelse return error.MissingReleaseBlock) + begin.len;
+    const stop = std.mem.indexOfPos(u8, manifest, start, end) orelse return error.MissingReleaseBlock;
+
+    var output: std.Io.Writer.Allocating = .init(arena);
+    const w = &output.writer;
+    try w.writeAll(manifest[0..start]);
+    for (releases.dependency_names, archives) |name, archive| {
+        try w.print(
+            \\        .{s} = .{{
+            \\            .url = "{f}",
+            \\            .hash = "{f}",
+            \\            .lazy = true,
+            \\        }},
+            \\
+        , .{ name, std.zig.fmtString(archive.url), std.zig.fmtString(archive.hash orelse return error.FetchFailed) });
+    }
+    try w.writeAll(manifest[stop..]);
+    var file = try cwd.createFileAtomic(io, path, .{ .replace = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, output.written());
+    try file.replace(io);
 }
 
-fn fetch(
-    io: std.Io,
-    env_map: *const std.process.Environ.Map,
-    zig_exe: []const u8,
-    save_arg: []const u8,
+const Archive = struct {
     url: []const u8,
-) !void {
-    var p = std.process.spawn(io, .{
-        .argv = &.{ zig_exe, "fetch", save_arg, url },
-        .create_no_window = true,
-        .environ_map = env_map,
-    }) catch |err| switch (err) {
-        error.Canceled => return error.Canceled,
-        else => {
-            std.log.err("Failed to fetch {s} {s}: {t}", .{ save_arg, url, err });
-            return error.Canceled;
-        },
-    };
+    hash: ?[]const u8 = null,
+};
 
-    defer p.kill(io);
-    const res = p.wait(io) catch |err| switch (err) {
-        error.Canceled => return error.Canceled,
-        else => {
-            std.log.err("Failed to fetch {s} {s}: {t}", .{ save_arg, url, err });
-            return error.Canceled;
-        },
+fn fetch(init: std.process.Init, zig_exe: []const u8, archive: *Archive) std.Io.Cancelable!void {
+    const res = std.process.run(init.arena.allocator(), init.io, .{
+        .argv = &.{ zig_exe, "fetch", archive.url },
+        .environ_map = init.environ_map,
+    }) catch |err| {
+        if (err == error.Canceled) return error.Canceled;
+        std.log.err("Failed to fetch {s}: {t}", .{ archive.url, err });
+        return;
     };
-
-    if (!res.success()) {
-        std.log.err("Failed to fetch {s} {s}: exit code {d}", .{ save_arg, url, res.exited });
-        return error.Canceled;
+    const hash = std.mem.trim(u8, res.stdout, " \r\n\t");
+    if (!res.term.success() or hash.len == 0) {
+        std.log.err("Failed to fetch {s}: {s}", .{ archive.url, res.stderr });
+        return;
     }
+    archive.hash = hash;
 }

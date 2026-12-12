@@ -62,6 +62,7 @@ jobs:
           path: |
             dist/oxc_parser-${{ matrix.target }}.tar.gz
             dist/oxc_semantic-${{ matrix.target }}.tar.gz
+            dist/oxc_flat-${{ matrix.target }}.tar.gz
 
   release:
     needs: build
@@ -115,7 +116,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.tar.gz --clobber
           else
-            gh release create "$TAG" dist/*.tar.gz --title "$TAG" --notes "Prebuilt bare static oxc_parser + oxc_semantic binaries for ${TAG}"
+            gh release create "$TAG" dist/*.tar.gz --title "$TAG" --notes "Prebuilt bare static oxc_parser, oxc_semantic and oxc_flat binaries for ${TAG}"
           fi
 
       - name: Update build.zig.zon URLs and hashes
@@ -133,6 +134,9 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/check_oxc.c -o /dev/null
           zig cc -target wasm32-freestanding -std=c11 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
           zig cc -target x86-windows-msvc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
+          printf '#include "include/oxc_flat.h"\n' > /tmp/check_oxc_flat.c
+          zig cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/check_oxc_flat.c -o /dev/null
+          zig c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/check_oxc_flat.c -o /dev/null
 
       - name: Commit and push updated AST + C header + build.zig.zon
         run: |

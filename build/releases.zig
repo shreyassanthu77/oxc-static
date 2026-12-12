@@ -138,6 +138,12 @@ pub const crates = [_]Crate{
         .header_file = "oxc_semantic.h",
         .exports = &.{"oxc_semantic_analyze"},
     },
+    .{
+        .cargo_name = "oxc_flat_zig",
+        .pkg_prefix = "oxc_flat",
+        .header_file = "oxc_flat.h",
+        .exports = &.{ "oxc_flat_from_program", "oxc_flat_from_expression", "oxc_flat_free" },
+    },
 };
 
 pub fn findTarget(name: []const u8) ?Target {

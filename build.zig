@@ -102,16 +102,59 @@ pub fn build(b: *std.Build) !void {
     });
     const run_localize_tests = b.addRunArtifact(localize_tests);
 
+    const check_step = b.step("check", "Check if builds compile");
+    check_step.dependOn(&exe.step);
+    check_step.dependOn(&unit_tests.step);
+    check_step.dependOn(&layout_tests.step);
+    check_step.dependOn(&localize_tests.step);
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
     test_step.dependOn(&run_layout_tests.step);
     test_step.dependOn(&run_localize_tests.step);
+
+    if (oxc.flat) |archive| {
+        const flat_mod = b.addModule("oxc_flat", .{
+            .root_source_file = b.path("src/flat.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = false,
+            .imports = &.{.{ .name = "oxc", .module = oxc_mod }},
+        });
+        flat_mod.addObjectFile(archive);
+
+        const flat_tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/flat_test.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "oxc", .module = oxc_mod },
+                    .{ .name = "oxc_flat", .module = flat_mod },
+                },
+            }),
+        });
+        test_step.dependOn(&b.addRunArtifact(flat_tests).step);
+        check_step.dependOn(&flat_tests.step);
+    }
+
+    // Only developers regenerating the bindings need ffizz.
+    if (b.dep_prefix.len == 0) {
+        const ffizz = b.lazyImport(@This(), "ffizz") orelse return;
+        const gen = ffizz.init(b);
+        const types = b.path("src/flat_types.zig");
+        const update = b.addUpdateSourceFiles();
+        update.addCopyFileToSource(gen.gen(types, .rust), "rslib/flat/src/types.rs");
+        update.addCopyFileToSource(gen.gen(types, .c), "include/oxc_flat.h");
+        b.step("flat-types", "Regenerate oxc_flat Rust types and C header").dependOn(&update.step);
+    }
 }
 
 const Oxc = struct {
     const Libs = struct {
         parser: std.Build.LazyPath,
         semantic: std.Build.LazyPath,
+        flat: ?std.Build.LazyPath,
     };
 
     pub fn get(b: *std.Build, target: std.Build.ResolvedTarget, local_lib: bool) !Libs {
@@ -128,9 +171,19 @@ const Oxc = struct {
         const semantic_dep_name = b.fmt("oxc_semantic_{s}", .{rel_target.dep_suffix});
         const semantic = try b.dependencyLazy(semantic_dep_name, .{});
 
+        // Releases before oxc_flat only have parser and semantic archives.
+        const flat_dep_name = b.fmt("oxc_flat_{s}", .{rel_target.dep_suffix});
+        const flat = for (b.available_deps) |dep| {
+            if (std.mem.eql(u8, dep[0], flat_dep_name)) {
+                const pkg = try b.dependencyLazy(flat_dep_name, .{});
+                break pkg.path("liboxc_flat.a");
+            }
+        } else null;
+
         return .{
             .parser = parser.path("liboxc_parser.a"),
             .semantic = semantic.path("liboxc_semantic.a"),
+            .flat = flat,
         };
     }
 
@@ -141,12 +194,16 @@ const Oxc = struct {
         run_rslib.has_side_effects = true;
         run_rslib.addArg(b.graph.zig_exe);
         run_rslib.addArgs(&.{ "--quiet", "--target", rel_target.name });
+        run_rslib.addArg("--rslib-dir");
+        run_rslib.addDirectoryArg(b.path("rslib"));
         run_rslib.addArg("--out-parser");
         const parser_path = run_rslib.addOutputFileArg("liboxc_parser.a");
         run_rslib.addArg("--out-semantic");
         const semantic_path = run_rslib.addOutputFileArg("liboxc_semantic.a");
+        run_rslib.addArg("--out-flat");
+        const flat_path = run_rslib.addOutputFileArg("liboxc_flat.a");
 
-        return .{ .parser = parser_path, .semantic = semantic_path };
+        return .{ .parser = parser_path, .semantic = semantic_path, .flat = flat_path };
     }
 };
 

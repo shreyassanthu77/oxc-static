@@ -9,9 +9,11 @@ const Options = struct {
     target_names: []const []const u8,
     build_all: bool = false,
     quiet: bool = false,
+    rslib_dir: []const u8 = "rslib",
     dist_dir: ?[]const u8 = null,
     out_parser: ?[]const u8 = null,
     out_semantic: ?[]const u8 = null,
+    out_flat: ?[]const u8 = null,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -46,21 +48,27 @@ fn parseArgs(allocator: std.mem.Allocator, raw_args: std.process.Args) !Options 
     var default_target: ?[]const u8 = null;
     var build_all = false;
     var quiet = false;
+    var rslib_dir: []const u8 = "rslib";
     var dist_dir: ?[]const u8 = null;
     var out_parser: ?[]const u8 = null;
     var out_semantic: ?[]const u8 = null;
+    var out_flat: ?[]const u8 = null;
 
     while (it.next()) |arg| {
         if (std.mem.eql(u8, arg, "--all")) {
             build_all = true;
         } else if (std.mem.eql(u8, arg, "--quiet")) {
             quiet = true;
+        } else if (std.mem.eql(u8, arg, "--rslib-dir")) {
+            rslib_dir = it.next() orelse return error.MissingFlagValue;
         } else if (std.mem.eql(u8, arg, "--dist-dir")) {
             dist_dir = it.next() orelse return error.MissingFlagValue;
         } else if (std.mem.eql(u8, arg, "--out-parser")) {
             out_parser = it.next() orelse return error.MissingFlagValue;
         } else if (std.mem.eql(u8, arg, "--out-semantic")) {
             out_semantic = it.next() orelse return error.MissingFlagValue;
+        } else if (std.mem.eql(u8, arg, "--out-flat")) {
+            out_flat = it.next() orelse return error.MissingFlagValue;
         } else if (std.mem.eql(u8, arg, "--default-target")) {
             default_target = it.next() orelse return error.MissingFlagValue;
         } else if (std.mem.eql(u8, arg, "--target")) {
@@ -83,9 +91,11 @@ fn parseArgs(allocator: std.mem.Allocator, raw_args: std.process.Args) !Options 
         .target_names = target_names.items,
         .build_all = build_all,
         .quiet = quiet,
+        .rslib_dir = rslib_dir,
         .dist_dir = dist_dir,
         .out_parser = out_parser,
         .out_semantic = out_semantic,
+        .out_flat = out_flat,
     };
 }
 
@@ -97,20 +107,22 @@ fn buildTarget(
     target: releases.Target,
 ) !void {
     if (!opts.quiet) {
-        std.log.info("Building oxc_parser + oxc_semantic for {s} ({s})", .{ target.name, target.rust_triple });
+        std.log.info("Building oxc_parser + oxc_semantic + oxc_flat for {s} ({s})", .{ target.name, target.rust_triple });
     }
 
-    try runCargo(allocator, io, base_env, target, opts.quiet);
+    try runCargo(allocator, io, base_env, target, opts);
 
     for (releases.crates) |crate| {
         const out_archive: ?[]const u8 = if (std.mem.eql(u8, crate.pkg_prefix, "oxc_parser"))
             opts.out_parser
         else if (std.mem.eql(u8, crate.pkg_prefix, "oxc_semantic"))
             opts.out_semantic
+        else if (std.mem.eql(u8, crate.pkg_prefix, "oxc_flat"))
+            opts.out_flat
         else
             null;
 
-        try packageCrate(allocator, io, base_env, opts.zig_exe, target, crate, opts.dist_dir, out_archive);
+        try packageCrate(allocator, io, base_env, opts, target, crate, out_archive);
     }
 }
 
@@ -119,7 +131,7 @@ fn runCargo(
     io: Io,
     base_env: *const std.process.Environ.Map,
     target: releases.Target,
-    quiet: bool,
+    opts: Options,
 ) !void {
     const rustflags = if (target.extra_rustflags.len > 0)
         try std.fmt.allocPrint(allocator, "-Zunstable-options -Cpanic=immediate-abort {s}", .{target.extra_rustflags})
@@ -138,16 +150,18 @@ fn runCargo(
         "oxc_parser_zig",
         "-p",
         "oxc_semantic_zig",
+        "-p",
+        "oxc_flat_zig",
         "-Z",
         "build-std=std,panic_abort",
         "--target",
         target.rust_triple,
     };
 
-    if (quiet) {
+    if (opts.quiet) {
         const res = try std.process.run(allocator, io, .{
             .argv = argv,
-            .cwd = .{ .path = "rslib" },
+            .cwd = .{ .path = opts.rslib_dir },
             .environ_map = &env,
         });
         if (!res.term.success()) {
@@ -157,7 +171,7 @@ fn runCargo(
     } else {
         try spawnAndWait(io, .{
             .argv = argv,
-            .cwd = .{ .path = "rslib" },
+            .cwd = .{ .path = opts.rslib_dir },
             .environ_map = &env,
         });
     }
@@ -167,14 +181,14 @@ fn packageCrate(
     allocator: std.mem.Allocator,
     io: Io,
     env: *const std.process.Environ.Map,
-    zig_exe: []const u8,
+    opts: Options,
     target: releases.Target,
     crate: releases.Crate,
-    dist_dir: ?[]const u8,
     out_archive: ?[]const u8,
 ) !void {
+    const zig_exe = opts.zig_exe;
     const cwd = Io.Dir.cwd();
-    const release_dir = try std.fs.path.join(allocator, &.{ "rslib", "target", target.rust_triple, "release" });
+    const release_dir = try std.fs.path.join(allocator, &.{ opts.rslib_dir, "target", target.rust_triple, "release" });
     const raw_name = try target.rawArchiveNameAlloc(allocator, crate.cargo_name);
     const raw_archive = try std.fs.path.join(allocator, &.{ release_dir, raw_name });
 
@@ -240,7 +254,7 @@ fn packageCrate(
     }
 
     // 6. Package release tarball if requested (used by `zig build rslib`).
-    if (dist_dir) |ddir| {
+    if (opts.dist_dir) |ddir| {
         try cwd.createDirPath(io, ddir);
         const tarball_name = try std.fmt.allocPrint(allocator, "{s}-{s}.tar.gz", .{ crate.pkg_prefix, target.name });
         const tarball_path = try std.fs.path.join(allocator, &.{ ddir, tarball_name });
@@ -307,9 +321,7 @@ fn writeTarGz(
     try tarAddFile(allocator, io, &tar_writer, "THIRD_PARTY_LICENSES", "THIRD_PARTY_LICENSES");
 
     const header_disk_path = try std.fs.path.join(allocator, &.{ "include", header_file });
-    if (cwd.statFile(io, header_disk_path, .{})) |_| {
-        try tarAddFile(allocator, io, &tar_writer, header_file, header_disk_path);
-    } else |_| {}
+    try tarAddFile(allocator, io, &tar_writer, header_file, header_disk_path);
 
     try tar_writer.finishPedantically();
     try comp.finish();

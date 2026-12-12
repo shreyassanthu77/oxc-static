@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "common",
+    "flat",
     "parser",
     "semantic",
     "gen_zig_ast",
@@ -15,6 +16,7 @@ license = "MIT"
 [workspace.dependencies]
 oxc_allocator = { version = "0.161.0", features = ["from_raw_parts"] }
 oxc_ast = "0.161.0"
+oxc_ast_visit = "0.161.0"
 oxc_diagnostics = "0.161.0"
 oxc_parser = "0.161.0"
 oxc_semantic = "0.161.0"
