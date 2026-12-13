@@ -234,7 +234,7 @@ pub fn OptEnum(comptime T: type) type {
         raw: Backing,
 
         pub fn get(self: @This()) ?T {
-            const vals = @typeInfo(T).@"enum".tag_values;
+            const vals = @typeInfo(T).@"enum".field_values;
             inline for (vals) |v| {
                 if (self.raw == v) return @fromBackingInt(self.raw);
             }

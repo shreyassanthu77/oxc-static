@@ -5,307 +5,873 @@
 use core::ffi::*;
 use core::ptr::NonNull;
 
-/// One 16-byte node, aligned to 4 bytes. All integers use native byte order.
-///
-/// ```text
-/// byte   0     2     3      4              8       12      16
-///        | tag | data| flags| subtree_size | start | end   |
-/// ```
-///
-/// Children precede their parent in Oxc visitor order. A node at index `i`
-/// ends the contiguous range `[i + 1 - subtree_size, i + 1)`. Its last child
-/// is at `i - 1` if it has children. Subtract that child's subtree size to
-/// reach the preceding sibling, stopping at the start of the parent range.
+/// Owned parallel arrays. Release this buffer once with `oxc_flat_free`.
+/// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
+/// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
+/// Direct children are visited backwards from i - 1 by subtracting each
+/// child's size. The order is Oxc visitor order, with structural wrappers
+/// and holes, and the index-signature name and its annotation as siblings.
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub struct Node {
-    /// Selects the active member of `data`.
-    pub tag: Tag,
-    /// One byte at offset 2. No separate union discriminant.
-    pub data: Data,
-    /// One byte at offset 3. Bits inapplicable to this tag are zero.
-    pub flags: Flags,
-    /// Number of nodes in this subtree, including this node. A leaf has size 1.
-    pub subtree_size: u32,
-    /// Inclusive byte offset in the original UTF-8 source.
-    pub start: u32,
-    /// Exclusive byte offset. Source text is `source[start..end]`.
-    pub end: u32,
+pub struct Buffer {
+    pub tags: NonNull<Tag>,
+    pub data: NonNull<Data>,
+    /// Inclusive byte offsets into the original UTF-8 source.
+    pub starts: NonNull<u32>,
+    pub len: usize,
+    /// Exclusive ends for nodes without inline token lengths.
+    /// Adjacent duplicates in this stream share one entry. For i = 64*q + r,
+    /// use ends[end_bases[q] + popcount(low r+1 bits of end_bits[q]) - 1].
+    pub ends: NonNull<u32>,
+    pub ends_len: usize,
+    /// One entry per 64 nodes, rounded up, including all-inline chunks.
+    pub end_bases: NonNull<u32>,
+    pub end_bits: NonNull<u64>,
+    pub bytes: NonNull<u8>,
+    pub bytes_len: usize,
+    /// Source order. Owner IDs refer to flat indices, not parser IDs.
+    pub comments: NonNull<oxc_ast::ast::Comment>,
+    pub comments_len: usize,
 }
 
-/// Read only the member named by `node.tag`. For example, `binary_expression`
-/// selects `data.binary_expression`. All members overlap at byte 2 of `Node`.
-/// `NoData` leaves the byte zero; flags, children and spans still apply.
+/// Always-leaf tags precede `program`. An interior tag can have zero children.
+/// These discriminants are independent of Oxc's AstType.
+///
+/// To recover an exclusive end, add the following width to starts[i]:
+/// - Before `identifier_name`: data[i].token_len, including recovery spans.
+/// - From `identifier_name` up to but excluding `template_element`: use
+///   data[i].text.offset only if data[i].text.len.in_bytes is false.
+/// For every other node use the compressed end stream described on Buffer.
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Tag {
+    ThisExpression = 0,
+    /// The comma token for a hole in an array expression.
+    Elision = 1,
+    ImportMeta = 2,
+    NewTarget = 3,
+    Super = 4,
+    EmptyStatement = 5,
+    DebuggerStatement = 6,
+    BooleanLiteral = 7,
+    NullLiteral = 8,
+    JsxOpeningFragment = 9,
+    JsxClosingFragment = 10,
+    JsxEmptyExpression = 11,
+    TsAnyKeyword = 12,
+    TsStringKeyword = 13,
+    TsBooleanKeyword = 14,
+    TsNumberKeyword = 15,
+    TsNeverKeyword = 16,
+    TsIntrinsicKeyword = 17,
+    TsUnknownKeyword = 18,
+    TsNullKeyword = 19,
+    TsUndefinedKeyword = 20,
+    TsVoidKeyword = 21,
+    TsSymbolKeyword = 22,
+    TsThisType = 23,
+    TsObjectKeyword = 24,
+    TsBigIntKeyword = 25,
+    JsDocUnknownType = 26,
+    /// Zero-width absent destructuring slot.
+    MissingElement = 27,
+    /// First Text leaf.
+    IdentifierName = 28,
+    IdentifierReference = 29,
+    BindingIdentifier = 30,
+    LabelIdentifier = 31,
+    Hashbang = 32,
+    PrivateIdentifier = 33,
+    StringLiteral = 34,
+    BigIntLiteral = 35,
+    JsxIdentifier = 36,
+    JsxText = 37,
+    /// Original span includes its annotation, which precedes it as a sibling.
+    TsIndexSignatureName = 38,
+    /// First leaf that always uses the compressed end stream.
+    TemplateElement = 39,
+    NumericLiteral = 40,
+    RegExpLiteral = 41,
+    /// First interior tag.
+    Program = 42,
+    ArrayExpression = 43,
+    ObjectExpression = 44,
+    ObjectProperty = 45,
+    ObjectMethodProperty = 46,
+    TemplateLiteral = 47,
+    TaggedTemplateExpression = 48,
+    ComputedMemberExpression = 49,
+    StaticMemberExpression = 50,
+    PrivateFieldExpression = 51,
+    CallExpression = 52,
+    NewExpression = 53,
+    SpreadElement = 54,
+    UpdateExpression = 55,
+    UnaryExpression = 56,
+    BinaryExpression = 57,
+    PrivateInExpression = 58,
+    LogicalExpression = 59,
+    ConditionalExpression = 60,
+    AssignmentExpression = 61,
+    ArrayAssignmentTarget = 62,
+    ObjectAssignmentTarget = 63,
+    AssignmentTargetRest = 64,
+    AssignmentTargetWithDefault = 65,
+    AssignmentTargetPropertyIdentifier = 66,
+    AssignmentTargetPropertyProperty = 67,
+    SequenceExpression = 68,
+    AwaitExpression = 69,
+    ChainExpression = 70,
+    ParenthesizedExpression = 71,
+    /// The last child is a string literal. Its raw inner source is the directive.
+    Directive = 72,
+    BlockStatement = 73,
+    VariableDeclaration = 74,
+    VariableDeclarator = 75,
+    ExpressionStatement = 76,
+    IfStatement = 77,
+    DoWhileStatement = 78,
+    WhileStatement = 79,
+    ForStatement = 80,
+    ForInStatement = 81,
+    ForOfStatement = 82,
+    ContinueStatement = 83,
+    BreakStatement = 84,
+    ReturnStatement = 85,
+    WithStatement = 86,
+    SwitchStatement = 87,
+    SwitchCase = 88,
+    LabeledStatement = 89,
+    ThrowStatement = 90,
+    TryStatement = 91,
+    CatchClause = 92,
+    CatchParameter = 93,
+    AssignmentPattern = 94,
+    ObjectPattern = 95,
+    BindingProperty = 96,
+    ArrayPattern = 97,
+    BindingRestElement = 98,
+    Function = 99,
+    FormalParameters = 100,
+    FormalParameter = 101,
+    FormalParameterRest = 102,
+    FunctionBody = 103,
+    ArrowFunctionExpression = 104,
+    YieldExpression = 105,
+    Class = 106,
+    ClassBody = 107,
+    MethodDefinition = 108,
+    PropertyDefinition = 109,
+    StaticBlock = 110,
+    AccessorProperty = 111,
+    ImportExpression = 112,
+    ImportDeclaration = 113,
+    ImportSpecifier = 114,
+    ImportDefaultSpecifier = 115,
+    ImportNamespaceSpecifier = 116,
+    WithClause = 117,
+    ImportAttribute = 118,
+    ExportDeclaration = 119,
+    ExportNamedDeclaration = 120,
+    ExportFromDeclaration = 121,
+    ExportDefaultDeclaration = 122,
+    ExportAllDeclaration = 123,
+    ExportSpecifier = 124,
+    V8IntrinsicExpression = 125,
+    JsxElement = 126,
+    JsxOpeningElement = 127,
+    JsxClosingElement = 128,
+    JsxFragment = 129,
+    JsxNamespacedName = 130,
+    JsxMemberExpression = 131,
+    JsxExpressionContainer = 132,
+    JsxAttribute = 133,
+    JsxSpreadAttribute = 134,
+    JsxSpreadChild = 135,
+    /// The `this` keyword starts at the node start and is four bytes long.
+    TsThisParameter = 136,
+    TsEnumDeclaration = 137,
+    TsEnumBody = 138,
+    TsEnumMember = 139,
+    TsTypeAnnotation = 140,
+    TsLiteralType = 141,
+    TsConditionalType = 142,
+    TsUnionType = 143,
+    TsIntersectionType = 144,
+    TsParenthesizedType = 145,
+    TsTypeOperator = 146,
+    TsArrayType = 147,
+    TsIndexedAccessType = 148,
+    TsTupleType = 149,
+    TsNamedTupleMember = 150,
+    TsOptionalType = 151,
+    TsRestType = 152,
+    TsTypeReference = 153,
+    TsQualifiedName = 154,
+    TsTypeParameterInstantiation = 155,
+    TsTypeParameter = 156,
+    TsTypeParameterDeclaration = 157,
+    TsTypeAliasDeclaration = 158,
+    TsClassImplements = 159,
+    TsInterfaceDeclaration = 160,
+    TsInterfaceBody = 161,
+    TsPropertySignature = 162,
+    TsIndexSignature = 163,
+    TsCallSignatureDeclaration = 164,
+    TsMethodSignature = 165,
+    TsConstructSignatureDeclaration = 166,
+    TsInterfaceHeritage = 167,
+    TsTypePredicate = 168,
+    TsExternalModuleDeclaration = 169,
+    TsNamespaceDeclaration = 170,
+    TsGlobalDeclaration = 171,
+    TsModuleBlock = 172,
+    TsTypeLiteral = 173,
+    TsInferType = 174,
+    TsTypeQuery = 175,
+    TsImportType = 176,
+    TsImportTypeQualifiedName = 177,
+    TsFunctionType = 178,
+    TsConstructorType = 179,
+    TsMappedType = 180,
+    TsTemplateLiteralType = 181,
+    TsAsExpression = 182,
+    TsSatisfiesExpression = 183,
+    TsTypeAssertion = 184,
+    TsImportEqualsDeclaration = 185,
+    TsExternalModuleReference = 186,
+    TsNonNullExpression = 187,
+    Decorator = 188,
+    TsExportAssignment = 189,
+    TsNamespaceExportDeclaration = 190,
+    TsInstantiationExpression = 191,
+    JsDocNullableType = 192,
+    JsDocNonNullableType = 193,
+    /// Wraps the expression of a computed property or enum key.
+    ComputedKey = 194,
+    /// Wraps a base expression and optional type arguments.
+    ClassHeritage = 195,
+}
+
+impl core::convert::TryFrom<u8> for Tag {
+    type Error = u8;
+
+    #[inline]
+    fn try_from(value: u8) -> core::result::Result<Self, u8> {
+        match value {
+            0 => Ok(Self::ThisExpression),
+            1 => Ok(Self::Elision),
+            2 => Ok(Self::ImportMeta),
+            3 => Ok(Self::NewTarget),
+            4 => Ok(Self::Super),
+            5 => Ok(Self::EmptyStatement),
+            6 => Ok(Self::DebuggerStatement),
+            7 => Ok(Self::BooleanLiteral),
+            8 => Ok(Self::NullLiteral),
+            9 => Ok(Self::JsxOpeningFragment),
+            10 => Ok(Self::JsxClosingFragment),
+            11 => Ok(Self::JsxEmptyExpression),
+            12 => Ok(Self::TsAnyKeyword),
+            13 => Ok(Self::TsStringKeyword),
+            14 => Ok(Self::TsBooleanKeyword),
+            15 => Ok(Self::TsNumberKeyword),
+            16 => Ok(Self::TsNeverKeyword),
+            17 => Ok(Self::TsIntrinsicKeyword),
+            18 => Ok(Self::TsUnknownKeyword),
+            19 => Ok(Self::TsNullKeyword),
+            20 => Ok(Self::TsUndefinedKeyword),
+            21 => Ok(Self::TsVoidKeyword),
+            22 => Ok(Self::TsSymbolKeyword),
+            23 => Ok(Self::TsThisType),
+            24 => Ok(Self::TsObjectKeyword),
+            25 => Ok(Self::TsBigIntKeyword),
+            26 => Ok(Self::JsDocUnknownType),
+            27 => Ok(Self::MissingElement),
+            28 => Ok(Self::IdentifierName),
+            29 => Ok(Self::IdentifierReference),
+            30 => Ok(Self::BindingIdentifier),
+            31 => Ok(Self::LabelIdentifier),
+            32 => Ok(Self::Hashbang),
+            33 => Ok(Self::PrivateIdentifier),
+            34 => Ok(Self::StringLiteral),
+            35 => Ok(Self::BigIntLiteral),
+            36 => Ok(Self::JsxIdentifier),
+            37 => Ok(Self::JsxText),
+            38 => Ok(Self::TsIndexSignatureName),
+            39 => Ok(Self::TemplateElement),
+            40 => Ok(Self::NumericLiteral),
+            41 => Ok(Self::RegExpLiteral),
+            42 => Ok(Self::Program),
+            43 => Ok(Self::ArrayExpression),
+            44 => Ok(Self::ObjectExpression),
+            45 => Ok(Self::ObjectProperty),
+            46 => Ok(Self::ObjectMethodProperty),
+            47 => Ok(Self::TemplateLiteral),
+            48 => Ok(Self::TaggedTemplateExpression),
+            49 => Ok(Self::ComputedMemberExpression),
+            50 => Ok(Self::StaticMemberExpression),
+            51 => Ok(Self::PrivateFieldExpression),
+            52 => Ok(Self::CallExpression),
+            53 => Ok(Self::NewExpression),
+            54 => Ok(Self::SpreadElement),
+            55 => Ok(Self::UpdateExpression),
+            56 => Ok(Self::UnaryExpression),
+            57 => Ok(Self::BinaryExpression),
+            58 => Ok(Self::PrivateInExpression),
+            59 => Ok(Self::LogicalExpression),
+            60 => Ok(Self::ConditionalExpression),
+            61 => Ok(Self::AssignmentExpression),
+            62 => Ok(Self::ArrayAssignmentTarget),
+            63 => Ok(Self::ObjectAssignmentTarget),
+            64 => Ok(Self::AssignmentTargetRest),
+            65 => Ok(Self::AssignmentTargetWithDefault),
+            66 => Ok(Self::AssignmentTargetPropertyIdentifier),
+            67 => Ok(Self::AssignmentTargetPropertyProperty),
+            68 => Ok(Self::SequenceExpression),
+            69 => Ok(Self::AwaitExpression),
+            70 => Ok(Self::ChainExpression),
+            71 => Ok(Self::ParenthesizedExpression),
+            72 => Ok(Self::Directive),
+            73 => Ok(Self::BlockStatement),
+            74 => Ok(Self::VariableDeclaration),
+            75 => Ok(Self::VariableDeclarator),
+            76 => Ok(Self::ExpressionStatement),
+            77 => Ok(Self::IfStatement),
+            78 => Ok(Self::DoWhileStatement),
+            79 => Ok(Self::WhileStatement),
+            80 => Ok(Self::ForStatement),
+            81 => Ok(Self::ForInStatement),
+            82 => Ok(Self::ForOfStatement),
+            83 => Ok(Self::ContinueStatement),
+            84 => Ok(Self::BreakStatement),
+            85 => Ok(Self::ReturnStatement),
+            86 => Ok(Self::WithStatement),
+            87 => Ok(Self::SwitchStatement),
+            88 => Ok(Self::SwitchCase),
+            89 => Ok(Self::LabeledStatement),
+            90 => Ok(Self::ThrowStatement),
+            91 => Ok(Self::TryStatement),
+            92 => Ok(Self::CatchClause),
+            93 => Ok(Self::CatchParameter),
+            94 => Ok(Self::AssignmentPattern),
+            95 => Ok(Self::ObjectPattern),
+            96 => Ok(Self::BindingProperty),
+            97 => Ok(Self::ArrayPattern),
+            98 => Ok(Self::BindingRestElement),
+            99 => Ok(Self::Function),
+            100 => Ok(Self::FormalParameters),
+            101 => Ok(Self::FormalParameter),
+            102 => Ok(Self::FormalParameterRest),
+            103 => Ok(Self::FunctionBody),
+            104 => Ok(Self::ArrowFunctionExpression),
+            105 => Ok(Self::YieldExpression),
+            106 => Ok(Self::Class),
+            107 => Ok(Self::ClassBody),
+            108 => Ok(Self::MethodDefinition),
+            109 => Ok(Self::PropertyDefinition),
+            110 => Ok(Self::StaticBlock),
+            111 => Ok(Self::AccessorProperty),
+            112 => Ok(Self::ImportExpression),
+            113 => Ok(Self::ImportDeclaration),
+            114 => Ok(Self::ImportSpecifier),
+            115 => Ok(Self::ImportDefaultSpecifier),
+            116 => Ok(Self::ImportNamespaceSpecifier),
+            117 => Ok(Self::WithClause),
+            118 => Ok(Self::ImportAttribute),
+            119 => Ok(Self::ExportDeclaration),
+            120 => Ok(Self::ExportNamedDeclaration),
+            121 => Ok(Self::ExportFromDeclaration),
+            122 => Ok(Self::ExportDefaultDeclaration),
+            123 => Ok(Self::ExportAllDeclaration),
+            124 => Ok(Self::ExportSpecifier),
+            125 => Ok(Self::V8IntrinsicExpression),
+            126 => Ok(Self::JsxElement),
+            127 => Ok(Self::JsxOpeningElement),
+            128 => Ok(Self::JsxClosingElement),
+            129 => Ok(Self::JsxFragment),
+            130 => Ok(Self::JsxNamespacedName),
+            131 => Ok(Self::JsxMemberExpression),
+            132 => Ok(Self::JsxExpressionContainer),
+            133 => Ok(Self::JsxAttribute),
+            134 => Ok(Self::JsxSpreadAttribute),
+            135 => Ok(Self::JsxSpreadChild),
+            136 => Ok(Self::TsThisParameter),
+            137 => Ok(Self::TsEnumDeclaration),
+            138 => Ok(Self::TsEnumBody),
+            139 => Ok(Self::TsEnumMember),
+            140 => Ok(Self::TsTypeAnnotation),
+            141 => Ok(Self::TsLiteralType),
+            142 => Ok(Self::TsConditionalType),
+            143 => Ok(Self::TsUnionType),
+            144 => Ok(Self::TsIntersectionType),
+            145 => Ok(Self::TsParenthesizedType),
+            146 => Ok(Self::TsTypeOperator),
+            147 => Ok(Self::TsArrayType),
+            148 => Ok(Self::TsIndexedAccessType),
+            149 => Ok(Self::TsTupleType),
+            150 => Ok(Self::TsNamedTupleMember),
+            151 => Ok(Self::TsOptionalType),
+            152 => Ok(Self::TsRestType),
+            153 => Ok(Self::TsTypeReference),
+            154 => Ok(Self::TsQualifiedName),
+            155 => Ok(Self::TsTypeParameterInstantiation),
+            156 => Ok(Self::TsTypeParameter),
+            157 => Ok(Self::TsTypeParameterDeclaration),
+            158 => Ok(Self::TsTypeAliasDeclaration),
+            159 => Ok(Self::TsClassImplements),
+            160 => Ok(Self::TsInterfaceDeclaration),
+            161 => Ok(Self::TsInterfaceBody),
+            162 => Ok(Self::TsPropertySignature),
+            163 => Ok(Self::TsIndexSignature),
+            164 => Ok(Self::TsCallSignatureDeclaration),
+            165 => Ok(Self::TsMethodSignature),
+            166 => Ok(Self::TsConstructSignatureDeclaration),
+            167 => Ok(Self::TsInterfaceHeritage),
+            168 => Ok(Self::TsTypePredicate),
+            169 => Ok(Self::TsExternalModuleDeclaration),
+            170 => Ok(Self::TsNamespaceDeclaration),
+            171 => Ok(Self::TsGlobalDeclaration),
+            172 => Ok(Self::TsModuleBlock),
+            173 => Ok(Self::TsTypeLiteral),
+            174 => Ok(Self::TsInferType),
+            175 => Ok(Self::TsTypeQuery),
+            176 => Ok(Self::TsImportType),
+            177 => Ok(Self::TsImportTypeQualifiedName),
+            178 => Ok(Self::TsFunctionType),
+            179 => Ok(Self::TsConstructorType),
+            180 => Ok(Self::TsMappedType),
+            181 => Ok(Self::TsTemplateLiteralType),
+            182 => Ok(Self::TsAsExpression),
+            183 => Ok(Self::TsSatisfiesExpression),
+            184 => Ok(Self::TsTypeAssertion),
+            185 => Ok(Self::TsImportEqualsDeclaration),
+            186 => Ok(Self::TsExternalModuleReference),
+            187 => Ok(Self::TsNonNullExpression),
+            188 => Ok(Self::Decorator),
+            189 => Ok(Self::TsExportAssignment),
+            190 => Ok(Self::TsNamespaceExportDeclaration),
+            191 => Ok(Self::TsInstantiationExpression),
+            192 => Ok(Self::JsDocNullableType),
+            193 => Ok(Self::JsDocNonNullableType),
+            194 => Ok(Self::ComputedKey),
+            195 => Ok(Self::ClassHeritage),
+            _ => Err(value),
+        }
+    }
+}
+
+/// Eight bytes per node. The tag selects the identically named member.
+/// Leaves have implicit subtree size 1. For all other tags the first four
+/// bytes are the subtree size, including the node itself. Unused bytes are zero.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union Data {
-    pub program: oxc_ast::ast::ModuleKind,
-    pub identifier_name: NoData,
-    pub identifier_reference: NoData,
-    pub binding_identifier: NoData,
-    pub label_identifier: NoData,
-    pub this_expression: NoData,
-    pub array_expression: NoData,
-    pub elision: NoData,
-    pub object_expression: NoData,
-    /// Shorthand property (`{x}`).
-    pub object_property: bool,
-    pub object_method_property: oxc_ast::ast::ObjectMethodKind,
-    pub template_literal: NoData,
-    /// Has type arguments.
-    pub tagged_template_expression: bool,
-    /// Last element of the template.
-    pub template_element: bool,
-    pub computed_member_expression: NoData,
-    pub static_member_expression: NoData,
-    pub private_field_expression: NoData,
-    /// Marked pure. Optional chaining is in `flags.optional`.
-    pub call_expression: bool,
-    /// Marked pure.
-    pub new_expression: bool,
-    pub import_meta: NoData,
-    pub new_target: NoData,
-    pub spread_element: NoData,
-    /// See `flags.prefix` for operand position.
-    pub update_expression: oxc_ast::ast::UpdateOperator,
-    pub unary_expression: oxc_ast::ast::UnaryOperator,
-    pub binary_expression: oxc_ast::ast::BinaryOperator,
-    pub private_in_expression: NoData,
-    pub logical_expression: oxc_ast::ast::LogicalOperator,
-    pub conditional_expression: NoData,
-    pub assignment_expression: oxc_ast::ast::AssignmentOperator,
-    /// Has a rest target.
-    pub array_assignment_target: bool,
-    /// Has a rest target.
-    pub object_assignment_target: bool,
-    pub assignment_target_rest: NoData,
-    pub assignment_target_with_default: NoData,
-    /// Has a default initializer.
-    pub assignment_target_property_identifier: bool,
-    pub assignment_target_property_property: NoData,
-    pub sequence_expression: NoData,
-    /// Spelled `super_` in Rust.
-    pub super_: NoData,
-    pub await_expression: NoData,
-    pub chain_expression: NoData,
-    pub parenthesized_expression: NoData,
-    pub directive: NoData,
-    pub hashbang: NoData,
-    pub block_statement: NoData,
-    pub variable_declaration: oxc_ast::ast::VariableDeclarationKind,
-    /// Definite assignment assertion (`!`).
-    pub variable_declarator: bool,
-    pub empty_statement: NoData,
-    pub expression_statement: NoData,
-    /// Has an `else` branch.
-    pub if_statement: bool,
-    pub do_while_statement: NoData,
-    pub while_statement: NoData,
-    /// See `flags.has_init`, `flags.has_test` and `flags.has_update`.
-    pub for_statement: NoData,
-    pub for_in_statement: NoData,
-    /// `for await ... of`.
-    pub for_of_statement: bool,
-    /// Has a label.
-    pub continue_statement: bool,
-    /// Has a label.
-    pub break_statement: bool,
-    /// Has a return value.
-    pub return_statement: bool,
-    pub with_statement: NoData,
-    pub switch_statement: NoData,
-    /// Has a test (`case` rather than `default`).
-    pub switch_case: bool,
-    pub labeled_statement: NoData,
-    pub throw_statement: NoData,
-    /// Has a `finally` block.
-    pub try_statement: bool,
-    /// Has a catch binding.
-    pub catch_clause: bool,
-    /// Has a type annotation.
-    pub catch_parameter: bool,
-    pub debugger_statement: NoData,
-    pub assignment_pattern: NoData,
-    /// Has a rest binding.
-    pub object_pattern: bool,
-    /// Shorthand binding.
-    pub binding_property: bool,
-    /// Has a rest binding.
-    pub array_pattern: bool,
-    pub binding_rest_element: NoData,
-    pub function: oxc_ast::ast::FunctionType,
-    pub formal_parameters: oxc_ast::ast::FormalParameterKind,
-    /// Readonly parameter property.
-    pub formal_parameter: bool,
-    /// Has a type annotation.
-    pub formal_parameter_rest: bool,
-    pub function_body: NoData,
-    /// Marked pure.
-    pub arrow_function_expression: bool,
-    /// Delegating `yield*`.
-    pub yield_expression: bool,
-    /// Spelled `class_` in C++.
-    pub class: oxc_ast::ast::ClassType,
-    pub class_body: NoData,
-    pub method_definition: oxc_ast::ast::MethodDefinitionKind,
-    pub property_definition: oxc_ast::ast::PropertyDefinitionType,
-    pub private_identifier: NoData,
-    pub static_block: NoData,
-    pub accessor_property: oxc_ast::ast::AccessorPropertyType,
-    /// Has an options argument.
-    pub import_expression: bool,
-    pub import_declaration: oxc_ast::ast::ImportOrExportKind,
-    pub import_specifier: oxc_ast::ast::ImportOrExportKind,
-    pub import_default_specifier: NoData,
-    pub import_namespace_specifier: NoData,
-    pub with_clause: oxc_ast::ast::WithClauseKeyword,
-    pub import_attribute: NoData,
-    pub export_declaration: NoData,
-    pub export_named_declaration: oxc_ast::ast::ImportOrExportKind,
-    pub export_from_declaration: oxc_ast::ast::ImportOrExportKind,
-    pub export_default_declaration: NoData,
-    pub export_all_declaration: oxc_ast::ast::ImportOrExportKind,
-    pub export_specifier: oxc_ast::ast::ImportOrExportKind,
-    pub v8_intrinsic_expression: NoData,
-    /// Literal value.
-    pub boolean_literal: bool,
-    pub null_literal: NoData,
-    pub numeric_literal: NoData,
-    pub string_literal: NoData,
-    pub big_int_literal: NoData,
-    pub reg_exp_literal: oxc_ast::ast::RegExpFlags,
-    /// Self-closing element.
-    pub jsx_element: bool,
-    /// Has type arguments.
-    pub jsx_opening_element: bool,
-    pub jsx_closing_element: NoData,
-    pub jsx_fragment: NoData,
-    pub jsx_opening_fragment: NoData,
-    pub jsx_closing_fragment: NoData,
-    pub jsx_namespaced_name: NoData,
-    pub jsx_member_expression: NoData,
-    pub jsx_expression_container: NoData,
-    pub jsx_empty_expression: NoData,
-    /// Has an explicit value.
-    pub jsx_attribute: bool,
-    pub jsx_spread_attribute: NoData,
-    pub jsx_identifier: NoData,
-    pub jsx_spread_child: NoData,
-    pub jsx_text: NoData,
-    /// Has a type annotation.
-    pub ts_this_parameter: bool,
-    /// `const enum`.
-    pub ts_enum_declaration: bool,
-    pub ts_enum_body: NoData,
-    /// Has an initializer.
-    pub ts_enum_member: bool,
-    pub ts_type_annotation: NoData,
-    pub ts_literal_type: NoData,
-    pub ts_conditional_type: NoData,
-    pub ts_union_type: NoData,
-    pub ts_intersection_type: NoData,
-    pub ts_parenthesized_type: NoData,
-    pub ts_type_operator: oxc_ast::ast::TSTypeOperatorOperator,
-    pub ts_array_type: NoData,
-    pub ts_indexed_access_type: NoData,
-    pub ts_tuple_type: NoData,
-    /// Optional tuple element.
-    pub ts_named_tuple_member: bool,
-    pub ts_optional_type: NoData,
-    pub ts_rest_type: NoData,
-    pub ts_any_keyword: NoData,
-    pub ts_string_keyword: NoData,
-    pub ts_boolean_keyword: NoData,
-    pub ts_number_keyword: NoData,
-    pub ts_never_keyword: NoData,
-    pub ts_intrinsic_keyword: NoData,
-    pub ts_unknown_keyword: NoData,
-    pub ts_null_keyword: NoData,
-    pub ts_undefined_keyword: NoData,
-    pub ts_void_keyword: NoData,
-    pub ts_symbol_keyword: NoData,
-    pub ts_this_type: NoData,
-    pub ts_object_keyword: NoData,
-    pub ts_big_int_keyword: NoData,
-    /// Has type arguments.
-    pub ts_type_reference: bool,
-    pub ts_qualified_name: NoData,
-    pub ts_type_parameter_instantiation: NoData,
-    /// `const` type parameter.
-    pub ts_type_parameter: bool,
-    pub ts_type_parameter_declaration: NoData,
-    /// Has type parameters.
-    pub ts_type_alias_declaration: bool,
-    /// Has type arguments.
-    pub ts_class_implements: bool,
-    /// Has type parameters.
-    pub ts_interface_declaration: bool,
-    pub ts_interface_body: NoData,
-    /// Readonly property.
-    pub ts_property_signature: bool,
-    /// Readonly index signature.
-    pub ts_index_signature: bool,
-    /// Has a return type.
-    pub ts_call_signature_declaration: bool,
-    pub ts_method_signature: oxc_ast::ast::TSMethodSignatureKind,
-    /// Has a return type.
-    pub ts_construct_signature_declaration: bool,
-    pub ts_index_signature_name: NoData,
-    /// Has type arguments.
-    pub ts_interface_heritage: bool,
-    /// `asserts` predicate.
-    pub ts_type_predicate: bool,
-    /// Has a module body.
-    pub ts_external_module_declaration: bool,
-    pub ts_namespace_declaration: oxc_ast::ast::TSNamespaceDeclarationKind,
-    pub ts_global_declaration: NoData,
-    pub ts_module_block: NoData,
-    pub ts_type_literal: NoData,
-    pub ts_infer_type: NoData,
-    /// Has type arguments.
-    pub ts_type_query: bool,
-    /// Has an options argument.
-    pub ts_import_type: bool,
-    pub ts_import_type_qualified_name: NoData,
-    /// Has type parameters.
-    pub ts_function_type: bool,
-    /// Abstract constructor.
-    pub ts_constructor_type: bool,
-    /// Remaps keys with an `as` clause.
-    pub ts_mapped_type: bool,
-    pub ts_template_literal_type: NoData,
-    pub ts_as_expression: NoData,
-    pub ts_satisfies_expression: NoData,
-    pub ts_type_assertion: NoData,
-    pub ts_import_equals_declaration: oxc_ast::ast::ImportOrExportKind,
-    pub ts_external_module_reference: NoData,
-    pub ts_non_null_expression: NoData,
-    pub decorator: NoData,
-    pub ts_export_assignment: NoData,
-    pub ts_namespace_export_declaration: NoData,
-    pub ts_instantiation_expression: NoData,
-    /// Postfix `?`.
-    pub js_doc_nullable_type: bool,
-    /// Postfix `!`.
-    pub js_doc_non_nullable_type: bool,
-    pub js_doc_unknown_type: NoData,
+    /// Common prefix of every interior variant. Never read for a leaf.
+    pub subtree_size: u32,
+    /// Common prefix of Leaf and BooleanLiteral.
+    pub token_len: u32,
+    /// Common view of all Text variants.
+    pub text: Text,
+    pub this_expression: Leaf,
+    pub elision: Leaf,
+    pub import_meta: Leaf,
+    pub new_target: Leaf,
+    pub super_: Leaf,
+    pub empty_statement: Leaf,
+    pub debugger_statement: Leaf,
+    pub boolean_literal: BooleanLiteral,
+    pub null_literal: Leaf,
+    pub jsx_opening_fragment: Leaf,
+    pub jsx_closing_fragment: Leaf,
+    pub jsx_empty_expression: Leaf,
+    pub ts_any_keyword: Leaf,
+    pub ts_string_keyword: Leaf,
+    pub ts_boolean_keyword: Leaf,
+    pub ts_number_keyword: Leaf,
+    pub ts_never_keyword: Leaf,
+    pub ts_intrinsic_keyword: Leaf,
+    pub ts_unknown_keyword: Leaf,
+    pub ts_null_keyword: Leaf,
+    pub ts_undefined_keyword: Leaf,
+    pub ts_void_keyword: Leaf,
+    pub ts_symbol_keyword: Leaf,
+    pub ts_this_type: Leaf,
+    pub ts_object_keyword: Leaf,
+    pub ts_big_int_keyword: Leaf,
+    pub js_doc_unknown_type: Leaf,
+    pub missing_element: Leaf,
+    pub identifier_name: Text,
+    pub identifier_reference: Text,
+    pub binding_identifier: Text,
+    pub label_identifier: Text,
+    pub hashbang: Text,
+    pub private_identifier: Text,
+    pub string_literal: Text,
+    pub big_int_literal: Text,
+    pub jsx_identifier: Text,
+    pub jsx_text: Text,
+    pub ts_index_signature_name: Text,
+    pub template_element: TemplateElement,
+    pub numeric_literal: f64,
+    pub reg_exp_literal: RegExpLiteral,
+    pub program: Program,
+    pub array_expression: Interior,
+    pub object_expression: Interior,
+    pub object_property: Shorthand,
+    pub object_method_property: ObjectMethodProperty,
+    pub template_literal: Interior,
+    pub tagged_template_expression: TypeArguments,
+    pub computed_member_expression: MemberExpression,
+    pub static_member_expression: MemberExpression,
+    pub private_field_expression: MemberExpression,
+    pub call_expression: CallExpression,
+    pub new_expression: NewExpression,
+    pub spread_element: Interior,
+    pub update_expression: UpdateExpression,
+    pub unary_expression: UnaryExpression,
+    pub binary_expression: BinaryExpression,
+    pub private_in_expression: Interior,
+    pub logical_expression: LogicalExpression,
+    pub conditional_expression: Interior,
+    pub assignment_expression: AssignmentExpression,
+    pub array_assignment_target: Rest,
+    pub object_assignment_target: Rest,
+    pub assignment_target_rest: Interior,
+    pub assignment_target_with_default: Interior,
+    pub assignment_target_property_identifier: AssignmentTargetPropertyIdentifier,
+    pub assignment_target_property_property: Interior,
+    pub sequence_expression: Interior,
+    pub await_expression: Interior,
+    pub chain_expression: Interior,
+    pub parenthesized_expression: Interior,
+    pub directive: Interior,
+    pub block_statement: Interior,
+    pub variable_declaration: VariableDeclaration,
+    pub variable_declarator: VariableDeclarator,
+    pub expression_statement: Interior,
+    pub if_statement: IfStatement,
+    pub do_while_statement: Interior,
+    pub while_statement: Interior,
+    pub for_statement: ForStatement,
+    pub for_in_statement: Interior,
+    pub for_of_statement: ForOfStatement,
+    pub continue_statement: Jump,
+    pub break_statement: Jump,
+    pub return_statement: ReturnStatement,
+    pub with_statement: Interior,
+    pub switch_statement: Interior,
+    pub switch_case: SwitchCase,
+    pub labeled_statement: Interior,
+    pub throw_statement: Interior,
+    pub try_statement: TryStatement,
+    pub catch_clause: CatchClause,
+    pub catch_parameter: TypeAnnotation,
+    pub assignment_pattern: Interior,
+    pub object_pattern: Rest,
+    pub binding_property: Shorthand,
+    pub array_pattern: Rest,
+    pub binding_rest_element: Interior,
+    pub function: Function,
+    pub formal_parameters: FormalParameters,
+    pub formal_parameter: FormalParameter,
+    pub formal_parameter_rest: TypeAnnotation,
+    pub function_body: Interior,
+    pub arrow_function_expression: ArrowFunctionExpression,
+    pub yield_expression: YieldExpression,
+    pub class: Class,
+    pub class_body: Interior,
+    pub method_definition: MethodDefinition,
+    pub property_definition: PropertyDefinition,
+    pub static_block: Interior,
+    pub accessor_property: AccessorProperty,
+    pub import_expression: ImportExpression,
+    pub import_declaration: ImportDeclaration,
+    pub import_specifier: ModuleSpecifier,
+    pub import_default_specifier: Interior,
+    pub import_namespace_specifier: Interior,
+    pub with_clause: WithClause,
+    pub import_attribute: Interior,
+    pub export_declaration: Interior,
+    pub export_named_declaration: ModuleSpecifier,
+    pub export_from_declaration: ModuleSpecifier,
+    pub export_default_declaration: Interior,
+    pub export_all_declaration: ModuleSpecifier,
+    pub export_specifier: ModuleSpecifier,
+    pub v8_intrinsic_expression: Interior,
+    pub jsx_element: JsxElement,
+    pub jsx_opening_element: TypeArguments,
+    pub jsx_closing_element: Interior,
+    pub jsx_fragment: Interior,
+    pub jsx_namespaced_name: Interior,
+    pub jsx_member_expression: Interior,
+    pub jsx_expression_container: Interior,
+    pub jsx_attribute: JsxAttribute,
+    pub jsx_spread_attribute: Interior,
+    pub jsx_spread_child: Interior,
+    pub ts_this_parameter: TypeAnnotation,
+    pub ts_enum_declaration: TsEnumDeclaration,
+    pub ts_enum_body: Interior,
+    pub ts_enum_member: TsEnumMember,
+    pub ts_type_annotation: Interior,
+    pub ts_literal_type: Interior,
+    pub ts_conditional_type: Interior,
+    pub ts_union_type: Interior,
+    pub ts_intersection_type: Interior,
+    pub ts_parenthesized_type: Interior,
+    pub ts_type_operator: TsTypeOperator,
+    pub ts_array_type: Interior,
+    pub ts_indexed_access_type: Interior,
+    pub ts_tuple_type: Interior,
+    pub ts_named_tuple_member: TsNamedTupleMember,
+    pub ts_optional_type: Interior,
+    pub ts_rest_type: Interior,
+    pub ts_type_reference: TypeArguments,
+    pub ts_qualified_name: Interior,
+    pub ts_type_parameter_instantiation: Interior,
+    pub ts_type_parameter: TsTypeParameter,
+    pub ts_type_parameter_declaration: Interior,
+    pub ts_type_alias_declaration: TypeDeclaration,
+    pub ts_class_implements: TypeArguments,
+    pub ts_interface_declaration: TypeDeclaration,
+    pub ts_interface_body: Interior,
+    pub ts_property_signature: TsPropertySignature,
+    pub ts_index_signature: TsIndexSignature,
+    pub ts_call_signature_declaration: Signature,
+    pub ts_method_signature: TsMethodSignature,
+    pub ts_construct_signature_declaration: Signature,
+    pub ts_interface_heritage: TypeArguments,
+    pub ts_type_predicate: TsTypePredicate,
+    pub ts_external_module_declaration: TsExternalModuleDeclaration,
+    pub ts_namespace_declaration: TsNamespaceDeclaration,
+    pub ts_global_declaration: TsGlobalDeclaration,
+    pub ts_module_block: Interior,
+    pub ts_type_literal: Interior,
+    pub ts_infer_type: Interior,
+    pub ts_type_query: TypeArguments,
+    pub ts_import_type: TsImportType,
+    pub ts_import_type_qualified_name: Interior,
+    pub ts_function_type: TsFunctionType,
+    pub ts_constructor_type: TsConstructorType,
+    pub ts_mapped_type: TsMappedType,
+    pub ts_template_literal_type: Interior,
+    pub ts_as_expression: Interior,
+    pub ts_satisfies_expression: Interior,
+    pub ts_type_assertion: Interior,
+    pub ts_import_equals_declaration: ModuleSpecifier,
+    pub ts_external_module_reference: Interior,
+    pub ts_non_null_expression: Interior,
+    pub decorator: Interior,
+    pub ts_export_assignment: Interior,
+    pub ts_namespace_export_declaration: Interior,
+    pub ts_instantiation_expression: Interior,
+    pub js_doc_nullable_type: JsDocType,
+    pub js_doc_non_nullable_type: JsDocType,
+    pub computed_key: Interior,
+    pub class_heritage: Interior,
 }
 
-/// One initialized zero byte for a tag without an inline payload.
-#[repr(u8)]
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum NoData {
-    None = 0,
+/// Original span width in bytes, zero for synthetic recovery nodes.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Leaf {
+    pub len: u32,
 }
 
-/// Bit positions run from least significant (0) to most significant (7).
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct BooleanLiteral {
+    pub len: u32,
+    pub value: bool,
+}
+
+/// When len.in_bytes, read bytes[offset..offset+len.len].
+/// Otherwise offset holds the original token
+/// width and the value starts at starts[i], plus one for quotes or `#`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Text {
+    pub offset: u32,
+    pub len: TextLen,
+}
+
+/// Decoded byte length (WTF-8 for JS strings) and storage selector.
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
-pub struct Flags {
+pub struct TextLen {
+    pub bits: u32,
+}
+
+impl TextLen {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u32) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u32 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn len(&self) -> u32 {
+        (((self.bits as u32) << 1) >> 1) as u32
+    }
+
+    #[inline]
+    pub const fn set_len(&mut self, value: u32) {
+        let mask: u32 = 0x7fffffff << 0;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x7fffffff) << 0)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_len(mut self, value: u32) -> Self {
+        self.set_len(value);
+        self
+    }
+
+    #[inline]
+    pub const fn in_bytes(&self) -> bool {
+        (((self.bits as u32) >> 31) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_in_bytes(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 31;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 31)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_in_bytes(mut self, value: bool) -> Self {
+        self.set_in_bytes(value);
+        self
+    }
+}
+
+/// Pattern bytes begin at offset. Length is little-endian u24. For lengths
+/// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegExpLiteral {
+    pub offset: u32,
+    pub len: [u8; 3],
+    pub flags: oxc_ast::ast::RegExpFlags,
+}
+
+/// At offset: raw, then cooked if present. Each is prefixed by its byte
+/// length as an unaligned native-endian u32. Invalid escapes have no cooked value.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TemplateElement {
+    pub offset: u32,
+    pub tail: bool,
+    pub has_cooked: bool,
+}
+
+/// Explicit FFI encoding rather than Rust's `Option<FileExtension>` niche.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct SourceType {
+    pub language: oxc_ast::ast::Language,
+    pub module_kind: oxc_ast::ast::ModuleKind,
+    pub variant: oxc_ast::ast::LanguageVariant,
+    /// FileExtension discriminant or 255 when no path was supplied.
+    pub extension: u8,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Accessibility {
+    NoAccess = 0,
+    Private = 1,
+    Protected = 2,
+    Public = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ImportPhase {
+    NoPhase = 0,
+    Source = 1,
+    Defer = 2,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum MappedModifier {
+    Unmodified = 0,
+    Plain = 1,
+    Plus = 2,
+    Minus = 3,
+}
+
+/// The six bytes of `global` start at starts[i] + global_offset.
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct GlobalKeyword {
+    pub bits: u32,
+}
+
+impl GlobalKeyword {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u32) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u32 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn global_offset(&self) -> u32 {
+        (((self.bits as u32) << 1) >> 1) as u32
+    }
+
+    #[inline]
+    pub const fn set_global_offset(&mut self, value: u32) {
+        let mask: u32 = 0x7fffffff << 0;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x7fffffff) << 0)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_global_offset(mut self, value: u32) -> Self {
+        self.set_global_offset(value);
+        self
+    }
+
+    #[inline]
+    pub const fn declare(&self) -> bool {
+        (((self.bits as u32) >> 31) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_declare(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 31;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 31)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_declare(mut self, value: bool) -> Self {
+        self.set_declare(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct FunctionFlags {
     pub bits: u8,
 }
 
-impl Flags {
+impl FunctionFlags {
     pub const fn new() -> Self {
         Self { bits: 0 }
     }
@@ -318,45 +884,42 @@ impl Flags {
         self.bits
     }
 
-    /// Bit 0: prefix update (`++x` rather than `x++`).
     #[inline]
-    pub const fn prefix(&self) -> bool {
+    pub const fn is_async(&self) -> bool {
         (((self.bits as u8) >> 0) & 1) != 0
     }
 
     #[inline]
-    pub const fn set_prefix(&mut self, value: bool) {
+    pub const fn set_is_async(&mut self, value: bool) {
         let mask: u8 = 0x1 << 0;
         self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
     }
 
     #[must_use]
     #[inline]
-    pub const fn with_prefix(mut self, value: bool) -> Self {
-        self.set_prefix(value);
+    pub const fn with_is_async(mut self, value: bool) -> Self {
+        self.set_is_async(value);
         self
     }
 
-    /// Bit 1: optional call, member, parameter or signature.
     #[inline]
-    pub const fn optional(&self) -> bool {
+    pub const fn generator(&self) -> bool {
         (((self.bits as u8) >> 1) & 1) != 0
     }
 
     #[inline]
-    pub const fn set_optional(&mut self, value: bool) {
+    pub const fn set_generator(&mut self, value: bool) {
         let mask: u8 = 0x1 << 1;
         self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
     }
 
     #[must_use]
     #[inline]
-    pub const fn with_optional(mut self, value: bool) -> Self {
-        self.set_optional(value);
+    pub const fn with_generator(mut self, value: bool) -> Self {
+        self.set_generator(value);
         self
     }
 
-    /// Bit 2: ambient declaration.
     #[inline]
     pub const fn declare(&self) -> bool {
         (((self.bits as u8) >> 2) & 1) != 0
@@ -375,513 +938,880 @@ impl Flags {
         self
     }
 
-    /// Bit 3: async function or arrow function.
     #[inline]
-    pub const fn is_async(&self) -> bool {
+    pub const fn pure(&self) -> bool {
         (((self.bits as u8) >> 3) & 1) != 0
     }
 
     #[inline]
-    pub const fn set_is_async(&mut self, value: bool) {
+    pub const fn set_pure(&mut self, value: bool) {
         let mask: u8 = 0x1 << 3;
         self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
     }
 
     #[must_use]
     #[inline]
-    pub const fn with_is_async(mut self, value: bool) -> Self {
-        self.set_is_async(value);
+    pub const fn with_pure(mut self, value: bool) -> Self {
+        self.set_pure(value);
         self
     }
 
-    /// Bit 4: generator function.
     #[inline]
-    pub const fn generator(&self) -> bool {
+    pub const fn pife(&self) -> bool {
         (((self.bits as u8) >> 4) & 1) != 0
     }
 
     #[inline]
-    pub const fn set_generator(&mut self, value: bool) {
+    pub const fn set_pife(&mut self, value: bool) {
         let mask: u8 = 0x1 << 4;
         self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
     }
 
     #[must_use]
     #[inline]
-    pub const fn with_generator(mut self, value: bool) -> Self {
-        self.set_generator(value);
+    pub const fn with_pife(mut self, value: bool) -> Self {
+        self.set_pife(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct MethodFlags {
+    pub bits: u8,
+}
+
+impl MethodFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn is_static(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_static(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_static(mut self, value: bool) -> Self {
+        self.set_is_static(value);
         self
     }
 
-    /// Bit 5: variable declarator or `for` loop has an initializer.
     #[inline]
-    pub const fn has_init(&self) -> bool {
+    pub const fn is_override(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_override(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_override(mut self, value: bool) -> Self {
+        self.set_is_override(value);
+        self
+    }
+
+    #[inline]
+    pub const fn optional(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_optional(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_optional(mut self, value: bool) -> Self {
+        self.set_optional(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct PropertyFlags {
+    pub bits: u8,
+}
+
+impl PropertyFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn is_static(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_static(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_static(mut self, value: bool) -> Self {
+        self.set_is_static(value);
+        self
+    }
+
+    #[inline]
+    pub const fn is_override(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_override(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_override(mut self, value: bool) -> Self {
+        self.set_is_override(value);
+        self
+    }
+
+    #[inline]
+    pub const fn optional(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_optional(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_optional(mut self, value: bool) -> Self {
+        self.set_optional(value);
+        self
+    }
+
+    #[inline]
+    pub const fn declare(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_declare(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_declare(mut self, value: bool) -> Self {
+        self.set_declare(value);
+        self
+    }
+
+    #[inline]
+    pub const fn readonly(&self) -> bool {
+        (((self.bits as u8) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_readonly(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 4;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_readonly(mut self, value: bool) -> Self {
+        self.set_readonly(value);
+        self
+    }
+
+    #[inline]
+    pub const fn definite(&self) -> bool {
         (((self.bits as u8) >> 5) & 1) != 0
     }
 
     #[inline]
-    pub const fn set_has_init(&mut self, value: bool) {
+    pub const fn set_definite(&mut self, value: bool) {
         let mask: u8 = 0x1 << 5;
         self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 5)) as u8;
     }
 
     #[must_use]
     #[inline]
-    pub const fn with_has_init(mut self, value: bool) -> Self {
-        self.set_has_init(value);
-        self
-    }
-
-    /// Bit 6: `for` loop has a test expression.
-    #[inline]
-    pub const fn has_test(&self) -> bool {
-        (((self.bits as u8) >> 6) & 1) != 0
-    }
-
-    #[inline]
-    pub const fn set_has_test(&mut self, value: bool) {
-        let mask: u8 = 0x1 << 6;
-        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 6)) as u8;
-    }
-
-    #[must_use]
-    #[inline]
-    pub const fn with_has_test(mut self, value: bool) -> Self {
-        self.set_has_test(value);
-        self
-    }
-
-    /// Bit 7: `for` loop has an update expression.
-    #[inline]
-    pub const fn has_update(&self) -> bool {
-        (((self.bits as u8) >> 7) & 1) != 0
-    }
-
-    #[inline]
-    pub const fn set_has_update(&mut self, value: bool) {
-        let mask: u8 = 0x1 << 7;
-        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 7)) as u8;
-    }
-
-    #[must_use]
-    #[inline]
-    pub const fn with_has_update(mut self, value: bool) -> Self {
-        self.set_has_update(value);
+    pub const fn with_definite(mut self, value: bool) -> Self {
+        self.set_definite(value);
         self
     }
 }
 
-/// An owned array independent of the parse arena. Keep the original source
-/// separately to resolve spans. Release the buffer once with `oxc_flat_free`.
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct AccessorFlags {
+    pub bits: u8,
+}
+
+impl AccessorFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn is_static(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_static(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_static(mut self, value: bool) -> Self {
+        self.set_is_static(value);
+        self
+    }
+
+    #[inline]
+    pub const fn is_override(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_override(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_override(mut self, value: bool) -> Self {
+        self.set_is_override(value);
+        self
+    }
+
+    #[inline]
+    pub const fn definite(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_definite(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_definite(mut self, value: bool) -> Self {
+        self.set_definite(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct TypeParameterFlags {
+    pub bits: u8,
+}
+
+impl TypeParameterFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn is_const(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_const(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_const(mut self, value: bool) -> Self {
+        self.set_is_const(value);
+        self
+    }
+
+    #[inline]
+    pub const fn is_in(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_in(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_in(mut self, value: bool) -> Self {
+        self.set_is_in(value);
+        self
+    }
+
+    #[inline]
+    pub const fn is_out(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_out(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_out(mut self, value: bool) -> Self {
+        self.set_is_out(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_constraint(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_constraint(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_constraint(mut self, value: bool) -> Self {
+        self.set_has_constraint(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_default(&self) -> bool {
+        (((self.bits as u8) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_default(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 4;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_default(mut self, value: bool) -> Self {
+        self.set_has_default(value);
+        self
+    }
+}
+
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub struct Buffer {
-    /// Contiguous nodes. The root is the last entry.
-    pub ptr: NonNull<Node>,
-    /// Node count, not a byte length.
-    pub len: usize,
+pub struct Interior {
+    pub subtree_size: u32,
 }
 
-/// Discriminants match oxc_ast::AstType in 0.161.
-#[repr(u16)]
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum Tag {
-    Program = 0,
-    IdentifierName = 1,
-    IdentifierReference = 2,
-    BindingIdentifier = 3,
-    LabelIdentifier = 4,
-    ThisExpression = 5,
-    ArrayExpression = 6,
-    Elision = 7,
-    ObjectExpression = 8,
-    ObjectProperty = 9,
-    ObjectMethodProperty = 10,
-    TemplateLiteral = 11,
-    TaggedTemplateExpression = 12,
-    TemplateElement = 13,
-    ComputedMemberExpression = 14,
-    StaticMemberExpression = 15,
-    PrivateFieldExpression = 16,
-    CallExpression = 17,
-    NewExpression = 18,
-    ImportMeta = 19,
-    NewTarget = 20,
-    SpreadElement = 21,
-    UpdateExpression = 22,
-    UnaryExpression = 23,
-    BinaryExpression = 24,
-    PrivateInExpression = 25,
-    LogicalExpression = 26,
-    ConditionalExpression = 27,
-    AssignmentExpression = 28,
-    ArrayAssignmentTarget = 29,
-    ObjectAssignmentTarget = 30,
-    AssignmentTargetRest = 31,
-    AssignmentTargetWithDefault = 32,
-    AssignmentTargetPropertyIdentifier = 33,
-    AssignmentTargetPropertyProperty = 34,
-    SequenceExpression = 35,
-    Super = 36,
-    AwaitExpression = 37,
-    ChainExpression = 38,
-    ParenthesizedExpression = 39,
-    Directive = 40,
-    Hashbang = 41,
-    BlockStatement = 42,
-    VariableDeclaration = 43,
-    VariableDeclarator = 44,
-    EmptyStatement = 45,
-    ExpressionStatement = 46,
-    IfStatement = 47,
-    DoWhileStatement = 48,
-    WhileStatement = 49,
-    ForStatement = 50,
-    ForInStatement = 51,
-    ForOfStatement = 52,
-    ContinueStatement = 53,
-    BreakStatement = 54,
-    ReturnStatement = 55,
-    WithStatement = 56,
-    SwitchStatement = 57,
-    SwitchCase = 58,
-    LabeledStatement = 59,
-    ThrowStatement = 60,
-    TryStatement = 61,
-    CatchClause = 62,
-    CatchParameter = 63,
-    DebuggerStatement = 64,
-    AssignmentPattern = 65,
-    ObjectPattern = 66,
-    BindingProperty = 67,
-    ArrayPattern = 68,
-    BindingRestElement = 69,
-    Function = 70,
-    FormalParameters = 71,
-    FormalParameter = 72,
-    FormalParameterRest = 73,
-    FunctionBody = 74,
-    ArrowFunctionExpression = 75,
-    YieldExpression = 76,
-    Class = 77,
-    ClassBody = 78,
-    MethodDefinition = 79,
-    PropertyDefinition = 80,
-    PrivateIdentifier = 81,
-    StaticBlock = 82,
-    AccessorProperty = 83,
-    ImportExpression = 84,
-    ImportDeclaration = 85,
-    ImportSpecifier = 86,
-    ImportDefaultSpecifier = 87,
-    ImportNamespaceSpecifier = 88,
-    WithClause = 89,
-    ImportAttribute = 90,
-    ExportDeclaration = 91,
-    ExportNamedDeclaration = 92,
-    ExportFromDeclaration = 93,
-    ExportDefaultDeclaration = 94,
-    ExportAllDeclaration = 95,
-    ExportSpecifier = 96,
-    V8IntrinsicExpression = 97,
-    BooleanLiteral = 98,
-    NullLiteral = 99,
-    NumericLiteral = 100,
-    StringLiteral = 101,
-    BigIntLiteral = 102,
-    RegExpLiteral = 103,
-    JsxElement = 104,
-    JsxOpeningElement = 105,
-    JsxClosingElement = 106,
-    JsxFragment = 107,
-    JsxOpeningFragment = 108,
-    JsxClosingFragment = 109,
-    JsxNamespacedName = 110,
-    JsxMemberExpression = 111,
-    JsxExpressionContainer = 112,
-    JsxEmptyExpression = 113,
-    JsxAttribute = 114,
-    JsxSpreadAttribute = 115,
-    JsxIdentifier = 116,
-    JsxSpreadChild = 117,
-    JsxText = 118,
-    TsThisParameter = 119,
-    TsEnumDeclaration = 120,
-    TsEnumBody = 121,
-    TsEnumMember = 122,
-    TsTypeAnnotation = 123,
-    TsLiteralType = 124,
-    TsConditionalType = 125,
-    TsUnionType = 126,
-    TsIntersectionType = 127,
-    TsParenthesizedType = 128,
-    TsTypeOperator = 129,
-    TsArrayType = 130,
-    TsIndexedAccessType = 131,
-    TsTupleType = 132,
-    TsNamedTupleMember = 133,
-    TsOptionalType = 134,
-    TsRestType = 135,
-    TsAnyKeyword = 136,
-    TsStringKeyword = 137,
-    TsBooleanKeyword = 138,
-    TsNumberKeyword = 139,
-    TsNeverKeyword = 140,
-    TsIntrinsicKeyword = 141,
-    TsUnknownKeyword = 142,
-    TsNullKeyword = 143,
-    TsUndefinedKeyword = 144,
-    TsVoidKeyword = 145,
-    TsSymbolKeyword = 146,
-    TsThisType = 147,
-    TsObjectKeyword = 148,
-    TsBigIntKeyword = 149,
-    TsTypeReference = 150,
-    TsQualifiedName = 151,
-    TsTypeParameterInstantiation = 152,
-    TsTypeParameter = 153,
-    TsTypeParameterDeclaration = 154,
-    TsTypeAliasDeclaration = 155,
-    TsClassImplements = 156,
-    TsInterfaceDeclaration = 157,
-    TsInterfaceBody = 158,
-    TsPropertySignature = 159,
-    TsIndexSignature = 160,
-    TsCallSignatureDeclaration = 161,
-    TsMethodSignature = 162,
-    TsConstructSignatureDeclaration = 163,
-    TsIndexSignatureName = 164,
-    TsInterfaceHeritage = 165,
-    TsTypePredicate = 166,
-    TsExternalModuleDeclaration = 167,
-    TsNamespaceDeclaration = 168,
-    TsGlobalDeclaration = 169,
-    TsModuleBlock = 170,
-    TsTypeLiteral = 171,
-    TsInferType = 172,
-    TsTypeQuery = 173,
-    TsImportType = 174,
-    TsImportTypeQualifiedName = 175,
-    TsFunctionType = 176,
-    TsConstructorType = 177,
-    TsMappedType = 178,
-    TsTemplateLiteralType = 179,
-    TsAsExpression = 180,
-    TsSatisfiesExpression = 181,
-    TsTypeAssertion = 182,
-    TsImportEqualsDeclaration = 183,
-    TsExternalModuleReference = 184,
-    TsNonNullExpression = 185,
-    Decorator = 186,
-    TsExportAssignment = 187,
-    TsNamespaceExportDeclaration = 188,
-    TsInstantiationExpression = 189,
-    JsDocNullableType = 190,
-    JsDocNonNullableType = 191,
-    JsDocUnknownType = 192,
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Program {
+    pub subtree_size: u32,
+    pub source_type: SourceType,
 }
 
-impl core::convert::TryFrom<u16> for Tag {
-    type Error = u16;
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Shorthand {
+    pub subtree_size: u32,
+    pub shorthand: bool,
+}
 
-    #[inline]
-    fn try_from(value: u16) -> core::result::Result<Self, u16> {
-        match value {
-            0 => Ok(Self::Program),
-            1 => Ok(Self::IdentifierName),
-            2 => Ok(Self::IdentifierReference),
-            3 => Ok(Self::BindingIdentifier),
-            4 => Ok(Self::LabelIdentifier),
-            5 => Ok(Self::ThisExpression),
-            6 => Ok(Self::ArrayExpression),
-            7 => Ok(Self::Elision),
-            8 => Ok(Self::ObjectExpression),
-            9 => Ok(Self::ObjectProperty),
-            10 => Ok(Self::ObjectMethodProperty),
-            11 => Ok(Self::TemplateLiteral),
-            12 => Ok(Self::TaggedTemplateExpression),
-            13 => Ok(Self::TemplateElement),
-            14 => Ok(Self::ComputedMemberExpression),
-            15 => Ok(Self::StaticMemberExpression),
-            16 => Ok(Self::PrivateFieldExpression),
-            17 => Ok(Self::CallExpression),
-            18 => Ok(Self::NewExpression),
-            19 => Ok(Self::ImportMeta),
-            20 => Ok(Self::NewTarget),
-            21 => Ok(Self::SpreadElement),
-            22 => Ok(Self::UpdateExpression),
-            23 => Ok(Self::UnaryExpression),
-            24 => Ok(Self::BinaryExpression),
-            25 => Ok(Self::PrivateInExpression),
-            26 => Ok(Self::LogicalExpression),
-            27 => Ok(Self::ConditionalExpression),
-            28 => Ok(Self::AssignmentExpression),
-            29 => Ok(Self::ArrayAssignmentTarget),
-            30 => Ok(Self::ObjectAssignmentTarget),
-            31 => Ok(Self::AssignmentTargetRest),
-            32 => Ok(Self::AssignmentTargetWithDefault),
-            33 => Ok(Self::AssignmentTargetPropertyIdentifier),
-            34 => Ok(Self::AssignmentTargetPropertyProperty),
-            35 => Ok(Self::SequenceExpression),
-            36 => Ok(Self::Super),
-            37 => Ok(Self::AwaitExpression),
-            38 => Ok(Self::ChainExpression),
-            39 => Ok(Self::ParenthesizedExpression),
-            40 => Ok(Self::Directive),
-            41 => Ok(Self::Hashbang),
-            42 => Ok(Self::BlockStatement),
-            43 => Ok(Self::VariableDeclaration),
-            44 => Ok(Self::VariableDeclarator),
-            45 => Ok(Self::EmptyStatement),
-            46 => Ok(Self::ExpressionStatement),
-            47 => Ok(Self::IfStatement),
-            48 => Ok(Self::DoWhileStatement),
-            49 => Ok(Self::WhileStatement),
-            50 => Ok(Self::ForStatement),
-            51 => Ok(Self::ForInStatement),
-            52 => Ok(Self::ForOfStatement),
-            53 => Ok(Self::ContinueStatement),
-            54 => Ok(Self::BreakStatement),
-            55 => Ok(Self::ReturnStatement),
-            56 => Ok(Self::WithStatement),
-            57 => Ok(Self::SwitchStatement),
-            58 => Ok(Self::SwitchCase),
-            59 => Ok(Self::LabeledStatement),
-            60 => Ok(Self::ThrowStatement),
-            61 => Ok(Self::TryStatement),
-            62 => Ok(Self::CatchClause),
-            63 => Ok(Self::CatchParameter),
-            64 => Ok(Self::DebuggerStatement),
-            65 => Ok(Self::AssignmentPattern),
-            66 => Ok(Self::ObjectPattern),
-            67 => Ok(Self::BindingProperty),
-            68 => Ok(Self::ArrayPattern),
-            69 => Ok(Self::BindingRestElement),
-            70 => Ok(Self::Function),
-            71 => Ok(Self::FormalParameters),
-            72 => Ok(Self::FormalParameter),
-            73 => Ok(Self::FormalParameterRest),
-            74 => Ok(Self::FunctionBody),
-            75 => Ok(Self::ArrowFunctionExpression),
-            76 => Ok(Self::YieldExpression),
-            77 => Ok(Self::Class),
-            78 => Ok(Self::ClassBody),
-            79 => Ok(Self::MethodDefinition),
-            80 => Ok(Self::PropertyDefinition),
-            81 => Ok(Self::PrivateIdentifier),
-            82 => Ok(Self::StaticBlock),
-            83 => Ok(Self::AccessorProperty),
-            84 => Ok(Self::ImportExpression),
-            85 => Ok(Self::ImportDeclaration),
-            86 => Ok(Self::ImportSpecifier),
-            87 => Ok(Self::ImportDefaultSpecifier),
-            88 => Ok(Self::ImportNamespaceSpecifier),
-            89 => Ok(Self::WithClause),
-            90 => Ok(Self::ImportAttribute),
-            91 => Ok(Self::ExportDeclaration),
-            92 => Ok(Self::ExportNamedDeclaration),
-            93 => Ok(Self::ExportFromDeclaration),
-            94 => Ok(Self::ExportDefaultDeclaration),
-            95 => Ok(Self::ExportAllDeclaration),
-            96 => Ok(Self::ExportSpecifier),
-            97 => Ok(Self::V8IntrinsicExpression),
-            98 => Ok(Self::BooleanLiteral),
-            99 => Ok(Self::NullLiteral),
-            100 => Ok(Self::NumericLiteral),
-            101 => Ok(Self::StringLiteral),
-            102 => Ok(Self::BigIntLiteral),
-            103 => Ok(Self::RegExpLiteral),
-            104 => Ok(Self::JsxElement),
-            105 => Ok(Self::JsxOpeningElement),
-            106 => Ok(Self::JsxClosingElement),
-            107 => Ok(Self::JsxFragment),
-            108 => Ok(Self::JsxOpeningFragment),
-            109 => Ok(Self::JsxClosingFragment),
-            110 => Ok(Self::JsxNamespacedName),
-            111 => Ok(Self::JsxMemberExpression),
-            112 => Ok(Self::JsxExpressionContainer),
-            113 => Ok(Self::JsxEmptyExpression),
-            114 => Ok(Self::JsxAttribute),
-            115 => Ok(Self::JsxSpreadAttribute),
-            116 => Ok(Self::JsxIdentifier),
-            117 => Ok(Self::JsxSpreadChild),
-            118 => Ok(Self::JsxText),
-            119 => Ok(Self::TsThisParameter),
-            120 => Ok(Self::TsEnumDeclaration),
-            121 => Ok(Self::TsEnumBody),
-            122 => Ok(Self::TsEnumMember),
-            123 => Ok(Self::TsTypeAnnotation),
-            124 => Ok(Self::TsLiteralType),
-            125 => Ok(Self::TsConditionalType),
-            126 => Ok(Self::TsUnionType),
-            127 => Ok(Self::TsIntersectionType),
-            128 => Ok(Self::TsParenthesizedType),
-            129 => Ok(Self::TsTypeOperator),
-            130 => Ok(Self::TsArrayType),
-            131 => Ok(Self::TsIndexedAccessType),
-            132 => Ok(Self::TsTupleType),
-            133 => Ok(Self::TsNamedTupleMember),
-            134 => Ok(Self::TsOptionalType),
-            135 => Ok(Self::TsRestType),
-            136 => Ok(Self::TsAnyKeyword),
-            137 => Ok(Self::TsStringKeyword),
-            138 => Ok(Self::TsBooleanKeyword),
-            139 => Ok(Self::TsNumberKeyword),
-            140 => Ok(Self::TsNeverKeyword),
-            141 => Ok(Self::TsIntrinsicKeyword),
-            142 => Ok(Self::TsUnknownKeyword),
-            143 => Ok(Self::TsNullKeyword),
-            144 => Ok(Self::TsUndefinedKeyword),
-            145 => Ok(Self::TsVoidKeyword),
-            146 => Ok(Self::TsSymbolKeyword),
-            147 => Ok(Self::TsThisType),
-            148 => Ok(Self::TsObjectKeyword),
-            149 => Ok(Self::TsBigIntKeyword),
-            150 => Ok(Self::TsTypeReference),
-            151 => Ok(Self::TsQualifiedName),
-            152 => Ok(Self::TsTypeParameterInstantiation),
-            153 => Ok(Self::TsTypeParameter),
-            154 => Ok(Self::TsTypeParameterDeclaration),
-            155 => Ok(Self::TsTypeAliasDeclaration),
-            156 => Ok(Self::TsClassImplements),
-            157 => Ok(Self::TsInterfaceDeclaration),
-            158 => Ok(Self::TsInterfaceBody),
-            159 => Ok(Self::TsPropertySignature),
-            160 => Ok(Self::TsIndexSignature),
-            161 => Ok(Self::TsCallSignatureDeclaration),
-            162 => Ok(Self::TsMethodSignature),
-            163 => Ok(Self::TsConstructSignatureDeclaration),
-            164 => Ok(Self::TsIndexSignatureName),
-            165 => Ok(Self::TsInterfaceHeritage),
-            166 => Ok(Self::TsTypePredicate),
-            167 => Ok(Self::TsExternalModuleDeclaration),
-            168 => Ok(Self::TsNamespaceDeclaration),
-            169 => Ok(Self::TsGlobalDeclaration),
-            170 => Ok(Self::TsModuleBlock),
-            171 => Ok(Self::TsTypeLiteral),
-            172 => Ok(Self::TsInferType),
-            173 => Ok(Self::TsTypeQuery),
-            174 => Ok(Self::TsImportType),
-            175 => Ok(Self::TsImportTypeQualifiedName),
-            176 => Ok(Self::TsFunctionType),
-            177 => Ok(Self::TsConstructorType),
-            178 => Ok(Self::TsMappedType),
-            179 => Ok(Self::TsTemplateLiteralType),
-            180 => Ok(Self::TsAsExpression),
-            181 => Ok(Self::TsSatisfiesExpression),
-            182 => Ok(Self::TsTypeAssertion),
-            183 => Ok(Self::TsImportEqualsDeclaration),
-            184 => Ok(Self::TsExternalModuleReference),
-            185 => Ok(Self::TsNonNullExpression),
-            186 => Ok(Self::Decorator),
-            187 => Ok(Self::TsExportAssignment),
-            188 => Ok(Self::TsNamespaceExportDeclaration),
-            189 => Ok(Self::TsInstantiationExpression),
-            190 => Ok(Self::JsDocNullableType),
-            191 => Ok(Self::JsDocNonNullableType),
-            192 => Ok(Self::JsDocUnknownType),
-            _ => Err(value),
-        }
-    }
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ObjectMethodProperty {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::ObjectMethodKind,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TypeArguments {
+    pub subtree_size: u32,
+    pub has_type_arguments: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct MemberExpression {
+    pub subtree_size: u32,
+    pub optional: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct CallExpression {
+    pub subtree_size: u32,
+    pub pure: bool,
+    pub optional: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct NewExpression {
+    pub subtree_size: u32,
+    pub pure: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct UpdateExpression {
+    pub subtree_size: u32,
+    pub operator: oxc_ast::ast::UpdateOperator,
+    pub prefix: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct UnaryExpression {
+    pub subtree_size: u32,
+    pub operator: oxc_ast::ast::UnaryOperator,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct LogicalExpression {
+    pub subtree_size: u32,
+    pub operator: oxc_ast::ast::LogicalOperator,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct BinaryExpression {
+    pub subtree_size: u32,
+    pub operator: oxc_ast::ast::BinaryOperator,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct AssignmentExpression {
+    pub subtree_size: u32,
+    pub operator: oxc_ast::ast::AssignmentOperator,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Rest {
+    pub subtree_size: u32,
+    pub has_rest: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct AssignmentTargetPropertyIdentifier {
+    pub subtree_size: u32,
+    pub has_init: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct VariableDeclaration {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::VariableDeclarationKind,
+    pub declare: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct VariableDeclarator {
+    pub subtree_size: u32,
+    pub definite: bool,
+    pub has_init: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct IfStatement {
+    pub subtree_size: u32,
+    pub has_alternate: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ForStatement {
+    pub subtree_size: u32,
+    pub has_init: bool,
+    pub has_test: bool,
+    pub has_update: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ForOfStatement {
+    pub subtree_size: u32,
+    pub is_await: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Jump {
+    pub subtree_size: u32,
+    pub has_label: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ReturnStatement {
+    pub subtree_size: u32,
+    pub has_argument: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct SwitchCase {
+    pub subtree_size: u32,
+    pub has_test: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TryStatement {
+    pub subtree_size: u32,
+    pub has_finalizer: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct CatchClause {
+    pub subtree_size: u32,
+    pub has_param: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TypeAnnotation {
+    pub subtree_size: u32,
+    pub has_type_annotation: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Function {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::FunctionType,
+    pub flags: FunctionFlags,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct FormalParameters {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::FormalParameterKind,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct FormalParameter {
+    pub subtree_size: u32,
+    pub accessibility: Accessibility,
+    pub readonly: bool,
+    pub optional: bool,
+    pub is_override: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ArrowFunctionExpression {
+    pub subtree_size: u32,
+    pub pure: bool,
+    pub pife: bool,
+    pub is_async: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct YieldExpression {
+    pub subtree_size: u32,
+    pub delegate: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Class {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::ClassType,
+    pub declare: bool,
+    pub is_abstract: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct MethodDefinition {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::MethodDefinitionKind,
+    pub method_type: oxc_ast::ast::MethodDefinitionType,
+    pub accessibility: Accessibility,
+    pub flags: MethodFlags,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct PropertyDefinition {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::PropertyDefinitionType,
+    pub accessibility: Accessibility,
+    pub flags: PropertyFlags,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct AccessorProperty {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::AccessorPropertyType,
+    pub accessibility: Accessibility,
+    pub flags: AccessorFlags,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ImportExpression {
+    pub subtree_size: u32,
+    pub phase: ImportPhase,
+    pub has_options: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ImportDeclaration {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::ImportOrExportKind,
+    pub phase: ImportPhase,
+    /// Distinguishes `import {} from "x"` from `import "x"`.
+    pub empty_specifiers: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ModuleSpecifier {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::ImportOrExportKind,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct WithClause {
+    pub subtree_size: u32,
+    pub keyword: oxc_ast::ast::WithClauseKeyword,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct JsxElement {
+    pub subtree_size: u32,
+    pub self_closing: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct JsxAttribute {
+    pub subtree_size: u32,
+    pub has_value: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsEnumDeclaration {
+    pub subtree_size: u32,
+    pub is_const: bool,
+    pub declare: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsEnumMember {
+    pub subtree_size: u32,
+    pub has_initializer: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsTypeOperator {
+    pub subtree_size: u32,
+    pub operator: oxc_ast::ast::TSTypeOperatorOperator,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsNamedTupleMember {
+    pub subtree_size: u32,
+    pub optional: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsTypeParameter {
+    pub subtree_size: u32,
+    pub flags: TypeParameterFlags,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TypeDeclaration {
+    pub subtree_size: u32,
+    pub has_type_parameters: bool,
+    pub declare: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsPropertySignature {
+    pub subtree_size: u32,
+    pub readonly: bool,
+    pub optional: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsIndexSignature {
+    pub subtree_size: u32,
+    pub readonly: bool,
+    pub is_static: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Signature {
+    pub subtree_size: u32,
+    pub has_return_type: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsMethodSignature {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::TSMethodSignatureKind,
+    pub optional: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsTypePredicate {
+    pub subtree_size: u32,
+    pub asserts: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsExternalModuleDeclaration {
+    pub subtree_size: u32,
+    pub has_body: bool,
+    pub declare: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsNamespaceDeclaration {
+    pub subtree_size: u32,
+    pub kind: oxc_ast::ast::TSNamespaceDeclarationKind,
+    pub declare: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsGlobalDeclaration {
+    pub subtree_size: u32,
+    pub keyword: GlobalKeyword,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsImportType {
+    pub subtree_size: u32,
+    pub has_options: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsFunctionType {
+    pub subtree_size: u32,
+    pub has_type_parameters: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsConstructorType {
+    pub subtree_size: u32,
+    pub is_abstract: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsMappedType {
+    pub subtree_size: u32,
+    pub readonly: MappedModifier,
+    pub optional: MappedModifier,
+    pub has_name_type: bool,
+    pub has_type_annotation: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct JsDocType {
+    pub subtree_size: u32,
+    pub postfix: bool,
 }
 

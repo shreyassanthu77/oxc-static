@@ -20,555 +20,1100 @@
 /* The data union reuses the operator and declaration enums in oxc_parser.h. */
 #define OXC_FLAT_AST_TYPE(name) Oxc##name
 
-typedef struct OXC_FLAT_TYPE(Node) OXC_FLAT_TYPE(Node);
-typedef union OXC_FLAT_TYPE(Data) OXC_FLAT_TYPE(Data);
-enum OXC_FLAT_TYPE(NoData) : uint8_t;
-typedef enum OXC_FLAT_TYPE(NoData) OXC_FLAT_TYPE(NoData);
-typedef struct OXC_FLAT_TYPE(Flags) OXC_FLAT_TYPE(Flags);
 typedef struct OXC_FLAT_TYPE(Buffer) OXC_FLAT_TYPE(Buffer);
-enum OXC_FLAT_TYPE(Tag) : uint16_t;
+enum OXC_FLAT_TYPE(Tag) : uint8_t;
 typedef enum OXC_FLAT_TYPE(Tag) OXC_FLAT_TYPE(Tag);
+typedef union OXC_FLAT_TYPE(Data) OXC_FLAT_TYPE(Data);
+typedef struct OXC_FLAT_TYPE(Leaf) OXC_FLAT_TYPE(Leaf);
+typedef struct OXC_FLAT_TYPE(BooleanLiteral) OXC_FLAT_TYPE(BooleanLiteral);
+typedef struct OXC_FLAT_TYPE(Text) OXC_FLAT_TYPE(Text);
+typedef struct OXC_FLAT_TYPE(TextLen) OXC_FLAT_TYPE(TextLen);
+typedef struct OXC_FLAT_TYPE(RegExpLiteral) OXC_FLAT_TYPE(RegExpLiteral);
+typedef struct OXC_FLAT_TYPE(TemplateElement) OXC_FLAT_TYPE(TemplateElement);
+typedef struct OXC_FLAT_TYPE(SourceType) OXC_FLAT_TYPE(SourceType);
+enum OXC_FLAT_TYPE(Accessibility) : uint8_t;
+typedef enum OXC_FLAT_TYPE(Accessibility) OXC_FLAT_TYPE(Accessibility);
+enum OXC_FLAT_TYPE(ImportPhase) : uint8_t;
+typedef enum OXC_FLAT_TYPE(ImportPhase) OXC_FLAT_TYPE(ImportPhase);
+enum OXC_FLAT_TYPE(MappedModifier) : uint8_t;
+typedef enum OXC_FLAT_TYPE(MappedModifier) OXC_FLAT_TYPE(MappedModifier);
+typedef struct OXC_FLAT_TYPE(GlobalKeyword) OXC_FLAT_TYPE(GlobalKeyword);
+typedef struct OXC_FLAT_TYPE(FunctionFlags) OXC_FLAT_TYPE(FunctionFlags);
+typedef struct OXC_FLAT_TYPE(MethodFlags) OXC_FLAT_TYPE(MethodFlags);
+typedef struct OXC_FLAT_TYPE(PropertyFlags) OXC_FLAT_TYPE(PropertyFlags);
+typedef struct OXC_FLAT_TYPE(AccessorFlags) OXC_FLAT_TYPE(AccessorFlags);
+typedef struct OXC_FLAT_TYPE(TypeParameterFlags) OXC_FLAT_TYPE(TypeParameterFlags);
+typedef struct OXC_FLAT_TYPE(Interior) OXC_FLAT_TYPE(Interior);
+typedef struct OXC_FLAT_TYPE(Program) OXC_FLAT_TYPE(Program);
+typedef struct OXC_FLAT_TYPE(Shorthand) OXC_FLAT_TYPE(Shorthand);
+typedef struct OXC_FLAT_TYPE(ObjectMethodProperty) OXC_FLAT_TYPE(ObjectMethodProperty);
+typedef struct OXC_FLAT_TYPE(TypeArguments) OXC_FLAT_TYPE(TypeArguments);
+typedef struct OXC_FLAT_TYPE(MemberExpression) OXC_FLAT_TYPE(MemberExpression);
+typedef struct OXC_FLAT_TYPE(CallExpression) OXC_FLAT_TYPE(CallExpression);
+typedef struct OXC_FLAT_TYPE(NewExpression) OXC_FLAT_TYPE(NewExpression);
+typedef struct OXC_FLAT_TYPE(UpdateExpression) OXC_FLAT_TYPE(UpdateExpression);
+typedef struct OXC_FLAT_TYPE(UnaryExpression) OXC_FLAT_TYPE(UnaryExpression);
+typedef struct OXC_FLAT_TYPE(LogicalExpression) OXC_FLAT_TYPE(LogicalExpression);
+typedef struct OXC_FLAT_TYPE(BinaryExpression) OXC_FLAT_TYPE(BinaryExpression);
+typedef struct OXC_FLAT_TYPE(AssignmentExpression) OXC_FLAT_TYPE(AssignmentExpression);
+typedef struct OXC_FLAT_TYPE(Rest) OXC_FLAT_TYPE(Rest);
+typedef struct OXC_FLAT_TYPE(AssignmentTargetPropertyIdentifier) OXC_FLAT_TYPE(AssignmentTargetPropertyIdentifier);
+typedef struct OXC_FLAT_TYPE(VariableDeclaration) OXC_FLAT_TYPE(VariableDeclaration);
+typedef struct OXC_FLAT_TYPE(VariableDeclarator) OXC_FLAT_TYPE(VariableDeclarator);
+typedef struct OXC_FLAT_TYPE(IfStatement) OXC_FLAT_TYPE(IfStatement);
+typedef struct OXC_FLAT_TYPE(ForStatement) OXC_FLAT_TYPE(ForStatement);
+typedef struct OXC_FLAT_TYPE(ForOfStatement) OXC_FLAT_TYPE(ForOfStatement);
+typedef struct OXC_FLAT_TYPE(Jump) OXC_FLAT_TYPE(Jump);
+typedef struct OXC_FLAT_TYPE(ReturnStatement) OXC_FLAT_TYPE(ReturnStatement);
+typedef struct OXC_FLAT_TYPE(SwitchCase) OXC_FLAT_TYPE(SwitchCase);
+typedef struct OXC_FLAT_TYPE(TryStatement) OXC_FLAT_TYPE(TryStatement);
+typedef struct OXC_FLAT_TYPE(CatchClause) OXC_FLAT_TYPE(CatchClause);
+typedef struct OXC_FLAT_TYPE(TypeAnnotation) OXC_FLAT_TYPE(TypeAnnotation);
+typedef struct OXC_FLAT_TYPE(Function) OXC_FLAT_TYPE(Function);
+typedef struct OXC_FLAT_TYPE(FormalParameters) OXC_FLAT_TYPE(FormalParameters);
+typedef struct OXC_FLAT_TYPE(FormalParameter) OXC_FLAT_TYPE(FormalParameter);
+typedef struct OXC_FLAT_TYPE(ArrowFunctionExpression) OXC_FLAT_TYPE(ArrowFunctionExpression);
+typedef struct OXC_FLAT_TYPE(YieldExpression) OXC_FLAT_TYPE(YieldExpression);
+typedef struct OXC_FLAT_TYPE(Class) OXC_FLAT_TYPE(Class);
+typedef struct OXC_FLAT_TYPE(MethodDefinition) OXC_FLAT_TYPE(MethodDefinition);
+typedef struct OXC_FLAT_TYPE(PropertyDefinition) OXC_FLAT_TYPE(PropertyDefinition);
+typedef struct OXC_FLAT_TYPE(AccessorProperty) OXC_FLAT_TYPE(AccessorProperty);
+typedef struct OXC_FLAT_TYPE(ImportExpression) OXC_FLAT_TYPE(ImportExpression);
+typedef struct OXC_FLAT_TYPE(ImportDeclaration) OXC_FLAT_TYPE(ImportDeclaration);
+typedef struct OXC_FLAT_TYPE(ModuleSpecifier) OXC_FLAT_TYPE(ModuleSpecifier);
+typedef struct OXC_FLAT_TYPE(WithClause) OXC_FLAT_TYPE(WithClause);
+typedef struct OXC_FLAT_TYPE(JsxElement) OXC_FLAT_TYPE(JsxElement);
+typedef struct OXC_FLAT_TYPE(JsxAttribute) OXC_FLAT_TYPE(JsxAttribute);
+typedef struct OXC_FLAT_TYPE(TsEnumDeclaration) OXC_FLAT_TYPE(TsEnumDeclaration);
+typedef struct OXC_FLAT_TYPE(TsEnumMember) OXC_FLAT_TYPE(TsEnumMember);
+typedef struct OXC_FLAT_TYPE(TsTypeOperator) OXC_FLAT_TYPE(TsTypeOperator);
+typedef struct OXC_FLAT_TYPE(TsNamedTupleMember) OXC_FLAT_TYPE(TsNamedTupleMember);
+typedef struct OXC_FLAT_TYPE(TsTypeParameter) OXC_FLAT_TYPE(TsTypeParameter);
+typedef struct OXC_FLAT_TYPE(TypeDeclaration) OXC_FLAT_TYPE(TypeDeclaration);
+typedef struct OXC_FLAT_TYPE(TsPropertySignature) OXC_FLAT_TYPE(TsPropertySignature);
+typedef struct OXC_FLAT_TYPE(TsIndexSignature) OXC_FLAT_TYPE(TsIndexSignature);
+typedef struct OXC_FLAT_TYPE(Signature) OXC_FLAT_TYPE(Signature);
+typedef struct OXC_FLAT_TYPE(TsMethodSignature) OXC_FLAT_TYPE(TsMethodSignature);
+typedef struct OXC_FLAT_TYPE(TsTypePredicate) OXC_FLAT_TYPE(TsTypePredicate);
+typedef struct OXC_FLAT_TYPE(TsExternalModuleDeclaration) OXC_FLAT_TYPE(TsExternalModuleDeclaration);
+typedef struct OXC_FLAT_TYPE(TsNamespaceDeclaration) OXC_FLAT_TYPE(TsNamespaceDeclaration);
+typedef struct OXC_FLAT_TYPE(TsGlobalDeclaration) OXC_FLAT_TYPE(TsGlobalDeclaration);
+typedef struct OXC_FLAT_TYPE(TsImportType) OXC_FLAT_TYPE(TsImportType);
+typedef struct OXC_FLAT_TYPE(TsFunctionType) OXC_FLAT_TYPE(TsFunctionType);
+typedef struct OXC_FLAT_TYPE(TsConstructorType) OXC_FLAT_TYPE(TsConstructorType);
+typedef struct OXC_FLAT_TYPE(TsMappedType) OXC_FLAT_TYPE(TsMappedType);
+typedef struct OXC_FLAT_TYPE(JsDocType) OXC_FLAT_TYPE(JsDocType);
 
 
-/// Discriminants match oxc_ast::AstType in 0.161.
-enum OXC_FLAT_TYPE(Tag) : uint16_t {
-    OXC_FLAT_TAG(PROGRAM) = 0,
-    OXC_FLAT_TAG(IDENTIFIER_NAME) = 1,
-    OXC_FLAT_TAG(IDENTIFIER_REFERENCE) = 2,
-    OXC_FLAT_TAG(BINDING_IDENTIFIER) = 3,
-    OXC_FLAT_TAG(LABEL_IDENTIFIER) = 4,
-    OXC_FLAT_TAG(THIS_EXPRESSION) = 5,
-    OXC_FLAT_TAG(ARRAY_EXPRESSION) = 6,
-    OXC_FLAT_TAG(ELISION) = 7,
-    OXC_FLAT_TAG(OBJECT_EXPRESSION) = 8,
-    OXC_FLAT_TAG(OBJECT_PROPERTY) = 9,
-    OXC_FLAT_TAG(OBJECT_METHOD_PROPERTY) = 10,
-    OXC_FLAT_TAG(TEMPLATE_LITERAL) = 11,
-    OXC_FLAT_TAG(TAGGED_TEMPLATE_EXPRESSION) = 12,
-    OXC_FLAT_TAG(TEMPLATE_ELEMENT) = 13,
-    OXC_FLAT_TAG(COMPUTED_MEMBER_EXPRESSION) = 14,
-    OXC_FLAT_TAG(STATIC_MEMBER_EXPRESSION) = 15,
-    OXC_FLAT_TAG(PRIVATE_FIELD_EXPRESSION) = 16,
-    OXC_FLAT_TAG(CALL_EXPRESSION) = 17,
-    OXC_FLAT_TAG(NEW_EXPRESSION) = 18,
-    OXC_FLAT_TAG(IMPORT_META) = 19,
-    OXC_FLAT_TAG(NEW_TARGET) = 20,
-    OXC_FLAT_TAG(SPREAD_ELEMENT) = 21,
-    OXC_FLAT_TAG(UPDATE_EXPRESSION) = 22,
-    OXC_FLAT_TAG(UNARY_EXPRESSION) = 23,
-    OXC_FLAT_TAG(BINARY_EXPRESSION) = 24,
-    OXC_FLAT_TAG(PRIVATE_IN_EXPRESSION) = 25,
-    OXC_FLAT_TAG(LOGICAL_EXPRESSION) = 26,
-    OXC_FLAT_TAG(CONDITIONAL_EXPRESSION) = 27,
-    OXC_FLAT_TAG(ASSIGNMENT_EXPRESSION) = 28,
-    OXC_FLAT_TAG(ARRAY_ASSIGNMENT_TARGET) = 29,
-    OXC_FLAT_TAG(OBJECT_ASSIGNMENT_TARGET) = 30,
-    OXC_FLAT_TAG(ASSIGNMENT_TARGET_REST) = 31,
-    OXC_FLAT_TAG(ASSIGNMENT_TARGET_WITH_DEFAULT) = 32,
-    OXC_FLAT_TAG(ASSIGNMENT_TARGET_PROPERTY_IDENTIFIER) = 33,
-    OXC_FLAT_TAG(ASSIGNMENT_TARGET_PROPERTY_PROPERTY) = 34,
-    OXC_FLAT_TAG(SEQUENCE_EXPRESSION) = 35,
-    OXC_FLAT_TAG(SUPER) = 36,
-    OXC_FLAT_TAG(AWAIT_EXPRESSION) = 37,
-    OXC_FLAT_TAG(CHAIN_EXPRESSION) = 38,
-    OXC_FLAT_TAG(PARENTHESIZED_EXPRESSION) = 39,
-    OXC_FLAT_TAG(DIRECTIVE) = 40,
-    OXC_FLAT_TAG(HASHBANG) = 41,
-    OXC_FLAT_TAG(BLOCK_STATEMENT) = 42,
-    OXC_FLAT_TAG(VARIABLE_DECLARATION) = 43,
-    OXC_FLAT_TAG(VARIABLE_DECLARATOR) = 44,
-    OXC_FLAT_TAG(EMPTY_STATEMENT) = 45,
-    OXC_FLAT_TAG(EXPRESSION_STATEMENT) = 46,
-    OXC_FLAT_TAG(IF_STATEMENT) = 47,
-    OXC_FLAT_TAG(DO_WHILE_STATEMENT) = 48,
-    OXC_FLAT_TAG(WHILE_STATEMENT) = 49,
-    OXC_FLAT_TAG(FOR_STATEMENT) = 50,
-    OXC_FLAT_TAG(FOR_IN_STATEMENT) = 51,
-    OXC_FLAT_TAG(FOR_OF_STATEMENT) = 52,
-    OXC_FLAT_TAG(CONTINUE_STATEMENT) = 53,
-    OXC_FLAT_TAG(BREAK_STATEMENT) = 54,
-    OXC_FLAT_TAG(RETURN_STATEMENT) = 55,
-    OXC_FLAT_TAG(WITH_STATEMENT) = 56,
-    OXC_FLAT_TAG(SWITCH_STATEMENT) = 57,
-    OXC_FLAT_TAG(SWITCH_CASE) = 58,
-    OXC_FLAT_TAG(LABELED_STATEMENT) = 59,
-    OXC_FLAT_TAG(THROW_STATEMENT) = 60,
-    OXC_FLAT_TAG(TRY_STATEMENT) = 61,
-    OXC_FLAT_TAG(CATCH_CLAUSE) = 62,
-    OXC_FLAT_TAG(CATCH_PARAMETER) = 63,
-    OXC_FLAT_TAG(DEBUGGER_STATEMENT) = 64,
-    OXC_FLAT_TAG(ASSIGNMENT_PATTERN) = 65,
-    OXC_FLAT_TAG(OBJECT_PATTERN) = 66,
-    OXC_FLAT_TAG(BINDING_PROPERTY) = 67,
-    OXC_FLAT_TAG(ARRAY_PATTERN) = 68,
-    OXC_FLAT_TAG(BINDING_REST_ELEMENT) = 69,
-    OXC_FLAT_TAG(FUNCTION) = 70,
-    OXC_FLAT_TAG(FORMAL_PARAMETERS) = 71,
-    OXC_FLAT_TAG(FORMAL_PARAMETER) = 72,
-    OXC_FLAT_TAG(FORMAL_PARAMETER_REST) = 73,
-    OXC_FLAT_TAG(FUNCTION_BODY) = 74,
-    OXC_FLAT_TAG(ARROW_FUNCTION_EXPRESSION) = 75,
-    OXC_FLAT_TAG(YIELD_EXPRESSION) = 76,
-    OXC_FLAT_TAG(CLASS) = 77,
-    OXC_FLAT_TAG(CLASS_BODY) = 78,
-    OXC_FLAT_TAG(METHOD_DEFINITION) = 79,
-    OXC_FLAT_TAG(PROPERTY_DEFINITION) = 80,
-    OXC_FLAT_TAG(PRIVATE_IDENTIFIER) = 81,
-    OXC_FLAT_TAG(STATIC_BLOCK) = 82,
-    OXC_FLAT_TAG(ACCESSOR_PROPERTY) = 83,
-    OXC_FLAT_TAG(IMPORT_EXPRESSION) = 84,
-    OXC_FLAT_TAG(IMPORT_DECLARATION) = 85,
-    OXC_FLAT_TAG(IMPORT_SPECIFIER) = 86,
-    OXC_FLAT_TAG(IMPORT_DEFAULT_SPECIFIER) = 87,
-    OXC_FLAT_TAG(IMPORT_NAMESPACE_SPECIFIER) = 88,
-    OXC_FLAT_TAG(WITH_CLAUSE) = 89,
-    OXC_FLAT_TAG(IMPORT_ATTRIBUTE) = 90,
-    OXC_FLAT_TAG(EXPORT_DECLARATION) = 91,
-    OXC_FLAT_TAG(EXPORT_NAMED_DECLARATION) = 92,
-    OXC_FLAT_TAG(EXPORT_FROM_DECLARATION) = 93,
-    OXC_FLAT_TAG(EXPORT_DEFAULT_DECLARATION) = 94,
-    OXC_FLAT_TAG(EXPORT_ALL_DECLARATION) = 95,
-    OXC_FLAT_TAG(EXPORT_SPECIFIER) = 96,
-    OXC_FLAT_TAG(V8_INTRINSIC_EXPRESSION) = 97,
-    OXC_FLAT_TAG(BOOLEAN_LITERAL) = 98,
-    OXC_FLAT_TAG(NULL_LITERAL) = 99,
-    OXC_FLAT_TAG(NUMERIC_LITERAL) = 100,
-    OXC_FLAT_TAG(STRING_LITERAL) = 101,
-    OXC_FLAT_TAG(BIG_INT_LITERAL) = 102,
-    OXC_FLAT_TAG(REG_EXP_LITERAL) = 103,
-    OXC_FLAT_TAG(JSX_ELEMENT) = 104,
-    OXC_FLAT_TAG(JSX_OPENING_ELEMENT) = 105,
-    OXC_FLAT_TAG(JSX_CLOSING_ELEMENT) = 106,
-    OXC_FLAT_TAG(JSX_FRAGMENT) = 107,
-    OXC_FLAT_TAG(JSX_OPENING_FRAGMENT) = 108,
-    OXC_FLAT_TAG(JSX_CLOSING_FRAGMENT) = 109,
-    OXC_FLAT_TAG(JSX_NAMESPACED_NAME) = 110,
-    OXC_FLAT_TAG(JSX_MEMBER_EXPRESSION) = 111,
-    OXC_FLAT_TAG(JSX_EXPRESSION_CONTAINER) = 112,
-    OXC_FLAT_TAG(JSX_EMPTY_EXPRESSION) = 113,
-    OXC_FLAT_TAG(JSX_ATTRIBUTE) = 114,
-    OXC_FLAT_TAG(JSX_SPREAD_ATTRIBUTE) = 115,
-    OXC_FLAT_TAG(JSX_IDENTIFIER) = 116,
-    OXC_FLAT_TAG(JSX_SPREAD_CHILD) = 117,
-    OXC_FLAT_TAG(JSX_TEXT) = 118,
-    OXC_FLAT_TAG(TS_THIS_PARAMETER) = 119,
-    OXC_FLAT_TAG(TS_ENUM_DECLARATION) = 120,
-    OXC_FLAT_TAG(TS_ENUM_BODY) = 121,
-    OXC_FLAT_TAG(TS_ENUM_MEMBER) = 122,
-    OXC_FLAT_TAG(TS_TYPE_ANNOTATION) = 123,
-    OXC_FLAT_TAG(TS_LITERAL_TYPE) = 124,
-    OXC_FLAT_TAG(TS_CONDITIONAL_TYPE) = 125,
-    OXC_FLAT_TAG(TS_UNION_TYPE) = 126,
-    OXC_FLAT_TAG(TS_INTERSECTION_TYPE) = 127,
-    OXC_FLAT_TAG(TS_PARENTHESIZED_TYPE) = 128,
-    OXC_FLAT_TAG(TS_TYPE_OPERATOR) = 129,
-    OXC_FLAT_TAG(TS_ARRAY_TYPE) = 130,
-    OXC_FLAT_TAG(TS_INDEXED_ACCESS_TYPE) = 131,
-    OXC_FLAT_TAG(TS_TUPLE_TYPE) = 132,
-    OXC_FLAT_TAG(TS_NAMED_TUPLE_MEMBER) = 133,
-    OXC_FLAT_TAG(TS_OPTIONAL_TYPE) = 134,
-    OXC_FLAT_TAG(TS_REST_TYPE) = 135,
-    OXC_FLAT_TAG(TS_ANY_KEYWORD) = 136,
-    OXC_FLAT_TAG(TS_STRING_KEYWORD) = 137,
-    OXC_FLAT_TAG(TS_BOOLEAN_KEYWORD) = 138,
-    OXC_FLAT_TAG(TS_NUMBER_KEYWORD) = 139,
-    OXC_FLAT_TAG(TS_NEVER_KEYWORD) = 140,
-    OXC_FLAT_TAG(TS_INTRINSIC_KEYWORD) = 141,
-    OXC_FLAT_TAG(TS_UNKNOWN_KEYWORD) = 142,
-    OXC_FLAT_TAG(TS_NULL_KEYWORD) = 143,
-    OXC_FLAT_TAG(TS_UNDEFINED_KEYWORD) = 144,
-    OXC_FLAT_TAG(TS_VOID_KEYWORD) = 145,
-    OXC_FLAT_TAG(TS_SYMBOL_KEYWORD) = 146,
-    OXC_FLAT_TAG(TS_THIS_TYPE) = 147,
-    OXC_FLAT_TAG(TS_OBJECT_KEYWORD) = 148,
-    OXC_FLAT_TAG(TS_BIG_INT_KEYWORD) = 149,
-    OXC_FLAT_TAG(TS_TYPE_REFERENCE) = 150,
-    OXC_FLAT_TAG(TS_QUALIFIED_NAME) = 151,
-    OXC_FLAT_TAG(TS_TYPE_PARAMETER_INSTANTIATION) = 152,
-    OXC_FLAT_TAG(TS_TYPE_PARAMETER) = 153,
-    OXC_FLAT_TAG(TS_TYPE_PARAMETER_DECLARATION) = 154,
-    OXC_FLAT_TAG(TS_TYPE_ALIAS_DECLARATION) = 155,
-    OXC_FLAT_TAG(TS_CLASS_IMPLEMENTS) = 156,
-    OXC_FLAT_TAG(TS_INTERFACE_DECLARATION) = 157,
-    OXC_FLAT_TAG(TS_INTERFACE_BODY) = 158,
-    OXC_FLAT_TAG(TS_PROPERTY_SIGNATURE) = 159,
-    OXC_FLAT_TAG(TS_INDEX_SIGNATURE) = 160,
-    OXC_FLAT_TAG(TS_CALL_SIGNATURE_DECLARATION) = 161,
-    OXC_FLAT_TAG(TS_METHOD_SIGNATURE) = 162,
-    OXC_FLAT_TAG(TS_CONSTRUCT_SIGNATURE_DECLARATION) = 163,
-    OXC_FLAT_TAG(TS_INDEX_SIGNATURE_NAME) = 164,
-    OXC_FLAT_TAG(TS_INTERFACE_HERITAGE) = 165,
-    OXC_FLAT_TAG(TS_TYPE_PREDICATE) = 166,
-    OXC_FLAT_TAG(TS_EXTERNAL_MODULE_DECLARATION) = 167,
-    OXC_FLAT_TAG(TS_NAMESPACE_DECLARATION) = 168,
-    OXC_FLAT_TAG(TS_GLOBAL_DECLARATION) = 169,
-    OXC_FLAT_TAG(TS_MODULE_BLOCK) = 170,
-    OXC_FLAT_TAG(TS_TYPE_LITERAL) = 171,
-    OXC_FLAT_TAG(TS_INFER_TYPE) = 172,
-    OXC_FLAT_TAG(TS_TYPE_QUERY) = 173,
-    OXC_FLAT_TAG(TS_IMPORT_TYPE) = 174,
-    OXC_FLAT_TAG(TS_IMPORT_TYPE_QUALIFIED_NAME) = 175,
-    OXC_FLAT_TAG(TS_FUNCTION_TYPE) = 176,
-    OXC_FLAT_TAG(TS_CONSTRUCTOR_TYPE) = 177,
-    OXC_FLAT_TAG(TS_MAPPED_TYPE) = 178,
-    OXC_FLAT_TAG(TS_TEMPLATE_LITERAL_TYPE) = 179,
-    OXC_FLAT_TAG(TS_AS_EXPRESSION) = 180,
-    OXC_FLAT_TAG(TS_SATISFIES_EXPRESSION) = 181,
-    OXC_FLAT_TAG(TS_TYPE_ASSERTION) = 182,
-    OXC_FLAT_TAG(TS_IMPORT_EQUALS_DECLARATION) = 183,
-    OXC_FLAT_TAG(TS_EXTERNAL_MODULE_REFERENCE) = 184,
-    OXC_FLAT_TAG(TS_NON_NULL_EXPRESSION) = 185,
-    OXC_FLAT_TAG(DECORATOR) = 186,
-    OXC_FLAT_TAG(TS_EXPORT_ASSIGNMENT) = 187,
-    OXC_FLAT_TAG(TS_NAMESPACE_EXPORT_DECLARATION) = 188,
-    OXC_FLAT_TAG(TS_INSTANTIATION_EXPRESSION) = 189,
-    OXC_FLAT_TAG(JS_DOC_NULLABLE_TYPE) = 190,
-    OXC_FLAT_TAG(JS_DOC_NON_NULLABLE_TYPE) = 191,
-    OXC_FLAT_TAG(JS_DOC_UNKNOWN_TYPE) = 192,
-};
-
-/// One initialized zero byte for a tag without an inline payload.
-enum OXC_FLAT_TYPE(NoData) : uint8_t {
-    OXC_FLAT_TAG(NONE) = 0,
-};
-
-/// Read only the member named by `node.tag`. For example, `binary_expression`
-/// selects `data.binary_expression`. All members overlap at byte 2 of `Node`.
-/// `NoData` leaves the byte zero; flags, children and spans still apply.
-union OXC_FLAT_TYPE(Data) {
-    OXC_FLAT_AST_TYPE(ModuleKind) program;
-    OXC_FLAT_TYPE(NoData) identifier_name;
-    OXC_FLAT_TYPE(NoData) identifier_reference;
-    OXC_FLAT_TYPE(NoData) binding_identifier;
-    OXC_FLAT_TYPE(NoData) label_identifier;
-    OXC_FLAT_TYPE(NoData) this_expression;
-    OXC_FLAT_TYPE(NoData) array_expression;
-    OXC_FLAT_TYPE(NoData) elision;
-    OXC_FLAT_TYPE(NoData) object_expression;
-    /// Shorthand property (`{x}`).
-    bool object_property;
-    OXC_FLAT_AST_TYPE(ObjectMethodKind) object_method_property;
-    OXC_FLAT_TYPE(NoData) template_literal;
-    /// Has type arguments.
-    bool tagged_template_expression;
-    /// Last element of the template.
-    bool template_element;
-    OXC_FLAT_TYPE(NoData) computed_member_expression;
-    OXC_FLAT_TYPE(NoData) static_member_expression;
-    OXC_FLAT_TYPE(NoData) private_field_expression;
-    /// Marked pure. Optional chaining is in `flags.optional`.
-    bool call_expression;
-    /// Marked pure.
-    bool new_expression;
-    OXC_FLAT_TYPE(NoData) import_meta;
-    OXC_FLAT_TYPE(NoData) new_target;
-    OXC_FLAT_TYPE(NoData) spread_element;
-    /// See `flags.prefix` for operand position.
-    OXC_FLAT_AST_TYPE(UpdateOperator) update_expression;
-    OXC_FLAT_AST_TYPE(UnaryOperator) unary_expression;
-    OXC_FLAT_AST_TYPE(BinaryOperator) binary_expression;
-    OXC_FLAT_TYPE(NoData) private_in_expression;
-    OXC_FLAT_AST_TYPE(LogicalOperator) logical_expression;
-    OXC_FLAT_TYPE(NoData) conditional_expression;
-    OXC_FLAT_AST_TYPE(AssignmentOperator) assignment_expression;
-    /// Has a rest target.
-    bool array_assignment_target;
-    /// Has a rest target.
-    bool object_assignment_target;
-    OXC_FLAT_TYPE(NoData) assignment_target_rest;
-    OXC_FLAT_TYPE(NoData) assignment_target_with_default;
-    /// Has a default initializer.
-    bool assignment_target_property_identifier;
-    OXC_FLAT_TYPE(NoData) assignment_target_property_property;
-    OXC_FLAT_TYPE(NoData) sequence_expression;
-    /// Spelled `super_` in Rust.
-    OXC_FLAT_TYPE(NoData) super;
-    OXC_FLAT_TYPE(NoData) await_expression;
-    OXC_FLAT_TYPE(NoData) chain_expression;
-    OXC_FLAT_TYPE(NoData) parenthesized_expression;
-    OXC_FLAT_TYPE(NoData) directive;
-    OXC_FLAT_TYPE(NoData) hashbang;
-    OXC_FLAT_TYPE(NoData) block_statement;
-    OXC_FLAT_AST_TYPE(VariableDeclarationKind) variable_declaration;
-    /// Definite assignment assertion (`!`).
-    bool variable_declarator;
-    OXC_FLAT_TYPE(NoData) empty_statement;
-    OXC_FLAT_TYPE(NoData) expression_statement;
-    /// Has an `else` branch.
-    bool if_statement;
-    OXC_FLAT_TYPE(NoData) do_while_statement;
-    OXC_FLAT_TYPE(NoData) while_statement;
-    /// See `flags.has_init`, `flags.has_test` and `flags.has_update`.
-    OXC_FLAT_TYPE(NoData) for_statement;
-    OXC_FLAT_TYPE(NoData) for_in_statement;
-    /// `for await ... of`.
-    bool for_of_statement;
-    /// Has a label.
-    bool continue_statement;
-    /// Has a label.
-    bool break_statement;
-    /// Has a return value.
-    bool return_statement;
-    OXC_FLAT_TYPE(NoData) with_statement;
-    OXC_FLAT_TYPE(NoData) switch_statement;
-    /// Has a test (`case` rather than `default`).
-    bool switch_case;
-    OXC_FLAT_TYPE(NoData) labeled_statement;
-    OXC_FLAT_TYPE(NoData) throw_statement;
-    /// Has a `finally` block.
-    bool try_statement;
-    /// Has a catch binding.
-    bool catch_clause;
-    /// Has a type annotation.
-    bool catch_parameter;
-    OXC_FLAT_TYPE(NoData) debugger_statement;
-    OXC_FLAT_TYPE(NoData) assignment_pattern;
-    /// Has a rest binding.
-    bool object_pattern;
-    /// Shorthand binding.
-    bool binding_property;
-    /// Has a rest binding.
-    bool array_pattern;
-    OXC_FLAT_TYPE(NoData) binding_rest_element;
-    OXC_FLAT_AST_TYPE(FunctionType) function;
-    OXC_FLAT_AST_TYPE(FormalParameterKind) formal_parameters;
-    /// Readonly parameter property.
-    bool formal_parameter;
-    /// Has a type annotation.
-    bool formal_parameter_rest;
-    OXC_FLAT_TYPE(NoData) function_body;
-    /// Marked pure.
-    bool arrow_function_expression;
-    /// Delegating `yield*`.
-    bool yield_expression;
-#ifdef __cplusplus
-    /// Spelled `class_` in C++.
-    OXC_FLAT_AST_TYPE(ClassType) class_;
-#else
-    /// Spelled `class_` in C++.
-    OXC_FLAT_AST_TYPE(ClassType) class;
-#endif
-    OXC_FLAT_TYPE(NoData) class_body;
-    OXC_FLAT_AST_TYPE(MethodDefinitionKind) method_definition;
-    OXC_FLAT_AST_TYPE(PropertyDefinitionType) property_definition;
-    OXC_FLAT_TYPE(NoData) private_identifier;
-    OXC_FLAT_TYPE(NoData) static_block;
-    OXC_FLAT_AST_TYPE(AccessorPropertyType) accessor_property;
-    /// Has an options argument.
-    bool import_expression;
-    OXC_FLAT_AST_TYPE(ImportOrExportKind) import_declaration;
-    OXC_FLAT_AST_TYPE(ImportOrExportKind) import_specifier;
-    OXC_FLAT_TYPE(NoData) import_default_specifier;
-    OXC_FLAT_TYPE(NoData) import_namespace_specifier;
-    OXC_FLAT_AST_TYPE(WithClauseKeyword) with_clause;
-    OXC_FLAT_TYPE(NoData) import_attribute;
-    OXC_FLAT_TYPE(NoData) export_declaration;
-    OXC_FLAT_AST_TYPE(ImportOrExportKind) export_named_declaration;
-    OXC_FLAT_AST_TYPE(ImportOrExportKind) export_from_declaration;
-    OXC_FLAT_TYPE(NoData) export_default_declaration;
-    OXC_FLAT_AST_TYPE(ImportOrExportKind) export_all_declaration;
-    OXC_FLAT_AST_TYPE(ImportOrExportKind) export_specifier;
-    OXC_FLAT_TYPE(NoData) v8_intrinsic_expression;
-    /// Literal value.
-    bool boolean_literal;
-    OXC_FLAT_TYPE(NoData) null_literal;
-    OXC_FLAT_TYPE(NoData) numeric_literal;
-    OXC_FLAT_TYPE(NoData) string_literal;
-    OXC_FLAT_TYPE(NoData) big_int_literal;
-    OXC_FLAT_AST_TYPE(RegExpFlags) reg_exp_literal;
-    /// Self-closing element.
-    bool jsx_element;
-    /// Has type arguments.
-    bool jsx_opening_element;
-    OXC_FLAT_TYPE(NoData) jsx_closing_element;
-    OXC_FLAT_TYPE(NoData) jsx_fragment;
-    OXC_FLAT_TYPE(NoData) jsx_opening_fragment;
-    OXC_FLAT_TYPE(NoData) jsx_closing_fragment;
-    OXC_FLAT_TYPE(NoData) jsx_namespaced_name;
-    OXC_FLAT_TYPE(NoData) jsx_member_expression;
-    OXC_FLAT_TYPE(NoData) jsx_expression_container;
-    OXC_FLAT_TYPE(NoData) jsx_empty_expression;
-    /// Has an explicit value.
-    bool jsx_attribute;
-    OXC_FLAT_TYPE(NoData) jsx_spread_attribute;
-    OXC_FLAT_TYPE(NoData) jsx_identifier;
-    OXC_FLAT_TYPE(NoData) jsx_spread_child;
-    OXC_FLAT_TYPE(NoData) jsx_text;
-    /// Has a type annotation.
-    bool ts_this_parameter;
-    /// `const enum`.
-    bool ts_enum_declaration;
-    OXC_FLAT_TYPE(NoData) ts_enum_body;
-    /// Has an initializer.
-    bool ts_enum_member;
-    OXC_FLAT_TYPE(NoData) ts_type_annotation;
-    OXC_FLAT_TYPE(NoData) ts_literal_type;
-    OXC_FLAT_TYPE(NoData) ts_conditional_type;
-    OXC_FLAT_TYPE(NoData) ts_union_type;
-    OXC_FLAT_TYPE(NoData) ts_intersection_type;
-    OXC_FLAT_TYPE(NoData) ts_parenthesized_type;
-    OXC_FLAT_AST_TYPE(TSTypeOperatorOperator) ts_type_operator;
-    OXC_FLAT_TYPE(NoData) ts_array_type;
-    OXC_FLAT_TYPE(NoData) ts_indexed_access_type;
-    OXC_FLAT_TYPE(NoData) ts_tuple_type;
-    /// Optional tuple element.
-    bool ts_named_tuple_member;
-    OXC_FLAT_TYPE(NoData) ts_optional_type;
-    OXC_FLAT_TYPE(NoData) ts_rest_type;
-    OXC_FLAT_TYPE(NoData) ts_any_keyword;
-    OXC_FLAT_TYPE(NoData) ts_string_keyword;
-    OXC_FLAT_TYPE(NoData) ts_boolean_keyword;
-    OXC_FLAT_TYPE(NoData) ts_number_keyword;
-    OXC_FLAT_TYPE(NoData) ts_never_keyword;
-    OXC_FLAT_TYPE(NoData) ts_intrinsic_keyword;
-    OXC_FLAT_TYPE(NoData) ts_unknown_keyword;
-    OXC_FLAT_TYPE(NoData) ts_null_keyword;
-    OXC_FLAT_TYPE(NoData) ts_undefined_keyword;
-    OXC_FLAT_TYPE(NoData) ts_void_keyword;
-    OXC_FLAT_TYPE(NoData) ts_symbol_keyword;
-    OXC_FLAT_TYPE(NoData) ts_this_type;
-    OXC_FLAT_TYPE(NoData) ts_object_keyword;
-    OXC_FLAT_TYPE(NoData) ts_big_int_keyword;
-    /// Has type arguments.
-    bool ts_type_reference;
-    OXC_FLAT_TYPE(NoData) ts_qualified_name;
-    OXC_FLAT_TYPE(NoData) ts_type_parameter_instantiation;
-    /// `const` type parameter.
-    bool ts_type_parameter;
-    OXC_FLAT_TYPE(NoData) ts_type_parameter_declaration;
-    /// Has type parameters.
-    bool ts_type_alias_declaration;
-    /// Has type arguments.
-    bool ts_class_implements;
-    /// Has type parameters.
-    bool ts_interface_declaration;
-    OXC_FLAT_TYPE(NoData) ts_interface_body;
-    /// Readonly property.
-    bool ts_property_signature;
-    /// Readonly index signature.
-    bool ts_index_signature;
-    /// Has a return type.
-    bool ts_call_signature_declaration;
-    OXC_FLAT_AST_TYPE(TSMethodSignatureKind) ts_method_signature;
-    /// Has a return type.
-    bool ts_construct_signature_declaration;
-    OXC_FLAT_TYPE(NoData) ts_index_signature_name;
-    /// Has type arguments.
-    bool ts_interface_heritage;
-    /// `asserts` predicate.
-    bool ts_type_predicate;
-    /// Has a module body.
-    bool ts_external_module_declaration;
-    OXC_FLAT_AST_TYPE(TSNamespaceDeclarationKind) ts_namespace_declaration;
-    OXC_FLAT_TYPE(NoData) ts_global_declaration;
-    OXC_FLAT_TYPE(NoData) ts_module_block;
-    OXC_FLAT_TYPE(NoData) ts_type_literal;
-    OXC_FLAT_TYPE(NoData) ts_infer_type;
-    /// Has type arguments.
-    bool ts_type_query;
-    /// Has an options argument.
-    bool ts_import_type;
-    OXC_FLAT_TYPE(NoData) ts_import_type_qualified_name;
-    /// Has type parameters.
-    bool ts_function_type;
-    /// Abstract constructor.
-    bool ts_constructor_type;
-    /// Remaps keys with an `as` clause.
-    bool ts_mapped_type;
-    OXC_FLAT_TYPE(NoData) ts_template_literal_type;
-    OXC_FLAT_TYPE(NoData) ts_as_expression;
-    OXC_FLAT_TYPE(NoData) ts_satisfies_expression;
-    OXC_FLAT_TYPE(NoData) ts_type_assertion;
-    OXC_FLAT_AST_TYPE(ImportOrExportKind) ts_import_equals_declaration;
-    OXC_FLAT_TYPE(NoData) ts_external_module_reference;
-    OXC_FLAT_TYPE(NoData) ts_non_null_expression;
-    OXC_FLAT_TYPE(NoData) decorator;
-    OXC_FLAT_TYPE(NoData) ts_export_assignment;
-    OXC_FLAT_TYPE(NoData) ts_namespace_export_declaration;
-    OXC_FLAT_TYPE(NoData) ts_instantiation_expression;
-    /// Postfix `?`.
-    bool js_doc_nullable_type;
-    /// Postfix `!`.
-    bool js_doc_non_nullable_type;
-    OXC_FLAT_TYPE(NoData) js_doc_unknown_type;
-};
-
-/// Bit positions run from least significant (0) to most significant (7).
-#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-struct OXC_FLAT_TYPE(Flags) {
-    /// Bit 7: `for` loop has an update expression.
-    uint8_t has_update : 1;
-    /// Bit 6: `for` loop has a test expression.
-    uint8_t has_test : 1;
-    /// Bit 5: variable declarator or `for` loop has an initializer.
-    uint8_t has_init : 1;
-    /// Bit 4: generator function.
-    uint8_t generator : 1;
-    /// Bit 3: async function or arrow function.
-    uint8_t is_async : 1;
-    /// Bit 2: ambient declaration.
-    uint8_t declare : 1;
-    /// Bit 1: optional call, member, parameter or signature.
-    uint8_t optional : 1;
-    /// Bit 0: prefix update (`++x` rather than `x++`).
-    uint8_t prefix : 1;
-};
-#else
-struct OXC_FLAT_TYPE(Flags) {
-    /// Bit 0: prefix update (`++x` rather than `x++`).
-    uint8_t prefix : 1;
-    /// Bit 1: optional call, member, parameter or signature.
-    uint8_t optional : 1;
-    /// Bit 2: ambient declaration.
-    uint8_t declare : 1;
-    /// Bit 3: async function or arrow function.
-    uint8_t is_async : 1;
-    /// Bit 4: generator function.
-    uint8_t generator : 1;
-    /// Bit 5: variable declarator or `for` loop has an initializer.
-    uint8_t has_init : 1;
-    /// Bit 6: `for` loop has a test expression.
-    uint8_t has_test : 1;
-    /// Bit 7: `for` loop has an update expression.
-    uint8_t has_update : 1;
-};
-#endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(Flags)) == 1, "OXC_FLAT_TYPE(Flags) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(Flags)) == 1, "OXC_FLAT_TYPE(Flags) alignment");
-
-/// One 16-byte node, aligned to 4 bytes. All integers use native byte order.
-///
-/// ```text
-/// byte   0     2     3      4              8       12      16
-///        | tag | data| flags| subtree_size | start | end   |
-/// ```
-///
-/// Children precede their parent in Oxc visitor order. A node at index `i`
-/// ends the contiguous range `[i + 1 - subtree_size, i + 1)`. Its last child
-/// is at `i - 1` if it has children. Subtract that child's subtree size to
-/// reach the preceding sibling, stopping at the start of the parent range.
-struct OXC_FLAT_TYPE(Node) {
-    /// Selects the active member of `data`.
-    OXC_FLAT_TYPE(Tag) tag;
-    /// One byte at offset 2. No separate union discriminant.
-    OXC_FLAT_TYPE(Data) data;
-    /// One byte at offset 3. Bits inapplicable to this tag are zero.
-    OXC_FLAT_TYPE(Flags) flags;
-    /// Number of nodes in this subtree, including this node. A leaf has size 1.
-    uint32_t subtree_size;
-    /// Inclusive byte offset in the original UTF-8 source.
-    uint32_t start;
-    /// Exclusive byte offset. Source text is `source[start..end]`.
-    uint32_t end;
-};
-
-/// An owned array independent of the parse arena. Keep the original source
-/// separately to resolve spans. Release the buffer once with `oxc_flat_free`.
+/// Owned parallel arrays. Release this buffer once with `oxc_flat_free`.
+/// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
+/// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
+/// Direct children are visited backwards from i - 1 by subtracting each
+/// child's size. The order is Oxc visitor order, with structural wrappers
+/// and holes, and the index-signature name and its annotation as siblings.
 struct OXC_FLAT_TYPE(Buffer) {
-    /// Contiguous nodes. The root is the last entry.
-    const OXC_FLAT_TYPE(Node) *ptr;
-    /// Node count, not a byte length.
+    const OXC_FLAT_TYPE(Tag) *tags;
+    const OXC_FLAT_TYPE(Data) *data;
+    /// Inclusive byte offsets into the original UTF-8 source.
+    const uint32_t *starts;
     uintptr_t len;
+    /// Exclusive ends for nodes without inline token lengths.
+    /// Adjacent duplicates in this stream share one entry. For i = 64*q + r,
+    /// use ends[end_bases[q] + popcount(low r+1 bits of end_bits[q]) - 1].
+    const uint32_t *ends;
+    uintptr_t ends_len;
+    /// One entry per 64 nodes, rounded up, including all-inline chunks.
+    const uint32_t *end_bases;
+    const uint64_t *end_bits;
+    const uint8_t *bytes;
+    uintptr_t bytes_len;
+    /// Source order. Owner IDs refer to flat indices, not parser IDs.
+    const OXC_FLAT_AST_TYPE(Comment) *comments;
+    uintptr_t comments_len;
+};
+
+/// Always-leaf tags precede `program`. An interior tag can have zero children.
+/// These discriminants are independent of Oxc's AstType.
+///
+/// To recover an exclusive end, add the following width to starts[i]:
+/// - Before `identifier_name`: data[i].token_len, including recovery spans.
+/// - From `identifier_name` up to but excluding `template_element`: use
+///   data[i].text.offset only if data[i].text.len.in_bytes is false.
+/// For every other node use the compressed end stream described on Buffer.
+enum OXC_FLAT_TYPE(Tag) : uint8_t {
+    OXC_FLAT_TAG(THIS_EXPRESSION) = 0,
+    /// The comma token for a hole in an array expression.
+    OXC_FLAT_TAG(ELISION) = 1,
+    OXC_FLAT_TAG(IMPORT_META) = 2,
+    OXC_FLAT_TAG(NEW_TARGET) = 3,
+    OXC_FLAT_TAG(SUPER) = 4,
+    OXC_FLAT_TAG(EMPTY_STATEMENT) = 5,
+    OXC_FLAT_TAG(DEBUGGER_STATEMENT) = 6,
+    OXC_FLAT_TAG(BOOLEAN_LITERAL) = 7,
+    OXC_FLAT_TAG(NULL_LITERAL) = 8,
+    OXC_FLAT_TAG(JSX_OPENING_FRAGMENT) = 9,
+    OXC_FLAT_TAG(JSX_CLOSING_FRAGMENT) = 10,
+    OXC_FLAT_TAG(JSX_EMPTY_EXPRESSION) = 11,
+    OXC_FLAT_TAG(TS_ANY_KEYWORD) = 12,
+    OXC_FLAT_TAG(TS_STRING_KEYWORD) = 13,
+    OXC_FLAT_TAG(TS_BOOLEAN_KEYWORD) = 14,
+    OXC_FLAT_TAG(TS_NUMBER_KEYWORD) = 15,
+    OXC_FLAT_TAG(TS_NEVER_KEYWORD) = 16,
+    OXC_FLAT_TAG(TS_INTRINSIC_KEYWORD) = 17,
+    OXC_FLAT_TAG(TS_UNKNOWN_KEYWORD) = 18,
+    OXC_FLAT_TAG(TS_NULL_KEYWORD) = 19,
+    OXC_FLAT_TAG(TS_UNDEFINED_KEYWORD) = 20,
+    OXC_FLAT_TAG(TS_VOID_KEYWORD) = 21,
+    OXC_FLAT_TAG(TS_SYMBOL_KEYWORD) = 22,
+    OXC_FLAT_TAG(TS_THIS_TYPE) = 23,
+    OXC_FLAT_TAG(TS_OBJECT_KEYWORD) = 24,
+    OXC_FLAT_TAG(TS_BIG_INT_KEYWORD) = 25,
+    OXC_FLAT_TAG(JS_DOC_UNKNOWN_TYPE) = 26,
+    /// Zero-width absent destructuring slot.
+    OXC_FLAT_TAG(MISSING_ELEMENT) = 27,
+    /// First Text leaf.
+    OXC_FLAT_TAG(IDENTIFIER_NAME) = 28,
+    OXC_FLAT_TAG(IDENTIFIER_REFERENCE) = 29,
+    OXC_FLAT_TAG(BINDING_IDENTIFIER) = 30,
+    OXC_FLAT_TAG(LABEL_IDENTIFIER) = 31,
+    OXC_FLAT_TAG(HASHBANG) = 32,
+    OXC_FLAT_TAG(PRIVATE_IDENTIFIER) = 33,
+    OXC_FLAT_TAG(STRING_LITERAL) = 34,
+    OXC_FLAT_TAG(BIG_INT_LITERAL) = 35,
+    OXC_FLAT_TAG(JSX_IDENTIFIER) = 36,
+    OXC_FLAT_TAG(JSX_TEXT) = 37,
+    /// Original span includes its annotation, which precedes it as a sibling.
+    OXC_FLAT_TAG(TS_INDEX_SIGNATURE_NAME) = 38,
+    /// First leaf that always uses the compressed end stream.
+    OXC_FLAT_TAG(TEMPLATE_ELEMENT) = 39,
+    OXC_FLAT_TAG(NUMERIC_LITERAL) = 40,
+    OXC_FLAT_TAG(REG_EXP_LITERAL) = 41,
+    /// First interior tag.
+    OXC_FLAT_TAG(PROGRAM) = 42,
+    OXC_FLAT_TAG(ARRAY_EXPRESSION) = 43,
+    OXC_FLAT_TAG(OBJECT_EXPRESSION) = 44,
+    OXC_FLAT_TAG(OBJECT_PROPERTY) = 45,
+    OXC_FLAT_TAG(OBJECT_METHOD_PROPERTY) = 46,
+    OXC_FLAT_TAG(TEMPLATE_LITERAL) = 47,
+    OXC_FLAT_TAG(TAGGED_TEMPLATE_EXPRESSION) = 48,
+    OXC_FLAT_TAG(COMPUTED_MEMBER_EXPRESSION) = 49,
+    OXC_FLAT_TAG(STATIC_MEMBER_EXPRESSION) = 50,
+    OXC_FLAT_TAG(PRIVATE_FIELD_EXPRESSION) = 51,
+    OXC_FLAT_TAG(CALL_EXPRESSION) = 52,
+    OXC_FLAT_TAG(NEW_EXPRESSION) = 53,
+    OXC_FLAT_TAG(SPREAD_ELEMENT) = 54,
+    OXC_FLAT_TAG(UPDATE_EXPRESSION) = 55,
+    OXC_FLAT_TAG(UNARY_EXPRESSION) = 56,
+    OXC_FLAT_TAG(BINARY_EXPRESSION) = 57,
+    OXC_FLAT_TAG(PRIVATE_IN_EXPRESSION) = 58,
+    OXC_FLAT_TAG(LOGICAL_EXPRESSION) = 59,
+    OXC_FLAT_TAG(CONDITIONAL_EXPRESSION) = 60,
+    OXC_FLAT_TAG(ASSIGNMENT_EXPRESSION) = 61,
+    OXC_FLAT_TAG(ARRAY_ASSIGNMENT_TARGET) = 62,
+    OXC_FLAT_TAG(OBJECT_ASSIGNMENT_TARGET) = 63,
+    OXC_FLAT_TAG(ASSIGNMENT_TARGET_REST) = 64,
+    OXC_FLAT_TAG(ASSIGNMENT_TARGET_WITH_DEFAULT) = 65,
+    OXC_FLAT_TAG(ASSIGNMENT_TARGET_PROPERTY_IDENTIFIER) = 66,
+    OXC_FLAT_TAG(ASSIGNMENT_TARGET_PROPERTY_PROPERTY) = 67,
+    OXC_FLAT_TAG(SEQUENCE_EXPRESSION) = 68,
+    OXC_FLAT_TAG(AWAIT_EXPRESSION) = 69,
+    OXC_FLAT_TAG(CHAIN_EXPRESSION) = 70,
+    OXC_FLAT_TAG(PARENTHESIZED_EXPRESSION) = 71,
+    /// The last child is a string literal. Its raw inner source is the directive.
+    OXC_FLAT_TAG(DIRECTIVE) = 72,
+    OXC_FLAT_TAG(BLOCK_STATEMENT) = 73,
+    OXC_FLAT_TAG(VARIABLE_DECLARATION) = 74,
+    OXC_FLAT_TAG(VARIABLE_DECLARATOR) = 75,
+    OXC_FLAT_TAG(EXPRESSION_STATEMENT) = 76,
+    OXC_FLAT_TAG(IF_STATEMENT) = 77,
+    OXC_FLAT_TAG(DO_WHILE_STATEMENT) = 78,
+    OXC_FLAT_TAG(WHILE_STATEMENT) = 79,
+    OXC_FLAT_TAG(FOR_STATEMENT) = 80,
+    OXC_FLAT_TAG(FOR_IN_STATEMENT) = 81,
+    OXC_FLAT_TAG(FOR_OF_STATEMENT) = 82,
+    OXC_FLAT_TAG(CONTINUE_STATEMENT) = 83,
+    OXC_FLAT_TAG(BREAK_STATEMENT) = 84,
+    OXC_FLAT_TAG(RETURN_STATEMENT) = 85,
+    OXC_FLAT_TAG(WITH_STATEMENT) = 86,
+    OXC_FLAT_TAG(SWITCH_STATEMENT) = 87,
+    OXC_FLAT_TAG(SWITCH_CASE) = 88,
+    OXC_FLAT_TAG(LABELED_STATEMENT) = 89,
+    OXC_FLAT_TAG(THROW_STATEMENT) = 90,
+    OXC_FLAT_TAG(TRY_STATEMENT) = 91,
+    OXC_FLAT_TAG(CATCH_CLAUSE) = 92,
+    OXC_FLAT_TAG(CATCH_PARAMETER) = 93,
+    OXC_FLAT_TAG(ASSIGNMENT_PATTERN) = 94,
+    OXC_FLAT_TAG(OBJECT_PATTERN) = 95,
+    OXC_FLAT_TAG(BINDING_PROPERTY) = 96,
+    OXC_FLAT_TAG(ARRAY_PATTERN) = 97,
+    OXC_FLAT_TAG(BINDING_REST_ELEMENT) = 98,
+    OXC_FLAT_TAG(FUNCTION) = 99,
+    OXC_FLAT_TAG(FORMAL_PARAMETERS) = 100,
+    OXC_FLAT_TAG(FORMAL_PARAMETER) = 101,
+    OXC_FLAT_TAG(FORMAL_PARAMETER_REST) = 102,
+    OXC_FLAT_TAG(FUNCTION_BODY) = 103,
+    OXC_FLAT_TAG(ARROW_FUNCTION_EXPRESSION) = 104,
+    OXC_FLAT_TAG(YIELD_EXPRESSION) = 105,
+    OXC_FLAT_TAG(CLASS) = 106,
+    OXC_FLAT_TAG(CLASS_BODY) = 107,
+    OXC_FLAT_TAG(METHOD_DEFINITION) = 108,
+    OXC_FLAT_TAG(PROPERTY_DEFINITION) = 109,
+    OXC_FLAT_TAG(STATIC_BLOCK) = 110,
+    OXC_FLAT_TAG(ACCESSOR_PROPERTY) = 111,
+    OXC_FLAT_TAG(IMPORT_EXPRESSION) = 112,
+    OXC_FLAT_TAG(IMPORT_DECLARATION) = 113,
+    OXC_FLAT_TAG(IMPORT_SPECIFIER) = 114,
+    OXC_FLAT_TAG(IMPORT_DEFAULT_SPECIFIER) = 115,
+    OXC_FLAT_TAG(IMPORT_NAMESPACE_SPECIFIER) = 116,
+    OXC_FLAT_TAG(WITH_CLAUSE) = 117,
+    OXC_FLAT_TAG(IMPORT_ATTRIBUTE) = 118,
+    OXC_FLAT_TAG(EXPORT_DECLARATION) = 119,
+    OXC_FLAT_TAG(EXPORT_NAMED_DECLARATION) = 120,
+    OXC_FLAT_TAG(EXPORT_FROM_DECLARATION) = 121,
+    OXC_FLAT_TAG(EXPORT_DEFAULT_DECLARATION) = 122,
+    OXC_FLAT_TAG(EXPORT_ALL_DECLARATION) = 123,
+    OXC_FLAT_TAG(EXPORT_SPECIFIER) = 124,
+    OXC_FLAT_TAG(V8_INTRINSIC_EXPRESSION) = 125,
+    OXC_FLAT_TAG(JSX_ELEMENT) = 126,
+    OXC_FLAT_TAG(JSX_OPENING_ELEMENT) = 127,
+    OXC_FLAT_TAG(JSX_CLOSING_ELEMENT) = 128,
+    OXC_FLAT_TAG(JSX_FRAGMENT) = 129,
+    OXC_FLAT_TAG(JSX_NAMESPACED_NAME) = 130,
+    OXC_FLAT_TAG(JSX_MEMBER_EXPRESSION) = 131,
+    OXC_FLAT_TAG(JSX_EXPRESSION_CONTAINER) = 132,
+    OXC_FLAT_TAG(JSX_ATTRIBUTE) = 133,
+    OXC_FLAT_TAG(JSX_SPREAD_ATTRIBUTE) = 134,
+    OXC_FLAT_TAG(JSX_SPREAD_CHILD) = 135,
+    /// The `this` keyword starts at the node start and is four bytes long.
+    OXC_FLAT_TAG(TS_THIS_PARAMETER) = 136,
+    OXC_FLAT_TAG(TS_ENUM_DECLARATION) = 137,
+    OXC_FLAT_TAG(TS_ENUM_BODY) = 138,
+    OXC_FLAT_TAG(TS_ENUM_MEMBER) = 139,
+    OXC_FLAT_TAG(TS_TYPE_ANNOTATION) = 140,
+    OXC_FLAT_TAG(TS_LITERAL_TYPE) = 141,
+    OXC_FLAT_TAG(TS_CONDITIONAL_TYPE) = 142,
+    OXC_FLAT_TAG(TS_UNION_TYPE) = 143,
+    OXC_FLAT_TAG(TS_INTERSECTION_TYPE) = 144,
+    OXC_FLAT_TAG(TS_PARENTHESIZED_TYPE) = 145,
+    OXC_FLAT_TAG(TS_TYPE_OPERATOR) = 146,
+    OXC_FLAT_TAG(TS_ARRAY_TYPE) = 147,
+    OXC_FLAT_TAG(TS_INDEXED_ACCESS_TYPE) = 148,
+    OXC_FLAT_TAG(TS_TUPLE_TYPE) = 149,
+    OXC_FLAT_TAG(TS_NAMED_TUPLE_MEMBER) = 150,
+    OXC_FLAT_TAG(TS_OPTIONAL_TYPE) = 151,
+    OXC_FLAT_TAG(TS_REST_TYPE) = 152,
+    OXC_FLAT_TAG(TS_TYPE_REFERENCE) = 153,
+    OXC_FLAT_TAG(TS_QUALIFIED_NAME) = 154,
+    OXC_FLAT_TAG(TS_TYPE_PARAMETER_INSTANTIATION) = 155,
+    OXC_FLAT_TAG(TS_TYPE_PARAMETER) = 156,
+    OXC_FLAT_TAG(TS_TYPE_PARAMETER_DECLARATION) = 157,
+    OXC_FLAT_TAG(TS_TYPE_ALIAS_DECLARATION) = 158,
+    OXC_FLAT_TAG(TS_CLASS_IMPLEMENTS) = 159,
+    OXC_FLAT_TAG(TS_INTERFACE_DECLARATION) = 160,
+    OXC_FLAT_TAG(TS_INTERFACE_BODY) = 161,
+    OXC_FLAT_TAG(TS_PROPERTY_SIGNATURE) = 162,
+    OXC_FLAT_TAG(TS_INDEX_SIGNATURE) = 163,
+    OXC_FLAT_TAG(TS_CALL_SIGNATURE_DECLARATION) = 164,
+    OXC_FLAT_TAG(TS_METHOD_SIGNATURE) = 165,
+    OXC_FLAT_TAG(TS_CONSTRUCT_SIGNATURE_DECLARATION) = 166,
+    OXC_FLAT_TAG(TS_INTERFACE_HERITAGE) = 167,
+    OXC_FLAT_TAG(TS_TYPE_PREDICATE) = 168,
+    OXC_FLAT_TAG(TS_EXTERNAL_MODULE_DECLARATION) = 169,
+    OXC_FLAT_TAG(TS_NAMESPACE_DECLARATION) = 170,
+    OXC_FLAT_TAG(TS_GLOBAL_DECLARATION) = 171,
+    OXC_FLAT_TAG(TS_MODULE_BLOCK) = 172,
+    OXC_FLAT_TAG(TS_TYPE_LITERAL) = 173,
+    OXC_FLAT_TAG(TS_INFER_TYPE) = 174,
+    OXC_FLAT_TAG(TS_TYPE_QUERY) = 175,
+    OXC_FLAT_TAG(TS_IMPORT_TYPE) = 176,
+    OXC_FLAT_TAG(TS_IMPORT_TYPE_QUALIFIED_NAME) = 177,
+    OXC_FLAT_TAG(TS_FUNCTION_TYPE) = 178,
+    OXC_FLAT_TAG(TS_CONSTRUCTOR_TYPE) = 179,
+    OXC_FLAT_TAG(TS_MAPPED_TYPE) = 180,
+    OXC_FLAT_TAG(TS_TEMPLATE_LITERAL_TYPE) = 181,
+    OXC_FLAT_TAG(TS_AS_EXPRESSION) = 182,
+    OXC_FLAT_TAG(TS_SATISFIES_EXPRESSION) = 183,
+    OXC_FLAT_TAG(TS_TYPE_ASSERTION) = 184,
+    OXC_FLAT_TAG(TS_IMPORT_EQUALS_DECLARATION) = 185,
+    OXC_FLAT_TAG(TS_EXTERNAL_MODULE_REFERENCE) = 186,
+    OXC_FLAT_TAG(TS_NON_NULL_EXPRESSION) = 187,
+    OXC_FLAT_TAG(DECORATOR) = 188,
+    OXC_FLAT_TAG(TS_EXPORT_ASSIGNMENT) = 189,
+    OXC_FLAT_TAG(TS_NAMESPACE_EXPORT_DECLARATION) = 190,
+    OXC_FLAT_TAG(TS_INSTANTIATION_EXPRESSION) = 191,
+    OXC_FLAT_TAG(JS_DOC_NULLABLE_TYPE) = 192,
+    OXC_FLAT_TAG(JS_DOC_NON_NULLABLE_TYPE) = 193,
+    /// Wraps the expression of a computed property or enum key.
+    OXC_FLAT_TAG(COMPUTED_KEY) = 194,
+    /// Wraps a base expression and optional type arguments.
+    OXC_FLAT_TAG(CLASS_HERITAGE) = 195,
+};
+
+/// Decoded byte length (WTF-8 for JS strings) and storage selector.
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(TextLen) {
+    uint32_t in_bytes : 1;
+    uint32_t len : 31;
+};
+#else
+struct OXC_FLAT_TYPE(TextLen) {
+    uint32_t len : 31;
+    uint32_t in_bytes : 1;
+};
+#endif
+_Static_assert(sizeof(struct OXC_FLAT_TYPE(TextLen)) == 4, "OXC_FLAT_TYPE(TextLen) size");
+_Static_assert(_Alignof(struct OXC_FLAT_TYPE(TextLen)) == 4, "OXC_FLAT_TYPE(TextLen) alignment");
+
+/// When len.in_bytes, read bytes[offset..offset+len.len].
+/// Otherwise offset holds the original token
+/// width and the value starts at starts[i], plus one for quotes or `#`.
+struct OXC_FLAT_TYPE(Text) {
+    uint32_t offset;
+    OXC_FLAT_TYPE(TextLen) len;
+};
+
+/// Original span width in bytes, zero for synthetic recovery nodes.
+struct OXC_FLAT_TYPE(Leaf) {
+    uint32_t len;
+};
+
+struct OXC_FLAT_TYPE(BooleanLiteral) {
+    uint32_t len;
+    bool value;
+};
+
+/// At offset: raw, then cooked if present. Each is prefixed by its byte
+/// length as an unaligned native-endian u32. Invalid escapes have no cooked value.
+struct OXC_FLAT_TYPE(TemplateElement) {
+    uint32_t offset;
+    bool tail;
+    bool has_cooked;
+};
+
+/// Pattern bytes begin at offset. Length is little-endian u24. For lengths
+/// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
+struct OXC_FLAT_TYPE(RegExpLiteral) {
+    uint32_t offset;
+    uint8_t len[3];
+    OXC_FLAT_AST_TYPE(RegExpFlags) flags;
+};
+
+/// Explicit FFI encoding rather than Rust's `Option<FileExtension>` niche.
+struct OXC_FLAT_TYPE(SourceType) {
+    OXC_FLAT_AST_TYPE(Language) language;
+    OXC_FLAT_AST_TYPE(ModuleKind) module_kind;
+    OXC_FLAT_AST_TYPE(LanguageVariant) variant;
+    /// FileExtension discriminant or 255 when no path was supplied.
+    uint8_t extension;
+};
+
+struct OXC_FLAT_TYPE(Program) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(SourceType) source_type;
+};
+
+struct OXC_FLAT_TYPE(Interior) {
+    uint32_t subtree_size;
+};
+
+struct OXC_FLAT_TYPE(Shorthand) {
+    uint32_t subtree_size;
+    bool shorthand;
+};
+
+struct OXC_FLAT_TYPE(ObjectMethodProperty) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(ObjectMethodKind) kind;
+};
+
+struct OXC_FLAT_TYPE(TypeArguments) {
+    uint32_t subtree_size;
+    bool has_type_arguments;
+};
+
+struct OXC_FLAT_TYPE(MemberExpression) {
+    uint32_t subtree_size;
+    bool optional;
+};
+
+struct OXC_FLAT_TYPE(CallExpression) {
+    uint32_t subtree_size;
+    bool pure;
+    bool optional;
+};
+
+struct OXC_FLAT_TYPE(NewExpression) {
+    uint32_t subtree_size;
+    bool pure;
+};
+
+struct OXC_FLAT_TYPE(UpdateExpression) {
+    uint32_t subtree_size;
+#ifdef __cplusplus
+    OXC_FLAT_AST_TYPE(UpdateOperator) operator_;
+#else
+    OXC_FLAT_AST_TYPE(UpdateOperator) operator;
+#endif
+    bool prefix;
+};
+
+struct OXC_FLAT_TYPE(UnaryExpression) {
+    uint32_t subtree_size;
+#ifdef __cplusplus
+    OXC_FLAT_AST_TYPE(UnaryOperator) operator_;
+#else
+    OXC_FLAT_AST_TYPE(UnaryOperator) operator;
+#endif
+};
+
+struct OXC_FLAT_TYPE(BinaryExpression) {
+    uint32_t subtree_size;
+#ifdef __cplusplus
+    OXC_FLAT_AST_TYPE(BinaryOperator) operator_;
+#else
+    OXC_FLAT_AST_TYPE(BinaryOperator) operator;
+#endif
+};
+
+struct OXC_FLAT_TYPE(LogicalExpression) {
+    uint32_t subtree_size;
+#ifdef __cplusplus
+    OXC_FLAT_AST_TYPE(LogicalOperator) operator_;
+#else
+    OXC_FLAT_AST_TYPE(LogicalOperator) operator;
+#endif
+};
+
+struct OXC_FLAT_TYPE(AssignmentExpression) {
+    uint32_t subtree_size;
+#ifdef __cplusplus
+    OXC_FLAT_AST_TYPE(AssignmentOperator) operator_;
+#else
+    OXC_FLAT_AST_TYPE(AssignmentOperator) operator;
+#endif
+};
+
+struct OXC_FLAT_TYPE(Rest) {
+    uint32_t subtree_size;
+    bool has_rest;
+};
+
+struct OXC_FLAT_TYPE(AssignmentTargetPropertyIdentifier) {
+    uint32_t subtree_size;
+    bool has_init;
+};
+
+struct OXC_FLAT_TYPE(VariableDeclaration) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(VariableDeclarationKind) kind;
+    bool declare;
+};
+
+struct OXC_FLAT_TYPE(VariableDeclarator) {
+    uint32_t subtree_size;
+    bool definite;
+    bool has_init;
+};
+
+struct OXC_FLAT_TYPE(IfStatement) {
+    uint32_t subtree_size;
+    bool has_alternate;
+};
+
+struct OXC_FLAT_TYPE(ForStatement) {
+    uint32_t subtree_size;
+    bool has_init;
+    bool has_test;
+    bool has_update;
+};
+
+struct OXC_FLAT_TYPE(ForOfStatement) {
+    uint32_t subtree_size;
+    bool is_await;
+};
+
+struct OXC_FLAT_TYPE(Jump) {
+    uint32_t subtree_size;
+    bool has_label;
+};
+
+struct OXC_FLAT_TYPE(ReturnStatement) {
+    uint32_t subtree_size;
+    bool has_argument;
+};
+
+struct OXC_FLAT_TYPE(SwitchCase) {
+    uint32_t subtree_size;
+    bool has_test;
+};
+
+struct OXC_FLAT_TYPE(TryStatement) {
+    uint32_t subtree_size;
+    bool has_finalizer;
+};
+
+struct OXC_FLAT_TYPE(CatchClause) {
+    uint32_t subtree_size;
+    bool has_param;
+};
+
+struct OXC_FLAT_TYPE(TypeAnnotation) {
+    uint32_t subtree_size;
+    bool has_type_annotation;
+};
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(FunctionFlags) {
+    uint8_t _ffizz_padding_0 : 3;
+    uint8_t pife : 1;
+    uint8_t pure : 1;
+    uint8_t declare : 1;
+    uint8_t generator : 1;
+    uint8_t is_async : 1;
+};
+#else
+struct OXC_FLAT_TYPE(FunctionFlags) {
+    uint8_t is_async : 1;
+    uint8_t generator : 1;
+    uint8_t declare : 1;
+    uint8_t pure : 1;
+    uint8_t pife : 1;
+    uint8_t _ffizz_padding_0 : 3;
+};
+#endif
+_Static_assert(sizeof(struct OXC_FLAT_TYPE(FunctionFlags)) == 1, "OXC_FLAT_TYPE(FunctionFlags) size");
+_Static_assert(_Alignof(struct OXC_FLAT_TYPE(FunctionFlags)) == 1, "OXC_FLAT_TYPE(FunctionFlags) alignment");
+
+struct OXC_FLAT_TYPE(Function) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(FunctionType) kind;
+    OXC_FLAT_TYPE(FunctionFlags) flags;
+};
+
+struct OXC_FLAT_TYPE(FormalParameters) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(FormalParameterKind) kind;
+};
+
+enum OXC_FLAT_TYPE(Accessibility) : uint8_t {
+    OXC_FLAT_TAG(NO_ACCESS) = 0,
+    OXC_FLAT_TAG(PRIVATE) = 1,
+    OXC_FLAT_TAG(PROTECTED) = 2,
+    OXC_FLAT_TAG(PUBLIC) = 3,
+};
+
+struct OXC_FLAT_TYPE(FormalParameter) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(Accessibility) accessibility;
+    bool readonly;
+    bool optional;
+    bool is_override;
+};
+
+struct OXC_FLAT_TYPE(ArrowFunctionExpression) {
+    uint32_t subtree_size;
+    bool pure;
+    bool pife;
+    bool is_async;
+};
+
+struct OXC_FLAT_TYPE(YieldExpression) {
+    uint32_t subtree_size;
+    bool delegate;
+};
+
+struct OXC_FLAT_TYPE(Class) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(ClassType) kind;
+    bool declare;
+    bool is_abstract;
+};
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(MethodFlags) {
+    uint8_t _ffizz_padding_0 : 5;
+    uint8_t optional : 1;
+    uint8_t is_override : 1;
+    uint8_t is_static : 1;
+};
+#else
+struct OXC_FLAT_TYPE(MethodFlags) {
+    uint8_t is_static : 1;
+    uint8_t is_override : 1;
+    uint8_t optional : 1;
+    uint8_t _ffizz_padding_0 : 5;
+};
+#endif
+_Static_assert(sizeof(struct OXC_FLAT_TYPE(MethodFlags)) == 1, "OXC_FLAT_TYPE(MethodFlags) size");
+_Static_assert(_Alignof(struct OXC_FLAT_TYPE(MethodFlags)) == 1, "OXC_FLAT_TYPE(MethodFlags) alignment");
+
+struct OXC_FLAT_TYPE(MethodDefinition) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(MethodDefinitionKind) kind;
+    OXC_FLAT_AST_TYPE(MethodDefinitionType) method_type;
+    OXC_FLAT_TYPE(Accessibility) accessibility;
+    OXC_FLAT_TYPE(MethodFlags) flags;
+};
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(PropertyFlags) {
+    uint8_t _ffizz_padding_0 : 2;
+    uint8_t definite : 1;
+    uint8_t readonly : 1;
+    uint8_t declare : 1;
+    uint8_t optional : 1;
+    uint8_t is_override : 1;
+    uint8_t is_static : 1;
+};
+#else
+struct OXC_FLAT_TYPE(PropertyFlags) {
+    uint8_t is_static : 1;
+    uint8_t is_override : 1;
+    uint8_t optional : 1;
+    uint8_t declare : 1;
+    uint8_t readonly : 1;
+    uint8_t definite : 1;
+    uint8_t _ffizz_padding_0 : 2;
+};
+#endif
+_Static_assert(sizeof(struct OXC_FLAT_TYPE(PropertyFlags)) == 1, "OXC_FLAT_TYPE(PropertyFlags) size");
+_Static_assert(_Alignof(struct OXC_FLAT_TYPE(PropertyFlags)) == 1, "OXC_FLAT_TYPE(PropertyFlags) alignment");
+
+struct OXC_FLAT_TYPE(PropertyDefinition) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(PropertyDefinitionType) kind;
+    OXC_FLAT_TYPE(Accessibility) accessibility;
+    OXC_FLAT_TYPE(PropertyFlags) flags;
+};
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(AccessorFlags) {
+    uint8_t _ffizz_padding_0 : 5;
+    uint8_t definite : 1;
+    uint8_t is_override : 1;
+    uint8_t is_static : 1;
+};
+#else
+struct OXC_FLAT_TYPE(AccessorFlags) {
+    uint8_t is_static : 1;
+    uint8_t is_override : 1;
+    uint8_t definite : 1;
+    uint8_t _ffizz_padding_0 : 5;
+};
+#endif
+_Static_assert(sizeof(struct OXC_FLAT_TYPE(AccessorFlags)) == 1, "OXC_FLAT_TYPE(AccessorFlags) size");
+_Static_assert(_Alignof(struct OXC_FLAT_TYPE(AccessorFlags)) == 1, "OXC_FLAT_TYPE(AccessorFlags) alignment");
+
+struct OXC_FLAT_TYPE(AccessorProperty) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(AccessorPropertyType) kind;
+    OXC_FLAT_TYPE(Accessibility) accessibility;
+    OXC_FLAT_TYPE(AccessorFlags) flags;
+};
+
+enum OXC_FLAT_TYPE(ImportPhase) : uint8_t {
+    OXC_FLAT_TAG(NO_PHASE) = 0,
+    OXC_FLAT_TAG(SOURCE) = 1,
+    OXC_FLAT_TAG(DEFER) = 2,
+};
+
+struct OXC_FLAT_TYPE(ImportExpression) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(ImportPhase) phase;
+    bool has_options;
+};
+
+struct OXC_FLAT_TYPE(ImportDeclaration) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(ImportOrExportKind) kind;
+    OXC_FLAT_TYPE(ImportPhase) phase;
+    /// Distinguishes `import {} from "x"` from `import "x"`.
+    bool empty_specifiers;
+};
+
+struct OXC_FLAT_TYPE(ModuleSpecifier) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(ImportOrExportKind) kind;
+};
+
+struct OXC_FLAT_TYPE(WithClause) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(WithClauseKeyword) keyword;
+};
+
+struct OXC_FLAT_TYPE(JsxElement) {
+    uint32_t subtree_size;
+    bool self_closing;
+};
+
+struct OXC_FLAT_TYPE(JsxAttribute) {
+    uint32_t subtree_size;
+    bool has_value;
+};
+
+struct OXC_FLAT_TYPE(TsEnumDeclaration) {
+    uint32_t subtree_size;
+    bool is_const;
+    bool declare;
+};
+
+struct OXC_FLAT_TYPE(TsEnumMember) {
+    uint32_t subtree_size;
+    bool has_initializer;
+};
+
+struct OXC_FLAT_TYPE(TsTypeOperator) {
+    uint32_t subtree_size;
+#ifdef __cplusplus
+    OXC_FLAT_AST_TYPE(TSTypeOperatorOperator) operator_;
+#else
+    OXC_FLAT_AST_TYPE(TSTypeOperatorOperator) operator;
+#endif
+};
+
+struct OXC_FLAT_TYPE(TsNamedTupleMember) {
+    uint32_t subtree_size;
+    bool optional;
+};
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(TypeParameterFlags) {
+    uint8_t _ffizz_padding_0 : 3;
+    uint8_t has_default : 1;
+    uint8_t has_constraint : 1;
+    uint8_t is_out : 1;
+    uint8_t is_in : 1;
+    uint8_t is_const : 1;
+};
+#else
+struct OXC_FLAT_TYPE(TypeParameterFlags) {
+    uint8_t is_const : 1;
+    uint8_t is_in : 1;
+    uint8_t is_out : 1;
+    uint8_t has_constraint : 1;
+    uint8_t has_default : 1;
+    uint8_t _ffizz_padding_0 : 3;
+};
+#endif
+_Static_assert(sizeof(struct OXC_FLAT_TYPE(TypeParameterFlags)) == 1, "OXC_FLAT_TYPE(TypeParameterFlags) size");
+_Static_assert(_Alignof(struct OXC_FLAT_TYPE(TypeParameterFlags)) == 1, "OXC_FLAT_TYPE(TypeParameterFlags) alignment");
+
+struct OXC_FLAT_TYPE(TsTypeParameter) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(TypeParameterFlags) flags;
+};
+
+struct OXC_FLAT_TYPE(TypeDeclaration) {
+    uint32_t subtree_size;
+    bool has_type_parameters;
+    bool declare;
+};
+
+struct OXC_FLAT_TYPE(TsPropertySignature) {
+    uint32_t subtree_size;
+    bool readonly;
+    bool optional;
+};
+
+struct OXC_FLAT_TYPE(TsIndexSignature) {
+    uint32_t subtree_size;
+    bool readonly;
+    bool is_static;
+};
+
+struct OXC_FLAT_TYPE(Signature) {
+    uint32_t subtree_size;
+    bool has_return_type;
+};
+
+struct OXC_FLAT_TYPE(TsMethodSignature) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(TSMethodSignatureKind) kind;
+    bool optional;
+};
+
+struct OXC_FLAT_TYPE(TsTypePredicate) {
+    uint32_t subtree_size;
+    bool asserts;
+};
+
+struct OXC_FLAT_TYPE(TsExternalModuleDeclaration) {
+    uint32_t subtree_size;
+    bool has_body;
+    bool declare;
+};
+
+struct OXC_FLAT_TYPE(TsNamespaceDeclaration) {
+    uint32_t subtree_size;
+    OXC_FLAT_AST_TYPE(TSNamespaceDeclarationKind) kind;
+    bool declare;
+};
+
+/// The six bytes of `global` start at starts[i] + global_offset.
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(GlobalKeyword) {
+    uint32_t declare : 1;
+    uint32_t global_offset : 31;
+};
+#else
+struct OXC_FLAT_TYPE(GlobalKeyword) {
+    uint32_t global_offset : 31;
+    uint32_t declare : 1;
+};
+#endif
+_Static_assert(sizeof(struct OXC_FLAT_TYPE(GlobalKeyword)) == 4, "OXC_FLAT_TYPE(GlobalKeyword) size");
+_Static_assert(_Alignof(struct OXC_FLAT_TYPE(GlobalKeyword)) == 4, "OXC_FLAT_TYPE(GlobalKeyword) alignment");
+
+struct OXC_FLAT_TYPE(TsGlobalDeclaration) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(GlobalKeyword) keyword;
+};
+
+struct OXC_FLAT_TYPE(TsImportType) {
+    uint32_t subtree_size;
+    bool has_options;
+};
+
+struct OXC_FLAT_TYPE(TsFunctionType) {
+    uint32_t subtree_size;
+    bool has_type_parameters;
+};
+
+struct OXC_FLAT_TYPE(TsConstructorType) {
+    uint32_t subtree_size;
+    bool is_abstract;
+};
+
+enum OXC_FLAT_TYPE(MappedModifier) : uint8_t {
+    OXC_FLAT_TAG(UNMODIFIED) = 0,
+    OXC_FLAT_TAG(PLAIN) = 1,
+    OXC_FLAT_TAG(PLUS) = 2,
+    OXC_FLAT_TAG(MINUS) = 3,
+};
+
+struct OXC_FLAT_TYPE(TsMappedType) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(MappedModifier) readonly;
+    OXC_FLAT_TYPE(MappedModifier) optional;
+    bool has_name_type;
+    bool has_type_annotation;
+};
+
+struct OXC_FLAT_TYPE(JsDocType) {
+    uint32_t subtree_size;
+    bool postfix;
+};
+
+/// Eight bytes per node. The tag selects the identically named member.
+/// Leaves have implicit subtree size 1. For all other tags the first four
+/// bytes are the subtree size, including the node itself. Unused bytes are zero.
+union OXC_FLAT_TYPE(Data) {
+    /// Common prefix of every interior variant. Never read for a leaf.
+    uint32_t subtree_size;
+    /// Common prefix of Leaf and BooleanLiteral.
+    uint32_t token_len;
+    /// Common view of all Text variants.
+    OXC_FLAT_TYPE(Text) text;
+    OXC_FLAT_TYPE(Leaf) this_expression;
+    OXC_FLAT_TYPE(Leaf) elision;
+    OXC_FLAT_TYPE(Leaf) import_meta;
+    OXC_FLAT_TYPE(Leaf) new_target;
+    OXC_FLAT_TYPE(Leaf) super;
+    OXC_FLAT_TYPE(Leaf) empty_statement;
+    OXC_FLAT_TYPE(Leaf) debugger_statement;
+    OXC_FLAT_TYPE(BooleanLiteral) boolean_literal;
+    OXC_FLAT_TYPE(Leaf) null_literal;
+    OXC_FLAT_TYPE(Leaf) jsx_opening_fragment;
+    OXC_FLAT_TYPE(Leaf) jsx_closing_fragment;
+    OXC_FLAT_TYPE(Leaf) jsx_empty_expression;
+    OXC_FLAT_TYPE(Leaf) ts_any_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_string_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_boolean_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_number_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_never_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_intrinsic_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_unknown_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_null_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_undefined_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_void_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_symbol_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_this_type;
+    OXC_FLAT_TYPE(Leaf) ts_object_keyword;
+    OXC_FLAT_TYPE(Leaf) ts_big_int_keyword;
+    OXC_FLAT_TYPE(Leaf) js_doc_unknown_type;
+    OXC_FLAT_TYPE(Leaf) missing_element;
+    OXC_FLAT_TYPE(Text) identifier_name;
+    OXC_FLAT_TYPE(Text) identifier_reference;
+    OXC_FLAT_TYPE(Text) binding_identifier;
+    OXC_FLAT_TYPE(Text) label_identifier;
+    OXC_FLAT_TYPE(Text) hashbang;
+    OXC_FLAT_TYPE(Text) private_identifier;
+    OXC_FLAT_TYPE(Text) string_literal;
+    OXC_FLAT_TYPE(Text) big_int_literal;
+    OXC_FLAT_TYPE(Text) jsx_identifier;
+    OXC_FLAT_TYPE(Text) jsx_text;
+    OXC_FLAT_TYPE(Text) ts_index_signature_name;
+    OXC_FLAT_TYPE(TemplateElement) template_element;
+    double numeric_literal;
+    OXC_FLAT_TYPE(RegExpLiteral) reg_exp_literal;
+    OXC_FLAT_TYPE(Program) program;
+    OXC_FLAT_TYPE(Interior) array_expression;
+    OXC_FLAT_TYPE(Interior) object_expression;
+    OXC_FLAT_TYPE(Shorthand) object_property;
+    OXC_FLAT_TYPE(ObjectMethodProperty) object_method_property;
+    OXC_FLAT_TYPE(Interior) template_literal;
+    OXC_FLAT_TYPE(TypeArguments) tagged_template_expression;
+    OXC_FLAT_TYPE(MemberExpression) computed_member_expression;
+    OXC_FLAT_TYPE(MemberExpression) static_member_expression;
+    OXC_FLAT_TYPE(MemberExpression) private_field_expression;
+    OXC_FLAT_TYPE(CallExpression) call_expression;
+    OXC_FLAT_TYPE(NewExpression) new_expression;
+    OXC_FLAT_TYPE(Interior) spread_element;
+    OXC_FLAT_TYPE(UpdateExpression) update_expression;
+    OXC_FLAT_TYPE(UnaryExpression) unary_expression;
+    OXC_FLAT_TYPE(BinaryExpression) binary_expression;
+    OXC_FLAT_TYPE(Interior) private_in_expression;
+    OXC_FLAT_TYPE(LogicalExpression) logical_expression;
+    OXC_FLAT_TYPE(Interior) conditional_expression;
+    OXC_FLAT_TYPE(AssignmentExpression) assignment_expression;
+    OXC_FLAT_TYPE(Rest) array_assignment_target;
+    OXC_FLAT_TYPE(Rest) object_assignment_target;
+    OXC_FLAT_TYPE(Interior) assignment_target_rest;
+    OXC_FLAT_TYPE(Interior) assignment_target_with_default;
+    OXC_FLAT_TYPE(AssignmentTargetPropertyIdentifier) assignment_target_property_identifier;
+    OXC_FLAT_TYPE(Interior) assignment_target_property_property;
+    OXC_FLAT_TYPE(Interior) sequence_expression;
+    OXC_FLAT_TYPE(Interior) await_expression;
+    OXC_FLAT_TYPE(Interior) chain_expression;
+    OXC_FLAT_TYPE(Interior) parenthesized_expression;
+    OXC_FLAT_TYPE(Interior) directive;
+    OXC_FLAT_TYPE(Interior) block_statement;
+    OXC_FLAT_TYPE(VariableDeclaration) variable_declaration;
+    OXC_FLAT_TYPE(VariableDeclarator) variable_declarator;
+    OXC_FLAT_TYPE(Interior) expression_statement;
+    OXC_FLAT_TYPE(IfStatement) if_statement;
+    OXC_FLAT_TYPE(Interior) do_while_statement;
+    OXC_FLAT_TYPE(Interior) while_statement;
+    OXC_FLAT_TYPE(ForStatement) for_statement;
+    OXC_FLAT_TYPE(Interior) for_in_statement;
+    OXC_FLAT_TYPE(ForOfStatement) for_of_statement;
+    OXC_FLAT_TYPE(Jump) continue_statement;
+    OXC_FLAT_TYPE(Jump) break_statement;
+    OXC_FLAT_TYPE(ReturnStatement) return_statement;
+    OXC_FLAT_TYPE(Interior) with_statement;
+    OXC_FLAT_TYPE(Interior) switch_statement;
+    OXC_FLAT_TYPE(SwitchCase) switch_case;
+    OXC_FLAT_TYPE(Interior) labeled_statement;
+    OXC_FLAT_TYPE(Interior) throw_statement;
+    OXC_FLAT_TYPE(TryStatement) try_statement;
+    OXC_FLAT_TYPE(CatchClause) catch_clause;
+    OXC_FLAT_TYPE(TypeAnnotation) catch_parameter;
+    OXC_FLAT_TYPE(Interior) assignment_pattern;
+    OXC_FLAT_TYPE(Rest) object_pattern;
+    OXC_FLAT_TYPE(Shorthand) binding_property;
+    OXC_FLAT_TYPE(Rest) array_pattern;
+    OXC_FLAT_TYPE(Interior) binding_rest_element;
+    OXC_FLAT_TYPE(Function) function;
+    OXC_FLAT_TYPE(FormalParameters) formal_parameters;
+    OXC_FLAT_TYPE(FormalParameter) formal_parameter;
+    OXC_FLAT_TYPE(TypeAnnotation) formal_parameter_rest;
+    OXC_FLAT_TYPE(Interior) function_body;
+    OXC_FLAT_TYPE(ArrowFunctionExpression) arrow_function_expression;
+    OXC_FLAT_TYPE(YieldExpression) yield_expression;
+#ifdef __cplusplus
+    OXC_FLAT_TYPE(Class) class_;
+#else
+    OXC_FLAT_TYPE(Class) class;
+#endif
+    OXC_FLAT_TYPE(Interior) class_body;
+    OXC_FLAT_TYPE(MethodDefinition) method_definition;
+    OXC_FLAT_TYPE(PropertyDefinition) property_definition;
+    OXC_FLAT_TYPE(Interior) static_block;
+    OXC_FLAT_TYPE(AccessorProperty) accessor_property;
+    OXC_FLAT_TYPE(ImportExpression) import_expression;
+    OXC_FLAT_TYPE(ImportDeclaration) import_declaration;
+    OXC_FLAT_TYPE(ModuleSpecifier) import_specifier;
+    OXC_FLAT_TYPE(Interior) import_default_specifier;
+    OXC_FLAT_TYPE(Interior) import_namespace_specifier;
+    OXC_FLAT_TYPE(WithClause) with_clause;
+    OXC_FLAT_TYPE(Interior) import_attribute;
+    OXC_FLAT_TYPE(Interior) export_declaration;
+    OXC_FLAT_TYPE(ModuleSpecifier) export_named_declaration;
+    OXC_FLAT_TYPE(ModuleSpecifier) export_from_declaration;
+    OXC_FLAT_TYPE(Interior) export_default_declaration;
+    OXC_FLAT_TYPE(ModuleSpecifier) export_all_declaration;
+    OXC_FLAT_TYPE(ModuleSpecifier) export_specifier;
+    OXC_FLAT_TYPE(Interior) v8_intrinsic_expression;
+    OXC_FLAT_TYPE(JsxElement) jsx_element;
+    OXC_FLAT_TYPE(TypeArguments) jsx_opening_element;
+    OXC_FLAT_TYPE(Interior) jsx_closing_element;
+    OXC_FLAT_TYPE(Interior) jsx_fragment;
+    OXC_FLAT_TYPE(Interior) jsx_namespaced_name;
+    OXC_FLAT_TYPE(Interior) jsx_member_expression;
+    OXC_FLAT_TYPE(Interior) jsx_expression_container;
+    OXC_FLAT_TYPE(JsxAttribute) jsx_attribute;
+    OXC_FLAT_TYPE(Interior) jsx_spread_attribute;
+    OXC_FLAT_TYPE(Interior) jsx_spread_child;
+    OXC_FLAT_TYPE(TypeAnnotation) ts_this_parameter;
+    OXC_FLAT_TYPE(TsEnumDeclaration) ts_enum_declaration;
+    OXC_FLAT_TYPE(Interior) ts_enum_body;
+    OXC_FLAT_TYPE(TsEnumMember) ts_enum_member;
+    OXC_FLAT_TYPE(Interior) ts_type_annotation;
+    OXC_FLAT_TYPE(Interior) ts_literal_type;
+    OXC_FLAT_TYPE(Interior) ts_conditional_type;
+    OXC_FLAT_TYPE(Interior) ts_union_type;
+    OXC_FLAT_TYPE(Interior) ts_intersection_type;
+    OXC_FLAT_TYPE(Interior) ts_parenthesized_type;
+    OXC_FLAT_TYPE(TsTypeOperator) ts_type_operator;
+    OXC_FLAT_TYPE(Interior) ts_array_type;
+    OXC_FLAT_TYPE(Interior) ts_indexed_access_type;
+    OXC_FLAT_TYPE(Interior) ts_tuple_type;
+    OXC_FLAT_TYPE(TsNamedTupleMember) ts_named_tuple_member;
+    OXC_FLAT_TYPE(Interior) ts_optional_type;
+    OXC_FLAT_TYPE(Interior) ts_rest_type;
+    OXC_FLAT_TYPE(TypeArguments) ts_type_reference;
+    OXC_FLAT_TYPE(Interior) ts_qualified_name;
+    OXC_FLAT_TYPE(Interior) ts_type_parameter_instantiation;
+    OXC_FLAT_TYPE(TsTypeParameter) ts_type_parameter;
+    OXC_FLAT_TYPE(Interior) ts_type_parameter_declaration;
+    OXC_FLAT_TYPE(TypeDeclaration) ts_type_alias_declaration;
+    OXC_FLAT_TYPE(TypeArguments) ts_class_implements;
+    OXC_FLAT_TYPE(TypeDeclaration) ts_interface_declaration;
+    OXC_FLAT_TYPE(Interior) ts_interface_body;
+    OXC_FLAT_TYPE(TsPropertySignature) ts_property_signature;
+    OXC_FLAT_TYPE(TsIndexSignature) ts_index_signature;
+    OXC_FLAT_TYPE(Signature) ts_call_signature_declaration;
+    OXC_FLAT_TYPE(TsMethodSignature) ts_method_signature;
+    OXC_FLAT_TYPE(Signature) ts_construct_signature_declaration;
+    OXC_FLAT_TYPE(TypeArguments) ts_interface_heritage;
+    OXC_FLAT_TYPE(TsTypePredicate) ts_type_predicate;
+    OXC_FLAT_TYPE(TsExternalModuleDeclaration) ts_external_module_declaration;
+    OXC_FLAT_TYPE(TsNamespaceDeclaration) ts_namespace_declaration;
+    OXC_FLAT_TYPE(TsGlobalDeclaration) ts_global_declaration;
+    OXC_FLAT_TYPE(Interior) ts_module_block;
+    OXC_FLAT_TYPE(Interior) ts_type_literal;
+    OXC_FLAT_TYPE(Interior) ts_infer_type;
+    OXC_FLAT_TYPE(TypeArguments) ts_type_query;
+    OXC_FLAT_TYPE(TsImportType) ts_import_type;
+    OXC_FLAT_TYPE(Interior) ts_import_type_qualified_name;
+    OXC_FLAT_TYPE(TsFunctionType) ts_function_type;
+    OXC_FLAT_TYPE(TsConstructorType) ts_constructor_type;
+    OXC_FLAT_TYPE(TsMappedType) ts_mapped_type;
+    OXC_FLAT_TYPE(Interior) ts_template_literal_type;
+    OXC_FLAT_TYPE(Interior) ts_as_expression;
+    OXC_FLAT_TYPE(Interior) ts_satisfies_expression;
+    OXC_FLAT_TYPE(Interior) ts_type_assertion;
+    OXC_FLAT_TYPE(ModuleSpecifier) ts_import_equals_declaration;
+    OXC_FLAT_TYPE(Interior) ts_external_module_reference;
+    OXC_FLAT_TYPE(Interior) ts_non_null_expression;
+    OXC_FLAT_TYPE(Interior) decorator;
+    OXC_FLAT_TYPE(Interior) ts_export_assignment;
+    OXC_FLAT_TYPE(Interior) ts_namespace_export_declaration;
+    OXC_FLAT_TYPE(Interior) ts_instantiation_expression;
+    OXC_FLAT_TYPE(JsDocType) js_doc_nullable_type;
+    OXC_FLAT_TYPE(JsDocType) js_doc_non_nullable_type;
+    OXC_FLAT_TYPE(Interior) computed_key;
+    OXC_FLAT_TYPE(Interior) class_heritage;
 };
 
 #undef OXC_FLAT_AST_TYPE
@@ -577,9 +1122,9 @@ struct OXC_FLAT_TYPE(Buffer) {
 extern "C" {
 #endif
 
-/* Pass a live, non-null root. The returned postorder buffer owns its nodes
- * independently of the parser arena. Keep the original source for byte spans.
- * Subtree i occupies [i + 1 - ptr[i].subtree_size, i + 1). */
+/* Pass a live, non-null root. The returned buffer owns all arrays
+ * independently of the parser arena. Keep the source for spans and plain text.
+ * See Buffer, Tag and Data for indexing and compressed end offsets. */
 OXC_FLAT_TYPE(Buffer) oxc_flat_from_program(const OxcProgram *program);
 OXC_FLAT_TYPE(Buffer) oxc_flat_from_expression(const OxcExpression *expression);
 void oxc_flat_free(OXC_FLAT_TYPE(Buffer) buffer);

@@ -366,6 +366,7 @@ dependencies = [
  "oxc_ast",
  "oxc_ast_visit",
  "oxc_span",
+ "oxc_syntax",
  "oxc_zig_common",
 ]
 
