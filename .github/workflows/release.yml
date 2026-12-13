@@ -125,9 +125,9 @@ jobs:
       - name: Verify Zig tests & C/C++ headers (64-bit + 32-bit/wasm32)
         run: |
           zig build test
-          zig test src/ast_layout_test.zig --test-no-exec -target wasm32-wasi
-          zig test src/ast_layout_test.zig --test-no-exec -target arm-linux-gnueabihf
-          zig test src/ast_layout_test.zig --test-no-exec -target x86-windows-msvc
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target wasm32-wasi
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target arm-linux-gnueabihf
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target x86-windows-msvc
           printf '#include "include/oxc_parser.h"\n#include "include/oxc_semantic.h"\n' > /tmp/check_oxc.c
           cc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
           cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/check_oxc.c -o /dev/null
@@ -142,7 +142,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/ast.zig src/ast_layout_test.zig include/oxc_parser.h build.zig.zon
+          git add src/lib/oxc/ast.zig src/lib/oxc/ast_layout_test.zig include/oxc_parser.h build.zig.zon
           if ! git diff --cached --quiet; then
             git commit -m "chore: update generated AST, C header, and build.zig.zon for ${{ steps.meta.outputs.tag }}"
             git push origin main

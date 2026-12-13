@@ -138,8 +138,11 @@ void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 zig build rslib            # current target (or pass -Dtarget=...)
 zig build rslib -- --all   # all 11 release targets
 
-# Regenerate src/ast.zig, src/ast_layout_test.zig, and include/oxc_parser.h
+# Regenerate src/lib/oxc/{ast,ast_layout_test}.zig and include/oxc_parser.h
 cargo run --release --manifest-path rslib/Cargo.toml -p gen_zig_ast
+
+# Regenerate the Rust and C bindings from src/lib/flat/types.zig
+zig build flat-types
 
 # Build local rslib automatically and run Zig tests & C11 header layout checks
 zig build test -Dlocal=true

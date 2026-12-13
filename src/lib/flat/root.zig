@@ -1,7 +1,7 @@
 //! Convert an Oxc program or expression into an owned postorder array.
 const std = @import("std");
 const oxc = @import("oxc");
-const types = @import("flat_types.zig");
+const types = @import("types.zig");
 const Buffer = types.Buffer;
 
 pub const Node = types.Node;

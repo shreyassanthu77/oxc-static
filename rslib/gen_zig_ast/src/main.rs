@@ -1246,8 +1246,9 @@ pub fn OptUnionNiche(comptime T: type, comptime union_field: []const u8) type {
         eprintln!("Skipped {} types: {:?}", skipped.len(), skipped);
     }
 
-    let out_path = repo_root.join("src/ast.zig");
-    fs::write(&out_path, out).expect("write src/ast.zig");
+    let oxc_dir = repo_root.join("src/lib/oxc");
+    let out_path = oxc_dir.join("ast.zig");
+    fs::write(&out_path, out).expect("write ast.zig");
 
     // Emit comptime layout assertions to a sibling test file so normal builds stay lazy & fast
     let mut layout_test = String::new();
@@ -1295,8 +1296,8 @@ pub fn OptUnionNiche(comptime T: type, comptime union_field: []const u8) type {
     }
     layout_test.push_str("        }\n    }\n}\n");
 
-    let layout_test_path = repo_root.join("src/ast_layout_test.zig");
-    fs::write(&layout_test_path, layout_test).expect("write src/ast_layout_test.zig");
+    let layout_test_path = oxc_dir.join("ast_layout_test.zig");
+    fs::write(&layout_test_path, layout_test).expect("write ast_layout_test.zig");
 
     let c_header_path = repo_root.join("include/oxc_parser.h");
     fs::create_dir_all(c_header_path.parent().unwrap()).expect("mkdir include");

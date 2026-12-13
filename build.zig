@@ -9,7 +9,7 @@ pub fn build(b: *std.Build) !void {
     const oxc = try Oxc.get(b, target, local_lib);
 
     const oxc_mod = b.addModule("oxc", .{
-        .root_source_file = b.path("src/oxc.zig"),
+        .root_source_file = b.path("src/lib/oxc/root.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = false,
@@ -17,7 +17,7 @@ pub fn build(b: *std.Build) !void {
     oxc_mod.addObjectFile(oxc.parser);
 
     const oxc_semantic_mod = b.addModule("oxc_semantic", .{
-        .root_source_file = b.path("src/semantic.zig"),
+        .root_source_file = b.path("src/lib/oxc/semantic.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = false,
@@ -36,7 +36,6 @@ pub fn build(b: *std.Build) !void {
             .link_libc = false,
             .imports = &.{
                 .{ .name = "oxc", .module = oxc_mod },
-                .{ .name = "oxc_semantic", .module = oxc_semantic_mod },
             },
         }),
     });
@@ -71,7 +70,7 @@ pub fn build(b: *std.Build) !void {
 
     const unit_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
+            .root_source_file = b.path("src/lib/oxc/tests.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = false,
@@ -85,7 +84,7 @@ pub fn build(b: *std.Build) !void {
 
     const layout_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/ast_layout_test.zig"),
+            .root_source_file = b.path("src/lib/oxc/ast_layout_test.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = false,
@@ -115,7 +114,7 @@ pub fn build(b: *std.Build) !void {
 
     if (oxc.flat) |archive| {
         const flat_mod = b.addModule("oxc_flat", .{
-            .root_source_file = b.path("src/flat.zig"),
+            .root_source_file = b.path("src/lib/flat/root.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = false,
@@ -125,7 +124,7 @@ pub fn build(b: *std.Build) !void {
 
         const flat_tests = b.addTest(.{
             .root_module = b.createModule(.{
-                .root_source_file = b.path("src/flat_test.zig"),
+                .root_source_file = b.path("src/lib/flat/tests.zig"),
                 .target = target,
                 .optimize = optimize,
                 .imports = &.{
@@ -142,7 +141,7 @@ pub fn build(b: *std.Build) !void {
     if (b.dep_prefix.len == 0) {
         const ffizz = b.lazyImport(@This(), "ffizz") orelse return;
         const gen = ffizz.init(b);
-        const types = b.path("src/flat_types.zig");
+        const types = b.path("src/lib/flat/types.zig");
         const update = b.addUpdateSourceFiles();
         update.addCopyFileToSource(gen.gen(types, .rust), "rslib/flat/src/types.rs");
         update.addCopyFileToSource(gen.gen(types, .c), "include/oxc_flat.h");
