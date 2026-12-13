@@ -14,3 +14,6 @@ oxc_parser.workspace = true
 oxc_span.workspace = true
 oxc_syntax.workspace = true
 oxc_zig_common = { path = "../common" }
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+libm = "0.2"

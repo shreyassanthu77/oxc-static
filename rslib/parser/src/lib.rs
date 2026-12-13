@@ -9,6 +9,13 @@ use oxc_zig_common::{
 #[global_allocator]
 static ALLOC: ZigGlobalAlloc = ZigGlobalAlloc;
 
+// BigInt formatting calls ceil on ARMv7. Packaging keeps this symbol local to oxc_parser.o.
+#[cfg(target_arch = "arm")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ceil(x: f64) -> f64 {
+    libm::ceil(x)
+}
+
 #[repr(C)]
 pub struct FfiParseOptions {
     pub language: u8,
