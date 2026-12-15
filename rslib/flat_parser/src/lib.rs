@@ -1,6 +1,6 @@
 //! Native flat parser for JavaScript, TypeScript, JSX, and TSX.
 //!
-//! Forked from `oxc_parser` 0.161.0 and adapted to emit directly into the
+//! Forked from `oxc_parser` 0.163.0 and adapted to emit directly into the
 //! postorder flat syntax tree ABI (`crate::types::Buffer`) without building
 //! an intermediate arena AST.
 
@@ -18,6 +18,7 @@ pub mod flat_builder;
 mod list;
 mod modifiers;
 mod module_record;
+mod source;
 mod state;
 mod top_level_await;
 
@@ -49,21 +50,28 @@ use crate::{
     error_handler::FatalError,
     lexer::Lexer,
     module_record::ModuleRecordBuilder,
+    source::ValidSource,
     state::ParserState,
 };
 
 /// Maximum length of source which can be parsed (in bytes).
 /// ~4 GiB on 64-bit systems, ~2 GiB on 32-bit systems.
-const MAX_LEN: usize = if size_of::<usize>() >= 8 {
-    u32::MAX as usize - 256
-} else {
-    isize::MAX as usize
+//
+// Length is constrained by 2 factors:
+// 1. `Span`'s `start` and `end` are `u32`s, which limits length to `u32::MAX` bytes.
+// 2. Rust's allocator APIs limit allocations to `isize::MAX`.
+//
+// The limit is 256 bytes below Rust's limit so that `padded` length can still fit in a `u32`,
+// and so that counts of tokens, comments and errors cannot overflow.
+const PADDING_HEADROOM: usize = 256;
+const MAX_LEN: usize = cfg_select! {
+    target_pointer_width = "64" => u32::MAX as usize - PADDING_HEADROOM,
+    _ => isize::MAX as usize - PADDING_HEADROOM,
 };
 
-const MAX_LEN_ERROR: &str = if size_of::<usize>() >= 8 {
-    "Source length exceeds 4 GiB limit"
-} else {
-    "Source length exceeds 2 GiB limit"
+static MAX_LEN_ERROR: &str = cfg_select! {
+    target_pointer_width = "64" => "Source length exceeds 4 GiB limit",
+    _ => "Source length exceeds 2 GiB limit",
 };
 
 /// Return value of [`Parser::parse`].
@@ -184,50 +192,35 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
     /// Main entry point: parse a program directly into a flat [`Buffer`].
     pub fn parse(self) -> FlatParserReturn {
         let Self { allocator, source_text, source_type, options, config } = self;
-
         let config_any: &dyn Any = &config;
+        let Ok(source) = ValidSource::from_str(source_text, source_type, allocator) else {
+            return invalid_flat_parser_return(diagnostics::overlong_source(), source_type);
+        };
+
         if config_any.is::<NoTokensParserConfig>() {
             #[inline(never)]
-            fn parse(
-                allocator: &Allocator,
-                source_text: &str,
-                source_type: SourceType,
-                options: ParseOptions,
-            ) -> FlatParserReturn {
-                ParserImpl::parse(
-                    allocator,
-                    source_text,
-                    source_type,
-                    options,
-                    NoTokensParserConfig,
-                )
+            fn parse(source: ValidSource<'_>, options: ParseOptions) -> FlatParserReturn {
+                ParserImpl::parse(source, options, NoTokensParserConfig)
             }
-            parse(allocator, source_text, source_type, options)
+            parse(source, options)
         } else if config_any.is::<TokensParserConfig>() {
             #[inline(never)]
-            fn parse(
-                allocator: &Allocator,
-                source_text: &str,
-                source_type: SourceType,
-                options: ParseOptions,
-            ) -> FlatParserReturn {
-                ParserImpl::parse(allocator, source_text, source_type, options, TokensParserConfig)
+            fn parse(source: ValidSource<'_>, options: ParseOptions) -> FlatParserReturn {
+                ParserImpl::parse(source, options, TokensParserConfig)
             }
-            parse(allocator, source_text, source_type, options)
+            parse(source, options)
         } else if let Some(&config) = config_any.downcast_ref::<RuntimeParserConfig>() {
             #[inline(never)]
             fn parse(
-                allocator: &Allocator,
-                source_text: &str,
-                source_type: SourceType,
+                source: ValidSource<'_>,
                 options: ParseOptions,
                 config: RuntimeParserConfig,
             ) -> FlatParserReturn {
-                ParserImpl::parse(allocator, source_text, source_type, options, config)
+                ParserImpl::parse(source, options, config)
             }
-            parse(allocator, source_text, source_type, options, config)
+            parse(source, options, config)
         } else {
-            ParserImpl::parse(allocator, source_text, source_type, options, config)
+            ParserImpl::parse(source, options, config)
         }
     }
 
@@ -237,57 +230,61 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
     /// If the source code being parsed has syntax errors.
     pub fn parse_expression(self) -> Result<Buffer, Diagnostics> {
         let Self { allocator, source_text, source_type, options, config } = self;
-
+        let source = ValidSource::from_str(source_text, source_type, allocator)
+            .map_err(ParserDiagnostic::into_diagnostic)?;
         let config_any: &dyn Any = &config;
+
         if config_any.is::<NoTokensParserConfig>() {
             #[inline(never)]
-            fn parse(
-                allocator: &Allocator,
-                source_text: &str,
-                source_type: SourceType,
-                options: ParseOptions,
-            ) -> Result<Buffer, Diagnostics> {
-                ParserImpl::parse_expression(
-                    allocator,
-                    source_text,
-                    source_type,
-                    options,
-                    NoTokensParserConfig,
-                )
+            fn parse(source: ValidSource<'_>, options: ParseOptions) -> Result<Buffer, Diagnostics> {
+                ParserImpl::parse_expression(source, options, NoTokensParserConfig)
             }
-            parse(allocator, source_text, source_type, options)
+            parse(source, options)
         } else if config_any.is::<TokensParserConfig>() {
             #[inline(never)]
-            fn parse(
-                allocator: &Allocator,
-                source_text: &str,
-                source_type: SourceType,
-                options: ParseOptions,
-            ) -> Result<Buffer, Diagnostics> {
-                ParserImpl::parse_expression(
-                    allocator,
-                    source_text,
-                    source_type,
-                    options,
-                    TokensParserConfig,
-                )
+            fn parse(source: ValidSource<'_>, options: ParseOptions) -> Result<Buffer, Diagnostics> {
+                ParserImpl::parse_expression(source, options, TokensParserConfig)
             }
-            parse(allocator, source_text, source_type, options)
+            parse(source, options)
         } else if let Some(&config) = config_any.downcast_ref::<RuntimeParserConfig>() {
             #[inline(never)]
             fn parse(
-                allocator: &Allocator,
-                source_text: &str,
-                source_type: SourceType,
+                source: ValidSource<'_>,
                 options: ParseOptions,
                 config: RuntimeParserConfig,
             ) -> Result<Buffer, Diagnostics> {
-                ParserImpl::parse_expression(allocator, source_text, source_type, options, config)
+                ParserImpl::parse_expression(source, options, config)
             }
-            parse(allocator, source_text, source_type, options, config)
+            parse(source, options, config)
         } else {
-            ParserImpl::parse_expression(allocator, source_text, source_type, options, config)
+            ParserImpl::parse_expression(source, options, config)
         }
+    }
+}
+
+/// Create the return value for a source which failed validation (see [`ValidSource`]).
+#[cold]
+#[inline(never)]
+fn invalid_flat_parser_return(
+    error: ParserDiagnostic<'_>,
+    source_type: SourceType,
+) -> FlatParserReturn {
+    let source_type =
+        if source_type.is_unambiguous() { source_type.with_script(true) } else { source_type };
+    let mut flat = FlatBuilder::new(&[]);
+    let mark = flat.mark();
+    let mut data = ZERO;
+    data.program.source_type = flat_builder::encode_source_type(source_type);
+    let _ = flat
+        .close(mark, Tag::Program, Span::new(0, 0), data)
+        .expect("empty program fits in flat buffer");
+    FlatParserReturn {
+        buffer: flat.finish(&[]),
+        errors: error.into_diagnostic().into(),
+        irregular_whitespaces: Box::default(),
+        panicked: true,
+        is_flow_language: false,
+        source_type,
     }
 }
 
@@ -338,26 +335,27 @@ pub(crate) struct ParserImpl<'a, C: ParserConfig> {
 }
 
 impl<'a, C: ParserConfig> ParserImpl<'a, C> {
+    /// Create a new [`ParserImpl`].
+    ///
+    /// `brand_origin` is for the `LexerSource` in the `ParserImpl`'s [`Lexer`] (see [`brands`]).
+    ///
+    /// [`brands`]: oxc_data_structures::brands
     #[inline]
     #[expect(clippy::needless_pass_by_value)]
     fn new(
-        allocator: &'a Allocator,
-        source_text: &'a str,
-        source_type: SourceType,
+        source: ValidSource<'a>,
         options: ParseOptions,
         config: C,
         brand_origin: BrandOrigin<'a>,
     ) -> Self {
+        let allocator = source.allocator();
+        let source_text = source.source_text();
+        let source_type = source.source_type();
+
         Self {
             allocator,
             options,
-            lexer: Lexer::new(
-                allocator,
-                source_text,
-                source_type,
-                config.lexer_config(),
-                brand_origin,
-            ),
+            lexer: Lexer::new(&source, config.lexer_config(), brand_origin),
             source_type,
             source_text,
             errors: vec![],
@@ -373,82 +371,81 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         }
     }
 
-    fn parse(
-        allocator: &'a Allocator,
-        source_text: &'a str,
-        source_type: SourceType,
-        options: ParseOptions,
-        config: C,
-    ) -> FlatParserReturn {
+    /// Main entry point.
+    ///
+    /// Returns an empty `Program` on unrecoverable error.
+    /// Recoverable errors are stored inside `errors`.
+    fn parse(source: ValidSource<'a>, options: ParseOptions, config: C) -> FlatParserReturn {
         BrandOrigin::scope_within(|brand_origin, brand_scope: BrandScope<'_, 'a>| {
-            let parser =
-                ParserImpl::new(allocator, source_text, source_type, options, config, brand_origin);
-            let ret = parser.parse_impl();
+            let ret = ParserImpl::parse_impl(source, options, config, brand_origin);
             brand_scope.extend_lifetime::<FlatParserReturn>(ret)
         })
     }
 
-    #[inline]
-    fn parse_impl(mut self) -> FlatParserReturn {
-        let mut program_node = self.parse_program();
+    /// Parse `source` as a program.
+    fn parse_impl(
+        source: ValidSource<'a>,
+        options: ParseOptions,
+        config: C,
+        brand_origin: BrandOrigin<'a>,
+    ) -> FlatParserReturn {
+        let mut parser = Self::new(source, options, config, brand_origin);
+
+        let mut program_node = parser.parse_program();
         let mut has_fatal_error = false;
 
-        if let Some(fatal_error) = self.fatal_error.take() {
+        if let Some(fatal_error) = parser.fatal_error.take() {
             has_fatal_error = true;
-            self.errors.truncate(fatal_error.errors_len);
-            if !self.lexer.errors.is_empty() && self.cur_kind().is_eof() {
+            parser.errors.truncate(fatal_error.errors_len);
+            if !parser.lexer.errors.is_empty() && parser.cur_kind().is_eof() {
                 // Noop
             } else {
-                self.error(fatal_error.error);
+                parser.error(fatal_error.error);
             }
 
             // Reset flat buffer to an empty Program node on fatal error.
-            self.flat = FlatBuilder::new(self.source_text.as_bytes());
-            let mark = self.flat.mark();
+            parser.flat = FlatBuilder::new(parser.source_text.as_bytes());
+            let mark = parser.flat.mark();
             let span = Span::new(0, 0);
             let mut data = ZERO;
-            data.program.source_type = flat_builder::encode_source_type(self.source_type);
-            program_node = self
+            data.program.source_type = flat_builder::encode_source_type(parser.source_type);
+            program_node = parser
                 .flat
                 .close(mark, Tag::Program, span, data)
                 .expect("empty program fits in flat buffer");
         }
 
-        self.check_unfinished_errors();
-
-        if let Some(overlong_error) = self.overlong_error() {
-            has_fatal_error = true;
-            self.lexer.errors.clear();
-            self.errors.clear();
-            self.error(overlong_error);
-        }
+        parser.check_unfinished_errors();
 
         let mut is_flow_language = false;
         let mut errors = Diagnostics::new();
         // Only check for `@flow` if the file failed to parse.
-        if (!self.lexer.errors.is_empty() || !self.errors.is_empty())
-            && let Some(error) = self.flow_error()
+        if (!parser.lexer.errors.is_empty() || !parser.errors.is_empty())
+            && let Some(error) = parser.flow_error()
         {
             is_flow_language = true;
             errors.push(error.into_diagnostic());
         }
-        let (module_record, mut module_record_errors) = self.module_record_builder.build();
+        let (module_record, mut module_record_errors) = parser.module_record_builder.build();
         if errors.len() != 1 {
-            errors
-                .reserve(self.lexer.errors.len() + self.errors.len() + module_record_errors.len());
-            errors.extend(self.lexer.errors.drain(..).map(ParserDiagnostic::into_diagnostic));
-            errors.extend(self.errors.drain(..).map(ParserDiagnostic::into_diagnostic));
+            errors.reserve(
+                parser.lexer.errors.len() + parser.errors.len() + module_record_errors.len(),
+            );
+            errors.extend(parser.lexer.errors.drain(..).map(ParserDiagnostic::into_diagnostic));
+            errors.extend(parser.errors.drain(..).map(ParserDiagnostic::into_diagnostic));
             errors.append(&mut module_record_errors);
         }
         let irregular_whitespaces =
-            std::mem::take(&mut self.lexer.trivia_builder.irregular_whitespaces).into_boxed_slice();
+            std::mem::take(&mut parser.lexer.trivia_builder.irregular_whitespaces)
+                .into_boxed_slice();
 
-        let mut resolved_source_type = self.source_type;
+        let mut resolved_source_type = parser.source_type;
         if resolved_source_type.is_unambiguous() {
             if module_record.has_module_syntax {
                 resolved_source_type = resolved_source_type.with_module(true);
                 errors.extend(
-                    self.lexer
+                    parser
+                        .lexer
                         .deferred_module_errors
                         .drain(..)
                         .map(ParserDiagnostic::into_diagnostic),
@@ -456,15 +453,18 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             } else {
                 resolved_source_type = resolved_source_type.with_script(true);
                 errors.extend(
-                    self.deferred_script_errors.into_iter().map(ParserDiagnostic::into_diagnostic),
+                    parser
+                        .deferred_script_errors
+                        .into_iter()
+                        .map(ParserDiagnostic::into_diagnostic),
                 );
             }
-            let mut data = self.flat.data(program_node);
+            let mut data = parser.flat.data(program_node);
             data.program.source_type = flat_builder::encode_source_type(resolved_source_type);
-            self.flat.patch_data(program_node, data);
+            parser.flat.patch_data(program_node, data);
         }
 
-        let buffer = self.flat.finish(&self.lexer.trivia_builder.comments);
+        let buffer = parser.flat.finish(&parser.lexer.trivia_builder.comments);
 
         FlatParserReturn {
             buffer,
@@ -477,9 +477,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
     }
 
     fn parse_expression(
-        allocator: &'a Allocator,
-        source_text: &'a str,
-        source_type: SourceType,
+        source: ValidSource<'a>,
         options: ParseOptions,
         config: C,
     ) -> Result<Buffer, Diagnostics> {
@@ -492,35 +490,41 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         }
 
         BrandOrigin::scope_within(|brand_origin, brand_scope: BrandScope<'_, 'a>| {
-            let parser =
-                ParserImpl::new(allocator, source_text, source_type, options, config, brand_origin);
-            let ret = parser.parse_expression_impl();
+            let ret = ParserImpl::parse_expression_impl(source, options, config, brand_origin);
             brand_scope.extend_lifetime::<ExpressionParserReturn>(ExpressionParserReturn(ret)).0
         })
     }
 
-    fn parse_expression_impl(mut self) -> Result<Buffer, Diagnostics> {
-        self.token = self.lexer.first_token_without_hashbang();
-        let _expr = self.parse_expr();
-        if !self.at(Kind::Eof) {
-            self.set_unexpected();
+    /// Parse `source` as a single expression.
+    fn parse_expression_impl(
+        source: ValidSource<'a>,
+        options: ParseOptions,
+        config: C,
+        brand_origin: BrandOrigin<'a>,
+    ) -> Result<Buffer, Diagnostics> {
+        let mut parser = Self::new(source, options, config, brand_origin);
+
+        // Initialize by moving onto the first token
+        parser.token = parser.lexer.first_token_without_hashbang();
+        let _expr = parser.parse_expr();
+        if !parser.at(Kind::Eof) {
+            parser.set_unexpected();
         }
-        if let Some(FatalError { error, .. }) = self.fatal_error.take() {
-            let error = self.overlong_error().unwrap_or(error);
+        if let Some(FatalError { error, .. }) = parser.fatal_error.take() {
             return Err(error.into_diagnostic().into());
         }
-        self.check_unfinished_errors();
-        let errors = self
+        parser.check_unfinished_errors();
+        let errors = parser
             .lexer
             .errors
             .into_iter()
-            .chain(self.errors)
+            .chain(parser.errors)
             .map(ParserDiagnostic::into_diagnostic)
             .collect::<Diagnostics>();
         if !errors.is_empty() {
             return Err(errors);
         }
-        Ok(self.flat.finish(&[]))
+        Ok(parser.flat.finish(&[]))
     }
 
     #[expect(clippy::cast_possible_truncation)]
@@ -569,14 +573,6 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         for cover in self.state.cover_initialized_name.values() {
             self.errors.push(diagnostics::cover_initialized_name(cover.span));
         }
-    }
-
-    #[cold]
-    fn overlong_error(&self) -> Option<ParserDiagnostic<'a>> {
-        if self.source_text.len() > MAX_LEN {
-            return Some(diagnostics::overlong_source());
-        }
-        None
     }
 }
 

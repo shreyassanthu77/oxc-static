@@ -109,6 +109,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.state.encountered_await_identifier = false;
     }
 
+    /// Parse with `await` as a keyword or not from now on.
+    pub(crate) fn set_await_context(&mut self, has_await: bool) {
+        self.ctx = self.ctx.and_await(has_await);
+        // Discard what lookahead found in the other context
+        self.state.not_parenthesized_arrow.clear();
+        self.state.type_argument_lookahead = None;
+    }
+
     fn parse_remaining_top_level_statements(&mut self, reported_ambient_statement: &mut bool) {
         while !self.has_fatal_error() {
             let stmt = self.parse_statement_list_item(StatementContext::Program);

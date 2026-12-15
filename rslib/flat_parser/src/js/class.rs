@@ -93,22 +93,23 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
         }
 
-        let id = if self.cur_kind().is_binding_identifier()
-            && !(self.at(Kind::Implements)
+        let cur_kind = self.cur_kind();
+        let id = if cur_kind == Kind::Ident {
+            Some(self.parse_plain_binding_identifier())
+        } else if cur_kind.is_binding_identifier()
+            && !(cur_kind == Kind::Implements
                 && self.lexer.peek_token().kind().is_identifier_or_keyword())
         {
-            Some(self.parse_known_binding_identifier())
+            let id = self.parse_known_binding_identifier();
+            // A class name may not be a reserved type name, but only in TypeScript
+            // (`class string {}` is valid JavaScript).
+            if self.is_ts {
+                self.check_reserved_type_name(cur_kind, self.flat.span(id), "Class");
+            }
+            Some(id)
         } else {
             None
         };
-        // A class name may not be a reserved type name, but only in TypeScript
-        // (`class string {}` is valid JavaScript).
-        if self.is_ts
-            && let Some(id) = id
-        {
-            self.check_reserved_type_name(id, "Class");
-        }
-
         let _type_parameters =
             if self.is_ts { self.parse_ts_type_parameters_with_variance() } else { None };
         let (_extends, _implements) = self.parse_heritage_clause(Self::parse_class_extends_clause);
@@ -254,16 +255,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     fn parse_class_body(&mut self) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
-        let _count = self.parse_normal_list_breakable(Kind::LCurly, Kind::RCurly, |p| {
-            // Skip empty class element `;`
-            if p.eat(Kind::Semicolon) {
-                while p.eat(Kind::Semicolon) {}
-                if p.at(Kind::RCurly) {
-                    return false;
+        self.context_remove(Context::Decorator, |p| {
+            p.parse_normal_list_breakable(Kind::LCurly, Kind::RCurly, |p| {
+                // Skip empty class element `;`
+                if p.eat(Kind::Semicolon) {
+                    while p.eat(Kind::Semicolon) {}
+                    if p.at(Kind::RCurly) {
+                        return false;
+                    }
                 }
-            }
-            p.parse_class_element();
-            true
+                p.parse_class_element();
+                true
+            });
         });
         self.flat.close(mark, Tag::ClassBody, self.end_span(start), ZERO).expect("flat buffer")
     }
@@ -609,15 +612,20 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             ModifierKinds::all_except([
                 ModifierKind::Async,
                 ModifierKind::Declare,
+                ModifierKind::Readonly,
                 ModifierKind::Accessor,
             ]),
             false,
-            |modifier, allowed| {
-                if modifier.kind == ModifierKind::Accessor {
-                    diagnostics::accessor_only_on_property_declaration(modifier, allowed)
-                } else {
-                    diagnostics::modifier_cannot_be_used_here(modifier, allowed)
+            |modifier, allowed| match modifier.kind {
+                ModifierKind::Readonly => {
+                    diagnostics::modifier_only_on_property_declaration_or_index_signature(
+                        modifier, allowed,
+                    )
                 }
+                ModifierKind::Accessor => {
+                    diagnostics::accessor_only_on_property_declaration(modifier, allowed)
+                }
+                _ => diagnostics::modifier_cannot_be_used_here(modifier, allowed),
             },
         );
         method_definition
@@ -857,7 +865,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if cur_token.kind() == Kind::Semicolon {
             self.bump_any();
         } else if !self.can_insert_semicolon() {
-            let error = diagnostics::expect_token(";", cur_token.kind().to_str(), cur_token.span());
+            let error = diagnostics::expect_token(Kind::Semicolon, cur_token.kind(), cur_token.span());
             return self.fatal_node(error);
         }
 

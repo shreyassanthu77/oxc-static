@@ -308,11 +308,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         // - Names without hyphens (hyphenated names like `<my-element>` are custom elements)
         // https://babeljs.io/repl#?code_lz=DwMQ9mAED0B8DcAoYAzCMHIPpqnJwAJLhkkA&presets=react
         //
-        // In case of a fatal error in `parse_jsx_identifier`, `name` is an empty string,
-        // so `!contains_dash` check must be first to avoid a panic in `name.as_bytes()[0]`.
-        //
-        // The identifier has already been validated by `parse_jsx_identifier`,
-        // so for ASCII characters we know it can only be `a-z`, `A-Z`, `_` or `$`.
+        // The identifier has already been validated by `bump_jsx_identifier`,
+        // so it is non-empty and for ASCII characters we know it can only be `a-z`, `A-Z`, `_` or `$`.
         // The 3-arm match below compiles down to a single `cmp` instruction.
         // https://godbolt.org/z/jq3Gd7YrP
         let is_reference = !contains_dash
@@ -494,7 +491,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 .expect("flat buffer fits");
         } else {
             let expr_start = self.cur_start();
-            let expr = self.parse_expr();
+            let expr = self.context_add(Context::In, Self::parse_expr);
             // JSX expressions may not use an unparenthesized comma operator.
             if self.flat.tag(expr) == Tag::SequenceExpression && self.flat.start(expr) == expr_start
             {
@@ -518,7 +515,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     ///   { ... `AssignmentExpression` }
     fn parse_jsx_spread_child(&mut self, start: u32) -> Node {
         let mark = self.flat.mark();
-        let _expr = self.parse_expr();
+        let _expr = self.context_add(Context::In, Self::parse_expr);
         self.expect_jsx_child(Kind::RCurly);
         self.flat
             .close(mark, Tag::JsxSpreadChild, self.end_span(start), ZERO)
@@ -574,8 +571,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let start = self.cur_start();
         self.bump_any(); // bump `{`
         self.expect(Kind::Dot3);
-        let _argument =
-            self.context_remove(Context::Decorator, Self::parse_assignment_expression_or_higher);
+        let _argument = self.context(
+            Context::In,
+            Context::Decorator,
+            Self::parse_assignment_expression_or_higher,
+        );
         self.expect(Kind::RCurly);
         self.flat
             .close(mark, Tag::JsxSpreadAttribute, self.end_span(start), ZERO)
@@ -651,10 +651,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     #[inline(always)] // A piece of `parse_jsx_identifier`, not a call from it.
     fn bump_jsx_identifier(&mut self) -> (Span, &'a str, bool) {
         debug_assert!(self.at(Kind::Ident) || self.cur_kind().is_any_keyword());
+        // Re-lexing a dashed name replaces the token, so read its escaped flag first
+        let escaped = self.cur_token().escaped();
         // Currently at a valid normal Ident or Keyword, keep on lexing for `-` in `<component-name />`
         let contains_dash = self.continue_lex_jsx_identifier();
         let span = self.cur_token().span();
         let name = self.cur_src();
+        // `bump_any` reports an escaped keyword
+        if escaped && !self.cur_kind().is_any_keyword() {
+            self.error(diagnostics::escaped_jsx_identifier(span));
+        }
         self.bump_any();
         (span, name, contains_dash)
     }
@@ -663,7 +669,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let span = self.cur_token().span();
         // `JSXText` has no escapes, so its value is its source text.
         let raw = self.cur_src();
-        self.bump_any();
+        self.advance(Kind::JSXText);
         self.flat.push_text(Tag::JsxText, span, raw, 0).expect("flat buffer fits")
     }
 

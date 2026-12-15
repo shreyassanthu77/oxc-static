@@ -89,7 +89,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let cover_depth = std::mem::replace(&mut self.state.cover_depth, 0);
 
         // Add Return context, remove TopLevel context
-        self.context(Context::Return, Context::TopLevel, |p| {
+        self.context(Context::Return, Context::TopLevel | Context::Decorator, |p| {
             p.parse_directives_and_statements(/* in_ts_namespace_body */ false);
         });
 
@@ -188,9 +188,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 let comma_span = self.cur_token().span();
                 if kind != Kind::Comma {
                     let error = diagnostics::expect_closing_or_separator(
-                        Kind::RParen.to_str(),
-                        Kind::Comma.to_str(),
-                        kind.to_str(),
+                        Kind::RParen,
+                        Kind::Comma,
+                        kind,
                         comma_span,
                         opening_span,
                     );
@@ -450,13 +450,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         } else {
             None
         };
-        self.ctx = self
-            .ctx
-            .and_in(ctx.has_in())
-            .and_await(ctx.has_await())
-            .and_yield(ctx.has_yield())
-            .and_new_target(ctx.has_new_target())
-            .and_top_level(ctx.has_top_level());
+        self.ctx = ctx;
         if (!self.is_ts || matches!(func_kind, FunctionKind::ObjectMethod)) && body.is_none() {
             let span = self.end_span(start);
             self.set_fatal_error(diagnostics::expect_function_body(span));
@@ -662,7 +656,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     | Kind::Comma
             );
             if !not_assignment_expr || delegate {
-                self.ctx = self.ctx.union_yield_if(true);
+                self.ctx = self.ctx.and_yield(true);
                 let _argument = self.parse_assignment_expression_or_higher();
                 self.ctx = self.ctx.and_yield(has_yield);
             }

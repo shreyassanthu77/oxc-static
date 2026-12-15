@@ -107,7 +107,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             self.bump_any();
             self.error(diagnostics::a_rest_parameter_cannot_be_optional(span));
         }
-        // In binding patterns, type annotation syntax is invalid (looks like property name)
+        // In binding patterns, type annotation syntax is invalid (looks like property name).
         // Example: const { ...a: b } = {}; // Error: rest element cannot have property name
         if self.is_ts && self.at(Kind::Colon) {
             let flat_cp = self.flat.checkpoint(0);
@@ -119,7 +119,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
         }
 
-        // Rest element does not allow `= initializer`
+        // Rest element / parameter does not allow `= initializer`
         // function foo([...x = []]) { }
         //                    ^^^^ A rest element cannot have an initializer
         let argument = self.context_add(Context::In, |p| p.parse_initializer(init_start, pattern));
@@ -158,7 +158,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         //                 ^^^^^^ A rest parameter cannot have an initializer
         let argument = self.context_add(Context::In, |p| p.parse_initializer(init_start, pattern));
         if self.flat.tag(argument) == Tag::AssignmentPattern {
-            self.error(diagnostics::a_rest_element_cannot_have_an_initializer(
+            self.error(diagnostics::a_rest_parameter_cannot_have_an_initializer(
                 self.flat.span(argument),
             ));
         }

@@ -203,9 +203,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 break;
             }
             self.set_fatal_error(diagnostics::expect_closing_or_separator(
-                Kind::RParen.to_str(),
-                Kind::Comma.to_str(),
-                self.cur_kind().to_str(),
+                Kind::RParen,
+                Kind::Comma,
+                self.cur_kind(),
                 self.cur_token().span(),
                 opening_span,
             ));
@@ -410,9 +410,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 break;
             }
             self.set_fatal_error(diagnostics::expect_closing_or_separator(
-                Kind::RParen.to_str(),
-                Kind::Comma.to_str(),
-                self.cur_kind().to_str(),
+                Kind::RParen,
+                Kind::Comma,
+                self.cur_kind(),
                 self.cur_token().span(),
                 opening_span,
             ));
@@ -687,8 +687,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let start = self.cur_start();
         let r#async = self.eat(Kind::Async);
 
-        let has_await = self.ctx.has_await();
-        self.ctx = self.ctx.union_await_if(r#async);
+        let ctx = self.ctx;
+        self.ctx = ctx.union_await_if(r#async);
 
         let (type_parameters, has_trailing_comma) =
             self.parse_ts_type_parameters_with_trailing_comma();
@@ -716,7 +716,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         let return_type = if self.is_ts { self.parse_ts_return_type_annotation() } else { None };
 
-        self.ctx = self.ctx.and_await(has_await);
+        self.ctx = ctx;
 
         ArrowFunctionHead {
             mark,
@@ -793,9 +793,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         r#async: bool,
         allow_return_type_in_arrow_function: bool,
     ) -> Node {
-        let has_await = self.ctx.has_await();
-        let has_yield = self.ctx.has_yield();
-        self.ctx = self.ctx.and_await(r#async).and_yield(false);
+        let ctx = self.ctx;
+        self.ctx = ctx.and_await(r#async).and_yield(false);
 
         let body = if self.at(Kind::LCurly) {
             self.context_add(Context::In, Self::parse_function_body)
@@ -805,7 +804,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             })
         };
 
-        self.ctx = self.ctx.and_await(has_await).and_yield(has_yield);
+        self.ctx = ctx;
         body
     }
 

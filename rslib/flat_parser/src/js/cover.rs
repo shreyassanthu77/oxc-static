@@ -50,6 +50,21 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if self.options.preserve_parens {
             self.flat_close(mark, Tag::ParenthesizedExpression, self.end_span(start), ZERO)
         } else {
+            let target_span = match self.flat.tag(expression) {
+                Tag::ArrayExpression | Tag::ObjectExpression => Some(self.end_span(start)),
+                Tag::AssignmentExpression => Some(self.flat.span(expression)),
+                _ => None,
+            };
+            let expression_start = self.flat.start(expression);
+            let targets = &mut self.state.parenthesized_targets;
+            while targets.last().is_some_and(|&(start, _)| start > expression_start) {
+                targets.pop();
+            }
+            if let Some(span) = target_span
+                && targets.last().is_none_or(|&(start, _)| start != expression_start)
+            {
+                targets.push((expression_start, span));
+            }
             expression
         }
     }

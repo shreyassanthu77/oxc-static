@@ -200,7 +200,7 @@ impl<'a> Visit<'a> for Builder<'a> {
         self.enter_node(kind);
         let mut offset = it.span.start;
         for item in &it.elements {
-            if let Some(item) = item {
+            if let Some(item) = item.as_binding_pattern() {
                 self.visit_binding_pattern(item);
                 offset = item.span().end;
             } else {
@@ -218,7 +218,7 @@ impl<'a> Visit<'a> for Builder<'a> {
         self.enter_node(kind);
         let mut offset = it.span.start;
         for item in &it.elements {
-            if let Some(item) = item {
+            if let Some(item) = item.as_assignment_target_maybe_default() {
                 self.visit_assignment_target_maybe_default(item);
                 offset = item.span().end;
             } else {
