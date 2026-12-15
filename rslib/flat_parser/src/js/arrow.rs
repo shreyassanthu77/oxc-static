@@ -155,6 +155,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let ctx = self.ctx;
         self.ctx = ctx.and_in(true).and_decorator(false);
         let deferred_cover_len = self.state.deferred_cover_errors.len();
+        let parenthesized_base = self.state.cover_parenthesized.len();
         self.state.cover_depth += 1;
 
         let seq_mark = self.flat.mark();
@@ -189,7 +190,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             if self.at(Kind::RParen) {
                 break;
             }
-            if self.is_ts && self.at(Kind::Colon) && self.can_be_arrow_parameter_list_node(expr) {
+            if self.is_ts
+                && matches!(self.cur_kind(), Kind::Colon | Kind::Question)
+                && self.can_be_arrow_parameter_list_node(expr)
+            {
                 saw_param_syntax = true;
                 break;
             }
@@ -207,16 +211,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.state.cover_depth -= 1;
         self.ctx = ctx;
 
-        if saw_param_syntax {
-            self.state.deferred_cover_errors.truncate(deferred_cover_len);
-            self.clear_cover_state_from(start);
-            self.rewind(cp);
-            let arrow = self.parse_parenthesized_arrow_function_expression(
-                allow_return_type_in_arrow_function,
-            );
-            return (arrow, true);
-        }
-
         if self.fatal_error.is_some() {
             self.state.deferred_cover_errors.truncate(deferred_cover_len);
             if self.is_ts && !self.state.not_parenthesized_arrow.contains(&start) {
@@ -232,9 +226,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 self.state.cover_depth -= 1;
                 if self.fatal_error.is_some() {
                     self.state.deferred_cover_errors.truncate(deferred_cover_len);
-                } else if self.state.deferred_cover_errors.len() > deferred_cover_len {
-                    self.errors
-                        .extend(self.state.deferred_cover_errors.drain(deferred_cover_len..));
+                } else {
+                    self.commit_cover_errors(deferred_cover_len);
                 }
                 return (expr, false);
             }
@@ -244,6 +237,23 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
 
         let inner_end = self.prev_token_end;
+        if !saw_param_syntax {
+            self.expect(Kind::RParen);
+        }
+        if saw_param_syntax || self.at(Kind::Arrow) {
+            self.state.deferred_cover_errors.truncate(deferred_cover_len);
+            if let Some(error) = self.cover_parameter_error(seq_mark) {
+                return (self.fatal_error_node(error), true);
+            }
+            self.clear_cover_state_from(start);
+            self.rewind(cp);
+            let arrow = self.parse_parenthesized_arrow_function_expression(
+                allow_return_type_in_arrow_function,
+            );
+            return (arrow, true);
+        }
+
+        self.state.cover_parenthesized.truncate(parenthesized_base);
         let inner_expr = if count > 1 {
             self.flat_close(
                 seq_mark,
@@ -254,18 +264,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         } else {
             last_expr.unwrap_or_else(|| self.dummy_node())
         };
-
-        self.expect(Kind::RParen);
-
-        if self.at(Kind::Arrow) {
-            self.state.deferred_cover_errors.truncate(deferred_cover_len);
-            self.clear_cover_state_from(start);
-            self.rewind(cp);
-            let arrow = self.parse_parenthesized_arrow_function_expression(
-                allow_return_type_in_arrow_function,
-            );
-            return (arrow, true);
-        }
 
         if self.is_ts
             && self.at(Kind::Colon)
@@ -283,9 +281,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return (self.parse_parenthesized_expression(), false);
         }
 
-        if self.state.deferred_cover_errors.len() > deferred_cover_len {
-            self.errors.extend(self.state.deferred_cover_errors.drain(deferred_cover_len..));
-        }
+        self.commit_cover_errors(deferred_cover_len);
 
         if trailing_comma.is_some() {
             return (self.report_invalid_parenthesized_expression(start, trailing_comma), false);
@@ -389,11 +385,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         let mark = self.flat.mark();
         self.flat_push_text(Tag::IdentifierReference, async_span, async_name.as_str(), 0);
+        let args_mark = self.flat.mark();
         self.bump_any(); // `(`
 
         let ctx = self.ctx;
         self.ctx = ctx.and_in(true).and_decorator(false);
         let deferred_cover_len = self.state.deferred_cover_errors.len();
+        let parenthesized_base = self.state.cover_parenthesized.len();
         self.state.cover_depth += 1;
 
         let mut saw_param_syntax = false;
@@ -419,7 +417,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             if self.at(Kind::RParen) {
                 break;
             }
-            if self.is_ts && self.at(Kind::Colon) && self.can_be_arrow_parameter_list_node(arg) {
+            if self.is_ts
+                && matches!(self.cur_kind(), Kind::Colon | Kind::Question)
+                && self.can_be_arrow_parameter_list_node(arg)
+            {
                 saw_param_syntax = true;
                 break;
             }
@@ -447,14 +448,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             p.rewind(checkpoint);
         };
 
-        if saw_param_syntax {
-            rewind_to_async(self);
-            let arrow = self.parse_parenthesized_arrow_function_expression(
-                allow_return_type_in_arrow_function,
-            );
-            return Some((arrow, true));
-        }
-
         if self.fatal_error.is_some() {
             self.state.deferred_cover_errors.truncate(deferred_cover_len);
             if self.is_ts && !self.state.not_parenthesized_arrow.contains(&start) {
@@ -474,9 +467,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return Some((self.flat_close(mark, Tag::CallExpression, self.end_span(start), data), false));
         }
 
-        self.expect(Kind::RParen);
-
-        if self.at(Kind::Arrow) {
+        if !saw_param_syntax {
+            self.expect(Kind::RParen);
+        }
+        if saw_param_syntax || self.at(Kind::Arrow) {
+            if let Some(error) = self.cover_parameter_error(args_mark) {
+                self.state.deferred_cover_errors.truncate(deferred_cover_len);
+                return Some((self.fatal_error_node(error), true));
+            }
             rewind_to_async(self);
             let arrow = self.parse_parenthesized_arrow_function_expression(
                 allow_return_type_in_arrow_function,
@@ -484,6 +482,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return Some((arrow, true));
         }
 
+        self.state.cover_parenthesized.truncate(parenthesized_base);
         if self.is_ts
             && self.at(Kind::Colon)
             && !self.state.not_parenthesized_arrow.contains(&start)
@@ -497,9 +496,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return None;
         }
 
-        if self.state.deferred_cover_errors.len() > deferred_cover_len {
-            self.errors.extend(self.state.deferred_cover_errors.drain(deferred_cover_len..));
-        }
+        self.commit_cover_errors(deferred_cover_len);
 
         let mut data = ZERO;
         data.call_expression.optional = false;
@@ -726,14 +723,20 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             self.error(diagnostics::jsx_type_parameter_in_mts_cts(self.flat.span(param_name)));
         }
 
+        let errors_before_params = self.errors.len();
         let (this_param_span, _params) = self.parse_formal_parameters_discard_this(
             FunctionKind::Expression,
             FormalParameterKind::ArrowFormalParameters,
         );
-
-        if let Some(this_param_span) = this_param_span {
-            // const x = (this: number) => {};
-            self.error(diagnostics::ts_arrow_function_this_parameter(this_param_span));
+        if let Some(span) = this_param_span {
+            // Upstream checks `this` first in a cover list, but after the
+            // whole parameter list for an unambiguous generic arrow head.
+            let error = diagnostics::ts_arrow_function_this_parameter(span);
+            if type_parameters.is_none() && self.fatal_error.is_none() {
+                self.errors.insert(errors_before_params, error);
+            } else {
+                self.error(error);
+            }
         }
 
         let return_type = if self.is_ts { self.parse_ts_return_type_annotation() } else { None };

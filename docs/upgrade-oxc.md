@@ -97,7 +97,7 @@ cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_parser
 cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
 ```
 
-The oracle test suite compares `oxc_flat_parser` directly against upstream `oxc_parser` + `oracle` across both `parse` and `parse_expression` (panicked/fatal status, error counts, tags, starts, RLE-decoded ends, payloads, decoded text/templates/regexes, and comments). Programs also compare Flow detection and, for nonfatal parses, the module record fields exposed by the ABI.
+The oracle test suite compares `oxc_flat_parser` directly against upstream `oxc_parser` + `oracle` across both `parse` and `parse_expression` (panicked/fatal status, diagnostics, tags, starts, RLE-decoded ends, payloads, decoded text/templates/regexes, and comments). Hand-written and grammar-generated cases compare full diagnostics, including labels and spans. Mutation fuzzing compares diagnostic counts because error recovery can differ. Programs also compare Flow detection and, for nonfatal parses, the module record fields exposed by the ABI.
 
 - Fix any parity discrepancies until both suites pass 100%.
 - Add targeted test cases to `rslib/flat/src/oracle_tests.rs` covering any new syntax or parser behavior introduced in `<NEW>`.

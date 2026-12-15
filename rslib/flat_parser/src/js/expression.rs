@@ -18,6 +18,7 @@ use crate::{
     diagnostics::{self, ParserDiagnostic},
     lexer::{Kind, Token, parse_big_int, parse_float, parse_int},
     modifiers::Modifiers,
+    state::CoverError,
 };
 
 impl<'a, C: Config> ParserImpl<'a, C> {
@@ -1842,6 +1843,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
 
         let expr = if self.at(Kind::Question) {
+            // Leave the optional parameter marker for the cover list, but
+            // continue to parse an actual conditional expression as usual.
+            if cover_element_head
+                && self.is_ts
+                && matches!(self.flat.tag(lhs), Tag::ObjectExpression | Tag::ArrayExpression)
+                && matches!(
+                    self.lexer.peek_token().kind(),
+                    Kind::Colon | Kind::Comma | Kind::RParen | Kind::Eq
+                )
+            {
+                return lhs;
+            }
             self.parse_conditional_expression_rest(
                 mark,
                 start,
@@ -2000,11 +2013,30 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
         let defer_cover_errors = cover_element_head
             && is_destructuring_literal
-            && operator == AssignmentOperator::Assign;
+            && operator == AssignmentOperator::Assign
+            && self.fatal_error.is_none();
         let errs_before_cover = self.errors.len();
         let _left = self.cover_assignment_target(lhs, lhs_checkpoint);
-        if defer_cover_errors && !self.has_fatal_error() && self.errors.len() > errs_before_cover {
-            self.state.deferred_cover_errors.extend(self.errors.drain(errs_before_cover..));
+        if defer_cover_errors {
+            if let Some(fatal) = &self.fatal_error
+                && let Some(cp) = lhs_checkpoint
+            {
+                // `({ m() {} } = x)` could still be an arrow head. Restore the
+                // literal so the binding check can report the whole method.
+                let error = fatal.error.clone();
+                self.clear_cover_state_from(start);
+                self.rewind(cp);
+                if self.at(Kind::LCurly) {
+                    self.parse_object_expression();
+                } else {
+                    self.parse_array_expression();
+                }
+                self.state.deferred_cover_errors.push(CoverError::Fatal(error));
+            } else if self.errors.len() > errs_before_cover {
+                self.state.deferred_cover_errors.extend(
+                    self.errors.drain(errs_before_cover..).map(CoverError::Recoverable),
+                );
+            }
         }
         self.bump_any();
         let _right =

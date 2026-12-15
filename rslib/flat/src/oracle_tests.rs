@@ -2,6 +2,7 @@
 //! `oxc_parser` + `oracle::{oxc_flat_from_program, oxc_flat_from_expression}`.
 
 use oxc_allocator::Allocator;
+use oxc_diagnostics::Diagnostics;
 use oxc_span::SourceType;
 
 use crate::{
@@ -290,8 +291,27 @@ fn assert_buffers_equal(label: &str, source: &str, flat: &OwnedBuffer, oracle: &
     }
 }
 
+#[derive(Clone, Copy)]
+enum DiagnosticCheck {
+    Exact,
+    // Arbitrary mutations can hit different recovery paths in the two parsers.
+    Count,
+}
+
+impl DiagnosticCheck {
+    fn compare(self, label: &str, source: &str, flat: &Diagnostics, upstream: &Diagnostics) {
+        match self {
+            Self::Exact => assert_eq!(flat, upstream, "[{label}] diagnostics: {source:?}"),
+            Self::Count => assert_eq!(
+                flat.len(), upstream.len(),
+                "[{label}] diagnostic count: {source:?}\nflat: {flat:?}\nupstream: {upstream:?}"
+            ),
+        }
+    }
+}
+
 fn check_program(label: &str, source: &str, source_type: SourceType) {
-    check_program_with_options(label, source, source_type, true);
+    check_program_with_options(label, source, source_type, true, DiagnosticCheck::Exact);
 }
 
 fn check_program_with_options(
@@ -299,6 +319,7 @@ fn check_program_with_options(
     source: &str,
     source_type: SourceType,
     preserve_parens: bool,
+    diagnostics: DiagnosticCheck,
 ) {
     let flat_alloc = Allocator::new();
     let flat_ret = oxc_flat_parser::Parser::new(&flat_alloc, source, source_type)
@@ -324,13 +345,7 @@ fn check_program_with_options(
         flat_ret.panicked, oxc_ret.fatal_error,
         "[{label}] panicked/fatal_error mismatch for source:\n{source:?}"
     );
-    assert_eq!(
-        flat_ret.errors.len(),
-        oxc_ret.diagnostics.len(),
-        "[{label}] error_count mismatch for source:\n{source:?}\nflat_errors: {:?}\noxc_diagnostics: {:?}",
-        flat_ret.errors,
-        oxc_ret.diagnostics,
-    );
+    diagnostics.compare(label, source, &flat_ret.errors, &oxc_ret.diagnostics);
     assert_eq!(flat_ret.is_flow_language, oxc_ret.is_flow_language, "{label}: {source}");
     assert_buffers_equal(label, source, &flat_buf, &oracle_buf);
     // A fatal parse discards the program. The two parsers use different
@@ -376,7 +391,7 @@ fn oracle_module_records() {
 }
 
 fn check_expression(label: &str, source: &str, source_type: SourceType) {
-    check_expression_with_options(label, source, source_type, true);
+    check_expression_with_options(label, source, source_type, true, DiagnosticCheck::Exact);
 }
 
 fn check_expression_with_options(
@@ -384,6 +399,7 @@ fn check_expression_with_options(
     source: &str,
     source_type: SourceType,
     preserve_parens: bool,
+    diagnostics: DiagnosticCheck,
 ) {
     let flat_alloc = Allocator::new();
     let flat_res = oxc_flat_parser::Parser::new(&flat_alloc, source, source_type)
@@ -409,11 +425,7 @@ fn check_expression_with_options(
             assert_buffers_equal(label, source, &flat_buf, &oracle_buf);
         }
         (Err(f_errs), Err(o_errs)) => {
-            assert_eq!(
-                f_errs.len(),
-                o_errs.len(),
-                "[{label}] expr error_count mismatch for source:\n{source:?}"
-            );
+            diagnostics.compare(label, source, &f_errs, &o_errs);
         }
         (f, o) => {
             panic!(
@@ -422,6 +434,57 @@ fn check_expression_with_options(
                 o.is_ok()
             );
         }
+    }
+}
+
+#[test]
+fn oracle_arrow_parameter_diagnostics() {
+    for source in [
+        "({ f() {} }) => 1",
+        "({ f() {} } = obj) => 1",
+        "async (a, { x: f() } = obj, b) => 1",
+        "({ x: f() } = obj)",
+        "async({ x: f() } = obj)",
+        "([obj.x] = xs)",
+        "async({ a: obj.x } = xs)",
+        "async ({ get x() {} }) => 1",
+        "(a + b) => 1",
+        "(a, b.c, d()) => 1",
+        "(x += 1) => 1",
+        "((x)) => 1",
+        "((x) = y) => 1",
+        "({ a: [x, { set y(v) {} }] }) => 1",
+        "([, x.y = z, ...rest]) => 1",
+        "({ x: a.b = 1 } = obj) => 1",
+        "([, a.b] = arr) => 1",
+        "({...a.b}) => 1",
+        "([a, ...b, c]) => 1",
+        "async (...a.b) => 1",
+        "(a + b, ...rest) => 1",
+        "({ [f()]: a = { m() {} } }, [, b, ...rest]) => a",
+        "async ({ x = () => 1 } = {}, ...[a]) => x",
+        "({ f() {} })",
+        "async({ f() {} })",
+    ] {
+        for ty in [SourceType::mjs(), SourceType::ts()] {
+            for parens in [true, false] {
+                let label = "arrow parameters";
+                check_program_with_options(label, source, ty, parens, DiagnosticCheck::Exact);
+                check_expression_with_options(label, source, ty, parens, DiagnosticCheck::Exact);
+            }
+        }
+    }
+    for source in [
+        "({ f() {} }: T) => 1",
+        "async ({ f() {} }?: T) => 1",
+        "({ x }?: T) => x",
+        "({ x } ? a : b)",
+        "(this: T, x: number) => x",
+        "(this: T, x? = 1) => x",
+        "(this, a + b) => 1",
+    ] {
+        check_program("typed arrow parameters", source, SourceType::ts());
+        check_expression("typed arrow parameters", source, SourceType::ts());
     }
 }
 
@@ -565,7 +628,7 @@ fn oracle_parity_preserve_parens_false() {
     ];
 
     for &(label, source_type, source) in cases {
-        check_program_with_options(label, source, source_type, false);
+        check_program_with_options(label, source, source_type, false, DiagnosticCheck::Exact);
     }
 }
 
@@ -2485,11 +2548,8 @@ fn oracle_fuzz_grammar() {
             "fuzz_grammar seed={seed:#x} case={idx} lang={} expr={is_expr} parens={preserve_parens}",
             profile.name
         );
-        if is_expr {
-            check_expression_with_options(&label, &source, profile.source_type, preserve_parens);
-        } else {
-            check_program_with_options(&label, &source, profile.source_type, preserve_parens);
-        }
+        let check = if is_expr { check_expression_with_options } else { check_program_with_options };
+        check(&label, &source, profile.source_type, preserve_parens, DiagnosticCheck::Exact);
     }
 }
 
@@ -2541,10 +2601,7 @@ fn oracle_fuzz_mutation() {
         let label = format!(
             "fuzz_mutation seed={seed:#x} case={idx} expr={is_expr} parens={preserve_parens}"
         );
-        if is_expr {
-            check_expression_with_options(&label, &mutated, st, preserve_parens);
-        } else {
-            check_program_with_options(&label, &mutated, st, preserve_parens);
-        }
+        let check = if is_expr { check_expression_with_options } else { check_program_with_options };
+        check(&label, &mutated, st, preserve_parens, DiagnosticCheck::Count);
     }
 }

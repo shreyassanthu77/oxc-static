@@ -15,6 +15,12 @@ pub struct CoverInitializedName {
     pub node: Node,
 }
 
+/// Assignment-target diagnostics are only valid if the list doesn't become parameters.
+pub enum CoverError<'a> {
+    Recoverable(ParserDiagnostic<'a>),
+    Fatal(ParserDiagnostic<'a>),
+}
+
 pub struct ParserState<'a> {
     /// Positions of `(` tokens whose `( … ) : Type =>` continuation was rejected as an arrow
     /// function, so that enclosing speculation does not try the same return type twice.
@@ -56,9 +62,8 @@ pub struct ParserState<'a> {
     /// it ends: neither can be a nested assignment target anymore.
     pub parenthesized_targets: ArenaVec<'a, (u32, Span)>,
 
-    /// Non-fatal errors from eager `cover_assignment_target` inside a cover list (`cover_depth > 0`),
-    /// deferred until the enclosing cover list commits to a non-arrow expression without fatal error.
-    pub deferred_cover_errors: Vec<ParserDiagnostic<'a>>,
+    /// Errors from eager `cover_assignment_target` inside an undecided cover list.
+    pub deferred_cover_errors: Vec<CoverError<'a>>,
 
     /// True only while parsing the top-level assignment of a direct cover-list element
     /// (matching `CoverElement::LiteralWithDefault` in `oxc_parser`).
