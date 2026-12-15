@@ -5,6 +5,46 @@
 use core::ffi::*;
 use core::ptr::NonNull;
 
+/// Byte span `[start, end)` into the original UTF-8 source.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Postorder index of a node in a flat syntax tree buffer.
+#[repr(transparent)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Node(pub u32);
+
+impl Node {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// Optional postorder node index, using `0xffff_ffff` as the absent sentinel.
+#[repr(transparent)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OptNode(pub u32);
+
+impl OptNode {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    pub const NONE: Self = Self(4294967295);
+}
+
 /// Owned parallel arrays. Release this buffer once with `oxc_flat_free`.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
@@ -30,8 +70,131 @@ pub struct Buffer {
     pub bytes: NonNull<u8>,
     pub bytes_len: usize,
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
-    pub comments: NonNull<oxc_ast::ast::Comment>,
+    pub comments: NonNull<Comment>,
     pub comments_len: usize,
+}
+
+/// Result of `oxc_flat_parse` and `oxc_flat_parse_expression`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ParseResult {
+    pub buffer: Buffer,
+    pub error_count: usize,
+    pub panicked: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Comment {
+    pub span: Span,
+    /// Flat node index of the owning node (not an Oxc parser/semantic ID).
+    pub node: Node,
+    pub attached_to: u32,
+    pub placement: CommentPlacement,
+    pub kind: CommentKind,
+    pub position: CommentPosition,
+    pub newlines: CommentNewlines,
+    pub content: CommentContent,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CommentPlacement {
+    Leading = 0,
+    Trailing = 1,
+    Dangling = 2,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CommentKind {
+    Line = 0,
+    SingleLineBlock = 1,
+    MultiLineBlock = 2,
+    HtmlOpen = 4,
+    HtmlClose = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CommentPosition {
+    Leading = 0,
+    Trailing = 1,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct CommentNewlines {
+    pub bits: u8,
+}
+
+impl CommentNewlines {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn leading(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_leading(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_leading(mut self, value: bool) -> Self {
+        self.set_leading(value);
+        self
+    }
+
+    #[inline]
+    pub const fn trailing(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_trailing(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_trailing(mut self, value: bool) -> Self {
+        self.set_trailing(value);
+        self
+    }
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CommentContent {
+    None = 0,
+    Legal = 1,
+    Jsdoc = 2,
+    JsdocLegal = 3,
+    Pure = 4,
+    PureNotApplied = 5,
+    NoSideEffects = 6,
+    NoSideEffectsNotApplied = 7,
+    Webpack = 8,
+    Vite = 9,
+    CoverageIgnore = 10,
+    Turbopack = 11,
+    CoverageIgnoreFile = 12,
+    PropertyKey = 13,
 }
 
 /// Always-leaf tags precede `program`. An interior tag can have zero children.
@@ -751,6 +914,170 @@ impl TextLen {
     }
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct RegExpFlags {
+    pub bits: u8,
+}
+
+impl RegExpFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn g(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_g(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_g(mut self, value: bool) -> Self {
+        self.set_g(value);
+        self
+    }
+
+    #[inline]
+    pub const fn i(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_i(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_i(mut self, value: bool) -> Self {
+        self.set_i(value);
+        self
+    }
+
+    #[inline]
+    pub const fn m(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_m(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_m(mut self, value: bool) -> Self {
+        self.set_m(value);
+        self
+    }
+
+    #[inline]
+    pub const fn s(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_s(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_s(mut self, value: bool) -> Self {
+        self.set_s(value);
+        self
+    }
+
+    #[inline]
+    pub const fn u(&self) -> bool {
+        (((self.bits as u8) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_u(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 4;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_u(mut self, value: bool) -> Self {
+        self.set_u(value);
+        self
+    }
+
+    #[inline]
+    pub const fn y(&self) -> bool {
+        (((self.bits as u8) >> 5) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_y(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 5;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 5)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_y(mut self, value: bool) -> Self {
+        self.set_y(value);
+        self
+    }
+
+    #[inline]
+    pub const fn d(&self) -> bool {
+        (((self.bits as u8) >> 6) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_d(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 6;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 6)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_d(mut self, value: bool) -> Self {
+        self.set_d(value);
+        self
+    }
+
+    #[inline]
+    pub const fn v(&self) -> bool {
+        (((self.bits as u8) >> 7) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_v(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 7;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 7)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_v(mut self, value: bool) -> Self {
+        self.set_v(value);
+        self
+    }
+}
+
 /// Pattern bytes begin at offset. Length is little-endian u24. For lengths
 /// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
 #[repr(C)]
@@ -758,7 +1085,7 @@ impl TextLen {
 pub struct RegExpLiteral {
     pub offset: u32,
     pub len: [u8; 3],
-    pub flags: oxc_ast::ast::RegExpFlags,
+    pub flags: RegExpFlags,
 }
 
 /// At offset: raw, then cooked if present. Each is prefixed by its byte
@@ -771,15 +1098,224 @@ pub struct TemplateElement {
     pub has_cooked: bool,
 }
 
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Language {
+    JavaScript = 0,
+    TypeScript = 1,
+    TypeScriptDefinition = 2,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ModuleKind {
+    Script = 0,
+    Module = 1,
+    Unambiguous = 2,
+    CommonJs = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum LanguageVariant {
+    Standard = 0,
+    Jsx = 1,
+}
+
 /// Explicit FFI encoding rather than Rust's `Option<FileExtension>` niche.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct SourceType {
-    pub language: oxc_ast::ast::Language,
-    pub module_kind: oxc_ast::ast::ModuleKind,
-    pub variant: oxc_ast::ast::LanguageVariant,
+    pub language: Language,
+    pub module_kind: ModuleKind,
+    pub variant: LanguageVariant,
     /// FileExtension discriminant or 255 when no path was supplied.
     pub extension: u8,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ObjectMethodKind {
+    Method = 0,
+    Get = 1,
+    Set = 2,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum UpdateOperator {
+    Increment = 0,
+    Decrement = 1,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum UnaryOperator {
+    UnaryPlus = 0,
+    UnaryNegation = 1,
+    LogicalNot = 2,
+    BitwiseNot = 3,
+    Typeof = 4,
+    Void = 5,
+    Delete = 6,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum LogicalOperator {
+    Or = 0,
+    And = 1,
+    Coalesce = 2,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum BinaryOperator {
+    Equality = 0,
+    Inequality = 1,
+    StrictEquality = 2,
+    StrictInequality = 3,
+    LessThan = 4,
+    LessEqualThan = 5,
+    GreaterThan = 6,
+    GreaterEqualThan = 7,
+    Addition = 8,
+    Subtraction = 9,
+    Multiplication = 10,
+    Division = 11,
+    Remainder = 12,
+    Exponential = 13,
+    ShiftLeft = 14,
+    ShiftRight = 15,
+    ShiftRightZeroFill = 16,
+    BitwiseOr = 17,
+    BitwiseXor = 18,
+    BitwiseAnd = 19,
+    In = 20,
+    Instanceof = 21,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum AssignmentOperator {
+    Assign = 0,
+    Addition = 1,
+    Subtraction = 2,
+    Multiplication = 3,
+    Division = 4,
+    Remainder = 5,
+    Exponential = 6,
+    ShiftLeft = 7,
+    ShiftRight = 8,
+    ShiftRightZeroFill = 9,
+    BitwiseOr = 10,
+    BitwiseXor = 11,
+    BitwiseAnd = 12,
+    LogicalOr = 13,
+    LogicalAnd = 14,
+    LogicalNullish = 15,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum VariableDeclarationKind {
+    Var = 0,
+    Let = 1,
+    Const = 2,
+    Using = 3,
+    AwaitUsing = 4,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum FunctionType {
+    FunctionDeclaration = 0,
+    FunctionExpression = 1,
+    TsDeclareFunction = 2,
+    TsEmptyBodyFunctionExpression = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum FormalParameterKind {
+    FormalParameter = 0,
+    UniqueFormalParameters = 1,
+    ArrowFormalParameters = 2,
+    Signature = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ClassType {
+    ClassDeclaration = 0,
+    ClassExpression = 1,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum MethodDefinitionKind {
+    Constructor = 0,
+    Method = 1,
+    Get = 2,
+    Set = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum MethodDefinitionType {
+    MethodDefinition = 0,
+    TsAbstractMethodDefinition = 1,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum PropertyDefinitionType {
+    PropertyDefinition = 0,
+    TsAbstractPropertyDefinition = 1,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum AccessorPropertyType {
+    AccessorProperty = 0,
+    TsAbstractAccessorProperty = 1,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ImportOrExportKind {
+    Value = 0,
+    Type = 1,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum WithClauseKeyword {
+    With = 0,
+    Assert = 1,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TSTypeOperatorOperator {
+    Keyof = 0,
+    Unique = 1,
+    Readonly = 2,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TSMethodSignatureKind {
+    Method = 0,
+    Get = 1,
+    Set = 2,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TSNamespaceDeclarationKind {
+    Module = 0,
+    Namespace = 1,
 }
 
 #[repr(u8)]
@@ -1385,7 +1921,7 @@ pub struct Shorthand {
 #[derive(Copy, Clone)]
 pub struct ObjectMethodProperty {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::ObjectMethodKind,
+    pub kind: ObjectMethodKind,
 }
 
 #[repr(C)]
@@ -1421,7 +1957,7 @@ pub struct NewExpression {
 #[derive(Copy, Clone)]
 pub struct UpdateExpression {
     pub subtree_size: u32,
-    pub operator: oxc_ast::ast::UpdateOperator,
+    pub operator: UpdateOperator,
     pub prefix: bool,
 }
 
@@ -1429,28 +1965,28 @@ pub struct UpdateExpression {
 #[derive(Copy, Clone)]
 pub struct UnaryExpression {
     pub subtree_size: u32,
-    pub operator: oxc_ast::ast::UnaryOperator,
+    pub operator: UnaryOperator,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct LogicalExpression {
     pub subtree_size: u32,
-    pub operator: oxc_ast::ast::LogicalOperator,
+    pub operator: LogicalOperator,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct BinaryExpression {
     pub subtree_size: u32,
-    pub operator: oxc_ast::ast::BinaryOperator,
+    pub operator: BinaryOperator,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct AssignmentExpression {
     pub subtree_size: u32,
-    pub operator: oxc_ast::ast::AssignmentOperator,
+    pub operator: AssignmentOperator,
 }
 
 #[repr(C)]
@@ -1471,7 +2007,7 @@ pub struct AssignmentTargetPropertyIdentifier {
 #[derive(Copy, Clone)]
 pub struct VariableDeclaration {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::VariableDeclarationKind,
+    pub kind: VariableDeclarationKind,
     pub declare: bool,
 }
 
@@ -1552,7 +2088,7 @@ pub struct TypeAnnotation {
 #[derive(Copy, Clone)]
 pub struct Function {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::FunctionType,
+    pub kind: FunctionType,
     pub flags: FunctionFlags,
 }
 
@@ -1560,7 +2096,7 @@ pub struct Function {
 #[derive(Copy, Clone)]
 pub struct FormalParameters {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::FormalParameterKind,
+    pub kind: FormalParameterKind,
 }
 
 #[repr(C)]
@@ -1593,7 +2129,7 @@ pub struct YieldExpression {
 #[derive(Copy, Clone)]
 pub struct Class {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::ClassType,
+    pub kind: ClassType,
     pub declare: bool,
     pub is_abstract: bool,
 }
@@ -1602,8 +2138,8 @@ pub struct Class {
 #[derive(Copy, Clone)]
 pub struct MethodDefinition {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::MethodDefinitionKind,
-    pub method_type: oxc_ast::ast::MethodDefinitionType,
+    pub kind: MethodDefinitionKind,
+    pub method_type: MethodDefinitionType,
     pub accessibility: Accessibility,
     pub flags: MethodFlags,
 }
@@ -1612,7 +2148,7 @@ pub struct MethodDefinition {
 #[derive(Copy, Clone)]
 pub struct PropertyDefinition {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::PropertyDefinitionType,
+    pub kind: PropertyDefinitionType,
     pub accessibility: Accessibility,
     pub flags: PropertyFlags,
 }
@@ -1621,7 +2157,7 @@ pub struct PropertyDefinition {
 #[derive(Copy, Clone)]
 pub struct AccessorProperty {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::AccessorPropertyType,
+    pub kind: AccessorPropertyType,
     pub accessibility: Accessibility,
     pub flags: AccessorFlags,
 }
@@ -1638,7 +2174,7 @@ pub struct ImportExpression {
 #[derive(Copy, Clone)]
 pub struct ImportDeclaration {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::ImportOrExportKind,
+    pub kind: ImportOrExportKind,
     pub phase: ImportPhase,
     /// Distinguishes `import {} from "x"` from `import "x"`.
     pub empty_specifiers: bool,
@@ -1648,14 +2184,14 @@ pub struct ImportDeclaration {
 #[derive(Copy, Clone)]
 pub struct ModuleSpecifier {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::ImportOrExportKind,
+    pub kind: ImportOrExportKind,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct WithClause {
     pub subtree_size: u32,
-    pub keyword: oxc_ast::ast::WithClauseKeyword,
+    pub keyword: WithClauseKeyword,
 }
 
 #[repr(C)]
@@ -1691,7 +2227,7 @@ pub struct TsEnumMember {
 #[derive(Copy, Clone)]
 pub struct TsTypeOperator {
     pub subtree_size: u32,
-    pub operator: oxc_ast::ast::TSTypeOperatorOperator,
+    pub operator: TSTypeOperatorOperator,
 }
 
 #[repr(C)]
@@ -1743,7 +2279,7 @@ pub struct Signature {
 #[derive(Copy, Clone)]
 pub struct TsMethodSignature {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::TSMethodSignatureKind,
+    pub kind: TSMethodSignatureKind,
     pub optional: bool,
 }
 
@@ -1766,7 +2302,7 @@ pub struct TsExternalModuleDeclaration {
 #[derive(Copy, Clone)]
 pub struct TsNamespaceDeclaration {
     pub subtree_size: u32,
-    pub kind: oxc_ast::ast::TSNamespaceDeclarationKind,
+    pub kind: TSNamespaceDeclarationKind,
     pub declare: bool,
 }
 

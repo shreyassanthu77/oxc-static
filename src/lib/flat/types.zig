@@ -2,7 +2,54 @@
 //! independent of Oxc's parser and semantic node IDs.
 
 const std = @import("std");
-const ast = @import("oxc").ast;
+
+/// Byte span `[start, end)` into the original UTF-8 source.
+pub const Span = extern struct {
+    start: u32,
+    end: u32,
+
+    pub fn text(self: Span, source: []const u8) []const u8 {
+        return source[self.start..self.end];
+    }
+};
+
+/// Postorder index of a node in a flat syntax tree buffer.
+pub const Node = enum(u32) {
+    _,
+
+    pub inline fn index(self: Node) usize {
+        return @backingInt(self);
+    }
+
+    pub inline fn from(i: usize) Node {
+        return @fromBackingInt(@as(u32, @intCast(i)));
+    }
+
+    pub inline fn opt(self: Node) OptNode {
+        return OptNode.from(self);
+    }
+};
+
+/// Optional postorder node index, using `0xffff_ffff` as the absent sentinel.
+pub const OptNode = enum(u32) {
+    none = 0xffff_ffff,
+    _,
+
+    pub inline fn from(n: ?Node) OptNode {
+        return if (n) |v| @fromBackingInt(@backingInt(v)) else .none;
+    }
+
+    pub inline fn unwrap(self: OptNode) ?Node {
+        return if (self == .none) null else @fromBackingInt(@backingInt(self));
+    }
+
+    pub inline fn isNone(self: OptNode) bool {
+        return self == .none;
+    }
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_TAG", .c_case = .upper, .rust_case = .upper };
+};
+
 /// Owned parallel arrays. Release this buffer once with `oxc_flat_free`.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
@@ -26,8 +73,77 @@ pub const Buffer = extern struct {
     bytes: [*]const u8,
     bytes_len: usize,
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
-    comments: [*]const ast.Comment,
+    comments: [*]const Comment,
     comments_len: usize,
+};
+
+/// Result of `oxc_flat_parse` and `oxc_flat_parse_expression`.
+pub const ParseResult = extern struct {
+    buffer: Buffer,
+    error_count: usize,
+    panicked: bool,
+};
+
+pub const Comment = extern struct {
+    span: Span,
+    /// Flat node index of the owning node (not an Oxc parser/semantic ID).
+    node: Node,
+    attached_to: u32,
+    placement: CommentPlacement,
+    kind: CommentKind,
+    position: CommentPosition,
+    newlines: CommentNewlines,
+    content: CommentContent,
+};
+
+pub const CommentPlacement = enum(u8) {
+    leading = 0,
+    trailing = 1,
+    dangling = 2,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_COMMENT_PLACEMENT", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const CommentKind = enum(u8) {
+    line = 0,
+    single_line_block = 1,
+    multi_line_block = 2,
+    html_open = 4,
+    html_close = 3,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_COMMENT_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const CommentPosition = enum(u8) {
+    leading = 0,
+    trailing = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_COMMENT_POSITION", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const CommentNewlines = packed struct(u8) {
+    leading: bool = false,
+    trailing: bool = false,
+    _: u6 = 0,
+};
+
+pub const CommentContent = enum(u8) {
+    none = 0,
+    legal = 1,
+    jsdoc = 2,
+    jsdoc_legal = 3,
+    pure = 4,
+    pure_not_applied = 5,
+    no_side_effects = 6,
+    no_side_effects_not_applied = 7,
+    webpack = 8,
+    vite = 9,
+    coverage_ignore = 10,
+    turbopack = 11,
+    coverage_ignore_file = 12,
+    property_key = 13,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_COMMENT_CONTENT", .c_case = .upper, .rust_case = .pascal };
 };
 
 /// Always-leaf tags precede `program`. An interior tag can have zero children.
@@ -498,12 +614,23 @@ pub const TextLen = packed struct(u32) {
     in_bytes: bool,
 };
 
+pub const RegExpFlags = packed struct(u8) {
+    g: bool = false,
+    i: bool = false,
+    m: bool = false,
+    s: bool = false,
+    u: bool = false,
+    y: bool = false,
+    d: bool = false,
+    v: bool = false,
+};
+
 /// Pattern bytes begin at offset. Length is little-endian u24. For lengths
 /// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
 pub const RegExpLiteral = extern struct {
     offset: u32,
     len: [3]u8,
-    flags: ast.RegExpFlags,
+    flags: RegExpFlags,
 };
 
 /// At offset: raw, then cooked if present. Each is prefixed by its byte
@@ -514,13 +641,244 @@ pub const TemplateElement = extern struct {
     has_cooked: bool,
 };
 
+pub const Language = enum(u8) {
+    java_script = 0,
+    type_script = 1,
+    type_script_definition = 2,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_LANGUAGE", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const ModuleKind = enum(u8) {
+    script = 0,
+    module = 1,
+    unambiguous = 2,
+    common_js = 3,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_MODULE_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const LanguageVariant = enum(u8) {
+    standard = 0,
+    jsx = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_LANGUAGE_VARIANT", .c_case = .upper, .rust_case = .pascal };
+};
+
 /// Explicit FFI encoding rather than Rust's `Option<FileExtension>` niche.
 pub const SourceType = extern struct {
-    language: ast.Language,
-    module_kind: ast.ModuleKind,
-    variant: ast.LanguageVariant,
+    language: Language = .java_script,
+    module_kind: ModuleKind = .module,
+    variant: LanguageVariant = .standard,
     /// FileExtension discriminant or 255 when no path was supplied.
-    extension: u8,
+    extension: u8 = 255,
+
+    pub const mjs: SourceType = .{ .language = .java_script, .module_kind = .module, .variant = .standard, .extension = 255 };
+    pub const cjs: SourceType = .{ .language = .java_script, .module_kind = .common_js, .variant = .standard, .extension = 255 };
+    pub const js: SourceType = .{ .language = .java_script, .module_kind = .script, .variant = .standard, .extension = 255 };
+    pub const jsx: SourceType = .{ .language = .java_script, .module_kind = .module, .variant = .jsx, .extension = 255 };
+    pub const ts: SourceType = .{ .language = .type_script, .module_kind = .module, .variant = .standard, .extension = 255 };
+    pub const tsx: SourceType = .{ .language = .type_script, .module_kind = .module, .variant = .jsx, .extension = 255 };
+    pub const d_ts: SourceType = .{ .language = .type_script_definition, .module_kind = .module, .variant = .standard, .extension = 255 };
+    pub const unambiguous: SourceType = .{ .language = .java_script, .module_kind = .unambiguous, .variant = .standard, .extension = 255 };
+
+    pub fn fromPath(path: []const u8) SourceType {
+        if (std.mem.endsWith(u8, path, ".d.ts") or std.mem.endsWith(u8, path, ".d.mts") or std.mem.endsWith(u8, path, ".d.cts")) {
+            return d_ts;
+        }
+        const ext = std.fs.path.extension(path);
+        if (std.mem.eql(u8, ext, ".tsx")) return tsx;
+        if (std.mem.eql(u8, ext, ".ts") or std.mem.eql(u8, ext, ".mts") or std.mem.eql(u8, ext, ".cts")) return ts;
+        if (std.mem.eql(u8, ext, ".jsx")) return jsx;
+        if (std.mem.eql(u8, ext, ".cjs")) return cjs;
+        if (std.mem.eql(u8, ext, ".mjs")) return mjs;
+        return unambiguous;
+    }
+};
+
+pub const ObjectMethodKind = enum(u8) {
+    method = 0,
+    get = 1,
+    set = 2,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_OBJECT_METHOD_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const UpdateOperator = enum(u8) {
+    increment = 0,
+    decrement = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_UPDATE_OP", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const UnaryOperator = enum(u8) {
+    unary_plus = 0,
+    unary_negation = 1,
+    logical_not = 2,
+    bitwise_not = 3,
+    typeof = 4,
+    void = 5,
+    delete = 6,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_UNARY_OP", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const LogicalOperator = enum(u8) {
+    @"or" = 0,
+    @"and" = 1,
+    coalesce = 2,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_LOGICAL_OP", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const BinaryOperator = enum(u8) {
+    equality = 0,
+    inequality = 1,
+    strict_equality = 2,
+    strict_inequality = 3,
+    less_than = 4,
+    less_equal_than = 5,
+    greater_than = 6,
+    greater_equal_than = 7,
+    addition = 8,
+    subtraction = 9,
+    multiplication = 10,
+    division = 11,
+    remainder = 12,
+    exponential = 13,
+    shift_left = 14,
+    shift_right = 15,
+    shift_right_zero_fill = 16,
+    bitwise_or = 17,
+    bitwise_xor = 18,
+    bitwise_and = 19,
+    in = 20,
+    instanceof = 21,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_BINARY_OP", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const AssignmentOperator = enum(u8) {
+    assign = 0,
+    addition = 1,
+    subtraction = 2,
+    multiplication = 3,
+    division = 4,
+    remainder = 5,
+    exponential = 6,
+    shift_left = 7,
+    shift_right = 8,
+    shift_right_zero_fill = 9,
+    bitwise_or = 10,
+    bitwise_xor = 11,
+    bitwise_and = 12,
+    logical_or = 13,
+    logical_and = 14,
+    logical_nullish = 15,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_ASSIGN_OP", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const VariableDeclarationKind = enum(u8) {
+    @"var" = 0,
+    let = 1,
+    @"const" = 2,
+    using = 3,
+    await_using = 4,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_VAR_DECL_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const FunctionType = enum(u8) {
+    function_declaration = 0,
+    function_expression = 1,
+    ts_declare_function = 2,
+    ts_empty_body_function_expression = 3,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_FUNCTION_TYPE", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const FormalParameterKind = enum(u8) {
+    formal_parameter = 0,
+    unique_formal_parameters = 1,
+    arrow_formal_parameters = 2,
+    signature = 3,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_FORMAL_PARAM_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const ClassType = enum(u8) {
+    class_declaration = 0,
+    class_expression = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_CLASS_TYPE", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const MethodDefinitionKind = enum(u8) {
+    constructor = 0,
+    method = 1,
+    get = 2,
+    set = 3,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_METHOD_DEF_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const MethodDefinitionType = enum(u8) {
+    method_definition = 0,
+    ts_abstract_method_definition = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_METHOD_DEF_TYPE", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const PropertyDefinitionType = enum(u8) {
+    property_definition = 0,
+    ts_abstract_property_definition = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_PROP_DEF_TYPE", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const AccessorPropertyType = enum(u8) {
+    accessor_property = 0,
+    ts_abstract_accessor_property = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_ACCESSOR_PROP_TYPE", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const ImportOrExportKind = enum(u8) {
+    value = 0,
+    @"type" = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_IMPORT_EXPORT_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const WithClauseKeyword = enum(u8) {
+    with = 0,
+    assert = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_WITH_CLAUSE_KEYWORD", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const TSTypeOperatorOperator = enum(u8) {
+    keyof = 0,
+    unique = 1,
+    readonly = 2,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_TS_TYPE_OP", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const TSMethodSignatureKind = enum(u8) {
+    method = 0,
+    get = 1,
+    set = 2,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_TS_METHOD_SIG_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const TSNamespaceDeclarationKind = enum(u8) {
+    module = 0,
+    namespace = 1,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_TS_NAMESPACE_KIND", .c_case = .upper, .rust_case = .pascal };
 };
 
 pub const Accessibility = enum(u8) {
@@ -613,7 +971,7 @@ pub const Shorthand = extern struct {
 
 pub const ObjectMethodProperty = extern struct {
     subtree_size: u32,
-    kind: ast.ObjectMethodKind,
+    kind: ObjectMethodKind,
 };
 
 pub const TypeArguments = extern struct {
@@ -639,28 +997,28 @@ pub const NewExpression = extern struct {
 
 pub const UpdateExpression = extern struct {
     subtree_size: u32,
-    operator: ast.UpdateOperator,
+    operator: UpdateOperator,
     prefix: bool,
 };
 
 pub const UnaryExpression = extern struct {
     subtree_size: u32,
-    operator: ast.UnaryOperator,
+    operator: UnaryOperator,
 };
 
 pub const LogicalExpression = extern struct {
     subtree_size: u32,
-    operator: ast.LogicalOperator,
+    operator: LogicalOperator,
 };
 
 pub const BinaryExpression = extern struct {
     subtree_size: u32,
-    operator: ast.BinaryOperator,
+    operator: BinaryOperator,
 };
 
 pub const AssignmentExpression = extern struct {
     subtree_size: u32,
-    operator: ast.AssignmentOperator,
+    operator: AssignmentOperator,
 };
 
 pub const Rest = extern struct {
@@ -675,7 +1033,7 @@ pub const AssignmentTargetPropertyIdentifier = extern struct {
 
 pub const VariableDeclaration = extern struct {
     subtree_size: u32,
-    kind: ast.VariableDeclarationKind,
+    kind: VariableDeclarationKind,
     declare: bool,
 };
 
@@ -734,13 +1092,13 @@ pub const TypeAnnotation = extern struct {
 
 pub const Function = extern struct {
     subtree_size: u32,
-    kind: ast.FunctionType,
+    kind: FunctionType,
     flags: FunctionFlags,
 };
 
 pub const FormalParameters = extern struct {
     subtree_size: u32,
-    kind: ast.FormalParameterKind,
+    kind: FormalParameterKind,
 };
 
 pub const FormalParameter = extern struct {
@@ -765,29 +1123,29 @@ pub const YieldExpression = extern struct {
 
 pub const Class = extern struct {
     subtree_size: u32,
-    kind: ast.ClassType,
+    kind: ClassType,
     declare: bool,
     is_abstract: bool,
 };
 
 pub const MethodDefinition = extern struct {
     subtree_size: u32,
-    kind: ast.MethodDefinitionKind,
-    method_type: ast.MethodDefinitionType,
+    kind: MethodDefinitionKind,
+    method_type: MethodDefinitionType,
     accessibility: Accessibility,
     flags: MethodFlags,
 };
 
 pub const PropertyDefinition = extern struct {
     subtree_size: u32,
-    kind: ast.PropertyDefinitionType,
+    kind: PropertyDefinitionType,
     accessibility: Accessibility,
     flags: PropertyFlags,
 };
 
 pub const AccessorProperty = extern struct {
     subtree_size: u32,
-    kind: ast.AccessorPropertyType,
+    kind: AccessorPropertyType,
     accessibility: Accessibility,
     flags: AccessorFlags,
 };
@@ -800,7 +1158,7 @@ pub const ImportExpression = extern struct {
 
 pub const ImportDeclaration = extern struct {
     subtree_size: u32,
-    kind: ast.ImportOrExportKind,
+    kind: ImportOrExportKind,
     phase: ImportPhase,
     /// Distinguishes `import {} from "x"` from `import "x"`.
     empty_specifiers: bool,
@@ -808,12 +1166,12 @@ pub const ImportDeclaration = extern struct {
 
 pub const ModuleSpecifier = extern struct {
     subtree_size: u32,
-    kind: ast.ImportOrExportKind,
+    kind: ImportOrExportKind,
 };
 
 pub const WithClause = extern struct {
     subtree_size: u32,
-    keyword: ast.WithClauseKeyword,
+    keyword: WithClauseKeyword,
 };
 
 pub const JsxElement = extern struct {
@@ -839,7 +1197,7 @@ pub const TsEnumMember = extern struct {
 
 pub const TsTypeOperator = extern struct {
     subtree_size: u32,
-    operator: ast.TSTypeOperatorOperator,
+    operator: TSTypeOperatorOperator,
 };
 
 pub const TsNamedTupleMember = extern struct {
@@ -877,7 +1235,7 @@ pub const Signature = extern struct {
 
 pub const TsMethodSignature = extern struct {
     subtree_size: u32,
-    kind: ast.TSMethodSignatureKind,
+    kind: TSMethodSignatureKind,
     optional: bool,
 };
 
@@ -894,7 +1252,7 @@ pub const TsExternalModuleDeclaration = extern struct {
 
 pub const TsNamespaceDeclaration = extern struct {
     subtree_size: u32,
-    kind: ast.TSNamespaceDeclarationKind,
+    kind: TSNamespaceDeclarationKind,
     declare: bool,
 };
 
@@ -936,7 +1294,8 @@ comptime {
     const tags = std.meta.fieldNames(Tag);
     const members = std.meta.fieldNames(Data)[3..];
     if (tags.len != 196 or members.len != tags.len) @compileError("expected one Data member per Tag");
-    if (@sizeOf(Data) != 8 or @sizeOf(SourceType) != 4) @compileError("unexpected flat ABI");
+    if (@sizeOf(Data) != 8 or @sizeOf(SourceType) != 4 or @sizeOf(Span) != 8 or @sizeOf(Node) != 4 or @sizeOf(OptNode) != 4)
+        @compileError("unexpected flat ABI");
     for (tags, members) |tag, member| {
         if (!std.mem.eql(u8, tag, member)) @compileError("expected Data member " ++ tag);
         const kind = @field(Tag, tag);
@@ -944,8 +1303,9 @@ comptime {
         if (kind.hasTokenLen() != (T == Leaf or T == BooleanLiteral) or kind.isText() != (T == Text))
             @compileError("incorrect leaf storage group for " ++ tag);
         if (kind.isLeaf()) continue;
-        if (@offsetOf(T, "subtree_size") != 0 or @FieldType(T, "subtree_size") != u32)
+        if (@offsetOf(T, "subtree_size") != 0 or @FieldType(T, "subtree_size") != u32) {
             @compileError("invalid subtree size for " ++ tag);
+        }
     }
 }
 
@@ -953,8 +1313,6 @@ const ffizz = .{
     .c_type_macro = "OXC_FLAT_TYPE",
     .c_macro_defaults = false,
     .c_preamble =
-    \\#include "oxc_parser.h"
-    \\
     \\/* Override either macro before including this header to choose your own
     \\ * type and enumerator names. The exported function symbols stay the same. */
     \\#ifndef OXC_FLAT_TYPE
@@ -964,30 +1322,158 @@ const ffizz = .{
     \\#define OXC_FLAT_TAG(name) OXC_FLAT_##name
     \\#endif
     \\
-    \\/* The data union reuses the operator and declaration enums in oxc_parser.h. */
-    \\#define OXC_FLAT_AST_TYPE(name) Oxc##name
+    \\#define OXC_FLAT_ENUM_COMMENT_PLACEMENT(name) OXC_FLAT_TAG(COMMENT_PLACEMENT_##name)
+    \\#define OXC_FLAT_ENUM_COMMENT_KIND(name) OXC_FLAT_TAG(COMMENT_KIND_##name)
+    \\#define OXC_FLAT_ENUM_COMMENT_POSITION(name) OXC_FLAT_TAG(COMMENT_POSITION_##name)
+    \\#define OXC_FLAT_ENUM_COMMENT_CONTENT(name) OXC_FLAT_TAG(COMMENT_CONTENT_##name)
+    \\#define OXC_FLAT_ENUM_LANGUAGE(name) OXC_FLAT_TAG(LANGUAGE_##name)
+    \\#define OXC_FLAT_ENUM_MODULE_KIND(name) OXC_FLAT_TAG(MODULE_KIND_##name)
+    \\#define OXC_FLAT_ENUM_LANGUAGE_VARIANT(name) OXC_FLAT_TAG(LANGUAGE_VARIANT_##name)
+    \\#define OXC_FLAT_ENUM_OBJECT_METHOD_KIND(name) OXC_FLAT_TAG(OBJECT_METHOD_KIND_##name)
+    \\#define OXC_FLAT_ENUM_UPDATE_OP(name) OXC_FLAT_TAG(UPDATE_OP_##name)
+    \\#define OXC_FLAT_ENUM_UNARY_OP(name) OXC_FLAT_TAG(UNARY_OP_##name)
+    \\#define OXC_FLAT_ENUM_LOGICAL_OP(name) OXC_FLAT_TAG(LOGICAL_OP_##name)
+    \\#define OXC_FLAT_ENUM_BINARY_OP(name) OXC_FLAT_TAG(BINARY_OP_##name)
+    \\#define OXC_FLAT_ENUM_ASSIGN_OP(name) OXC_FLAT_TAG(ASSIGN_OP_##name)
+    \\#define OXC_FLAT_ENUM_VAR_DECL_KIND(name) OXC_FLAT_TAG(VAR_DECL_KIND_##name)
+    \\#define OXC_FLAT_ENUM_FUNCTION_TYPE(name) OXC_FLAT_TAG(FUNCTION_TYPE_##name)
+    \\#define OXC_FLAT_ENUM_FORMAL_PARAM_KIND(name) OXC_FLAT_TAG(FORMAL_PARAM_KIND_##name)
+    \\#define OXC_FLAT_ENUM_CLASS_TYPE(name) OXC_FLAT_TAG(CLASS_TYPE_##name)
+    \\#define OXC_FLAT_ENUM_METHOD_DEF_KIND(name) OXC_FLAT_TAG(METHOD_DEF_KIND_##name)
+    \\#define OXC_FLAT_ENUM_METHOD_DEF_TYPE(name) OXC_FLAT_TAG(METHOD_DEF_TYPE_##name)
+    \\#define OXC_FLAT_ENUM_PROP_DEF_TYPE(name) OXC_FLAT_TAG(PROP_DEF_TYPE_##name)
+    \\#define OXC_FLAT_ENUM_ACCESSOR_PROP_TYPE(name) OXC_FLAT_TAG(ACCESSOR_PROP_TYPE_##name)
+    \\#define OXC_FLAT_ENUM_IMPORT_EXPORT_KIND(name) OXC_FLAT_TAG(IMPORT_EXPORT_KIND_##name)
+    \\#define OXC_FLAT_ENUM_WITH_CLAUSE_KEYWORD(name) OXC_FLAT_TAG(WITH_CLAUSE_KEYWORD_##name)
+    \\#define OXC_FLAT_ENUM_TS_TYPE_OP(name) OXC_FLAT_TAG(TS_TYPE_OP_##name)
+    \\#define OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(name) OXC_FLAT_TAG(TS_METHOD_SIG_KIND_##name)
+    \\#define OXC_FLAT_ENUM_TS_NAMESPACE_KIND(name) OXC_FLAT_TAG(TS_NAMESPACE_KIND_##name)
     ,
     .c_epilogue =
-    \\#undef OXC_FLAT_AST_TYPE
+    \\#undef OXC_FLAT_ENUM_COMMENT_PLACEMENT
+    \\#undef OXC_FLAT_ENUM_COMMENT_KIND
+    \\#undef OXC_FLAT_ENUM_COMMENT_POSITION
+    \\#undef OXC_FLAT_ENUM_COMMENT_CONTENT
+    \\#undef OXC_FLAT_ENUM_LANGUAGE
+    \\#undef OXC_FLAT_ENUM_MODULE_KIND
+    \\#undef OXC_FLAT_ENUM_LANGUAGE_VARIANT
+    \\#undef OXC_FLAT_ENUM_OBJECT_METHOD_KIND
+    \\#undef OXC_FLAT_ENUM_UPDATE_OP
+    \\#undef OXC_FLAT_ENUM_UNARY_OP
+    \\#undef OXC_FLAT_ENUM_LOGICAL_OP
+    \\#undef OXC_FLAT_ENUM_BINARY_OP
+    \\#undef OXC_FLAT_ENUM_ASSIGN_OP
+    \\#undef OXC_FLAT_ENUM_VAR_DECL_KIND
+    \\#undef OXC_FLAT_ENUM_FUNCTION_TYPE
+    \\#undef OXC_FLAT_ENUM_FORMAL_PARAM_KIND
+    \\#undef OXC_FLAT_ENUM_CLASS_TYPE
+    \\#undef OXC_FLAT_ENUM_METHOD_DEF_KIND
+    \\#undef OXC_FLAT_ENUM_METHOD_DEF_TYPE
+    \\#undef OXC_FLAT_ENUM_PROP_DEF_TYPE
+    \\#undef OXC_FLAT_ENUM_ACCESSOR_PROP_TYPE
+    \\#undef OXC_FLAT_ENUM_IMPORT_EXPORT_KIND
+    \\#undef OXC_FLAT_ENUM_WITH_CLAUSE_KEYWORD
+    \\#undef OXC_FLAT_ENUM_TS_TYPE_OP
+    \\#undef OXC_FLAT_ENUM_TS_METHOD_SIG_KIND
+    \\#undef OXC_FLAT_ENUM_TS_NAMESPACE_KIND
     \\
     \\#ifdef __cplusplus
     \\extern "C" {
     \\#endif
     \\
-    \\/* Pass a live, non-null root. The returned buffer owns all arrays
-    \\ * independently of the parser arena. Keep the source for spans and plain text.
-    \\ * See Buffer, Tag and Data for indexing and compressed end offsets. */
-    \\OXC_FLAT_TYPE(Buffer) oxc_flat_from_program(const OxcProgram *program);
-    \\OXC_FLAT_TYPE(Buffer) oxc_flat_from_expression(const OxcExpression *expression);
+    \\/* Allocator hooks that the host program must provide (or define OXC_FLAT_DEFAULT_ALLOCATOR in one .c/.cpp file). */
+    \\extern void *oxc_alloc(size_t size, size_t align);
+    \\extern void  oxc_dealloc(void *ptr, size_t size, size_t align);
+    \\extern void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
+    \\
+    \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, OXC_FLAT_TYPE(SourceType) source_type);
+    \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, OXC_FLAT_TYPE(SourceType) source_type);
     \\void oxc_flat_free(OXC_FLAT_TYPE(Buffer) buffer);
     \\
     \\#ifdef __cplusplus
     \\}
     \\#endif
+    \\
+    \\#ifdef OXC_FLAT_DEFAULT_ALLOCATOR
+    \\#include <stdlib.h>
+    \\#include <string.h>
+    \\
+    \\#ifdef __cplusplus
+    \\extern "C" {
+    \\#endif
+    \\
+    \\void *oxc_alloc(size_t size, size_t align) {
+    \\    if (size == 0) return NULL;
+    \\#ifdef _WIN32
+    \\    return _aligned_malloc(size, align < sizeof(void *) ? sizeof(void *) : align);
+    \\#else
+    \\    void *p = NULL;
+    \\    if (align < sizeof(void *)) align = sizeof(void *);
+    \\    if (posix_memalign(&p, align, size) != 0) return NULL;
+    \\    return p;
+    \\#endif
+    \\}
+    \\
+    \\void oxc_dealloc(void *ptr, size_t size, size_t align) {
+    \\    (void)size;
+    \\    (void)align;
+    \\#ifdef _WIN32
+    \\    _aligned_free(ptr);
+    \\#else
+    \\    free(ptr);
+    \\#endif
+    \\}
+    \\
+    \\void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size) {
+    \\    void *p = oxc_alloc(new_size, align);
+    \\    if (p && ptr) {
+    \\        size_t n = old_size < new_size ? old_size : new_size;
+    \\        memcpy(p, ptr, n);
+    \\    }
+    \\    oxc_dealloc(ptr, old_size, align);
+    \\    return p;
+    \\}
+    \\
+    \\#ifdef __cplusplus
+    \\}
+    \\#endif
+    \\#endif /* OXC_FLAT_DEFAULT_ALLOCATOR */
+    \\
+    \\static inline bool oxc_flat_is_leaf(OXC_FLAT_TYPE(Tag) tag) {
+    \\    return (uint8_t)tag < (uint8_t)OXC_FLAT_TAG(PROGRAM);
+    \\}
+    \\
+    \\static inline uint32_t oxc_flat_subtree_size(const OXC_FLAT_TYPE(Buffer) *buf, OXC_FLAT_TYPE(Node) node) {
+    \\    return oxc_flat_is_leaf(buf->tags[node]) ? 1u : buf->data[node].subtree_size;
+    \\}
+    \\
+    \\static inline uint32_t oxc_flat_popcount64(uint64_t x) {
+    \\#if defined(__GNUC__) || defined(__clang__)
+    \\    return (uint32_t)__builtin_popcountll(x);
+    \\#else
+    \\    x -= (x >> 1) & UINT64_C(0x5555555555555555);
+    \\    x = (x & UINT64_C(0x3333333333333333)) + ((x >> 2) & UINT64_C(0x3333333333333333));
+    \\    x = (x + (x >> 4)) & UINT64_C(0x0f0f0f0f0f0f0f0f);
+    \\    return (uint32_t)((x * UINT64_C(0x0101010101010101)) >> 56);
+    \\#endif
+    \\}
+    \\
+    \\static inline uint32_t oxc_flat_end(const OXC_FLAT_TYPE(Buffer) *buf, OXC_FLAT_TYPE(Node) node) {
+    \\    uint8_t tag = (uint8_t)buf->tags[node];
+    \\    if (tag < (uint8_t)OXC_FLAT_TAG(IDENTIFIER_NAME)) {
+    \\        return buf->starts[node] + buf->data[node].token_len;
+    \\    }
+    \\    if (tag < (uint8_t)OXC_FLAT_TAG(TEMPLATE_ELEMENT) && !buf->data[node].text.len.in_bytes) {
+    \\        return buf->starts[node] + buf->data[node].text.offset;
+    \\    }
+    \\    uint32_t chunk = node >> 6;
+    \\    uint64_t mask = (~UINT64_C(0)) >> (63u - (node & 63u));
+    \\    uint32_t rank = buf->end_bases[chunk] + oxc_flat_popcount64(buf->end_bits[chunk] & mask);
+    \\    return buf->ends[rank - 1u];
+    \\}
+    \\
+    \\static inline OXC_FLAT_TYPE(Node) oxc_flat_subtree_start(const OXC_FLAT_TYPE(Buffer) *buf, OXC_FLAT_TYPE(Node) node) {
+    \\    return node + 1u - oxc_flat_subtree_size(buf, node);
+    \\}
     ,
-    .imports = .{.{
-        .zig = "ast",
-        .c_macro = "OXC_FLAT_AST_TYPE",
-        .rust_path = "oxc_ast::ast",
-    }},
 };

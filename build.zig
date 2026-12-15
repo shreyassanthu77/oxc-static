@@ -8,11 +8,21 @@ pub fn build(b: *std.Build) !void {
 
     const oxc = try Oxc.get(b, target, local_lib);
 
+    const alloc_mod = b.createModule(.{
+        .root_source_file = b.path("src/lib/alloc.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = false,
+    });
+
     const oxc_mod = b.addModule("oxc", .{
         .root_source_file = b.path("src/lib/oxc/root.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = false,
+        .imports = &.{
+            .{ .name = "oxc_alloc", .module = alloc_mod },
+        },
     });
     oxc_mod.addObjectFile(oxc.parser);
 
@@ -118,7 +128,9 @@ pub fn build(b: *std.Build) !void {
             .target = target,
             .optimize = optimize,
             .link_libc = false,
-            .imports = &.{.{ .name = "oxc", .module = oxc_mod }},
+            .imports = &.{
+                .{ .name = "oxc_alloc", .module = alloc_mod },
+            },
         });
         flat_mod.addObjectFile(archive);
 
@@ -128,7 +140,6 @@ pub fn build(b: *std.Build) !void {
                 .target = target,
                 .optimize = optimize,
                 .imports = &.{
-                    .{ .name = "oxc", .module = oxc_mod },
                     .{ .name = "oxc_flat", .module = flat_mod },
                 },
             }),
@@ -143,7 +154,7 @@ pub fn build(b: *std.Build) !void {
         const gen = ffizz.init(b);
         const types = b.path("src/lib/flat/types.zig");
         const update = b.addUpdateSourceFiles();
-        update.addCopyFileToSource(gen.gen(types, .rust), "rslib/flat/src/types.rs");
+        update.addCopyFileToSource(gen.gen(types, .rust), "rslib/flat_parser/src/types.rs");
         update.addCopyFileToSource(gen.gen(types, .c), "include/oxc_flat.h");
         b.step("flat-types", "Regenerate oxc_flat Rust types and C header").dependOn(&update.step);
     }

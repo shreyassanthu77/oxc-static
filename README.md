@@ -1,10 +1,10 @@
 # oxc-static
 
-Zero-dependency (no libc, no `libm`, no I/O, no `malloc`), zero-copy [`oxc_parser`](https://github.com/oxc-project/oxc) + optional `oxc_semantic` static libraries and bindings for **Zig** (0.17+) and **C / C++** (C11+).
+Zero-dependency (no libc, no `libm`, no I/O, no `malloc`), zero-copy [`oxc_parser`](https://github.com/oxc-project/oxc), optional `oxc_semantic`, and optional standalone `oxc_flat` (flat postorder syntax tree, zero dependency on `oxc_parser`) static libraries and bindings for **Zig** (0.17+) and **C / C++** (C11+; C23 / C++17 for `oxc_flat.h`).
 
 - All allocations are routed through your allocator (`std.mem.Allocator` in Zig, or 3 allocator hooks in C).
-- AST nodes are read directly out of Oxc's arena via `#[repr(C)]` structs (comptime/`_Static_assert` layout-checked against `oxc_ast`).
-- Prebuilt bare static archives are shipped for **11 targets** (`x86_64`/`aarch64`/`riscv64`/`arm`/`x86` Linux/ELF/BSD/freestanding, `x86_64`/`aarch64` macOS, `x86_64`/`aarch64`/`x86` Windows, and `wasm32` for `wasm32-freestanding`/`wasi`): `oxc_parser` (~430–620 KB) and optional `oxc_semantic` (~110–180 KB), each lazily fetched by Zig only when imported.
+- `oxc_parser` AST nodes are read directly out of Oxc's arena via `#[repr(C)]` structs (comptime/`_Static_assert` layout-checked against `oxc_ast`); `oxc_flat` emits compact owned postorder columns directly without `oxc_parser`.
+- Prebuilt bare static archives are shipped for **11 targets** (`x86_64`/`aarch64`/`riscv64`/`arm`/`x86` Linux/ELF/BSD/freestanding, `x86_64`/`aarch64` macOS, `x86_64`/`aarch64`/`x86` Windows, and `wasm32` for `wasm32-freestanding`/`wasi`): `oxc_parser` (~430–620 KB), optional `oxc_semantic` (~110–180 KB), and optional standalone `oxc_flat`, each lazily fetched by Zig only when imported.
 
 ## Zig
 
@@ -22,6 +22,8 @@ const oxc_dep = b.dependency("oxc_static", .{
 exe.root_module.addImport("oxc", oxc_dep.module("oxc"));
 // Optional: only fetches liboxc_semantic.a if imported
 exe.root_module.addImport("oxc_semantic", oxc_dep.module("oxc_semantic"));
+// Optional standalone flat postorder AST (zero dependency on `oxc`)
+exe.root_module.addImport("oxc_flat", oxc_dep.module("oxc_flat"));
 ```
 
 ```zig
@@ -72,11 +74,38 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
+Or use standalone `oxc_flat` (no dependency on `oxc`):
+
+```zig
+const std = @import("std");
+const Ast = @import("oxc_flat");
+
+pub fn main(init: std.process.Init) !void {
+    const source = "const x: number = 1 + 2;";
+    var ast = Ast.parse(init.gpa, source, .ts);
+    defer ast.deinit();
+
+    var walk: Ast.Walk = .empty;
+    defer walk.deinit(init.gpa);
+    try walk.start(init.gpa, &ast, ast.root());
+    while (try walk.next(init.gpa)) |ev| switch (ev) {
+        .enter => |n| switch (ast.tags[n.index()]) {
+            .binding_identifier => std.debug.print("var {s} ({s})\n", .{
+                ast.decoded(n, source).?,
+                ast.span(n).text(source),
+            }),
+            else => {},
+        },
+        .leave => {},
+    };
+}
+```
+
 ## C / C++
 
-Download `oxc_parser-<target>.tar.gz` (and optionally `oxc_semantic-<target>.tar.gz`) from [Releases](https://github.com/shreyassanthu77/oxc-static/releases) — they contain `liboxc_parser.a` + `oxc_parser.h` (and `liboxc_semantic.a` + `oxc_semantic.h`).
+Download `oxc_parser-<target>.tar.gz` (and optionally `oxc_semantic-<target>.tar.gz` or standalone `oxc_flat-<target>.tar.gz`) from [Releases](https://github.com/shreyassanthu77/oxc-static/releases) — they contain `liboxc_parser.a` + `oxc_parser.h`, `liboxc_semantic.a` + `oxc_semantic.h`, and `liboxc_flat.a` + `oxc_flat.h`.
 
-Either implement the 3 allocator hooks yourself (`oxc_alloc`, `oxc_dealloc`, `oxc_realloc`), or define `OXC_PARSER_DEFAULT_ALLOCATOR` in **one** `.c` file:
+Either implement the 3 allocator hooks yourself (`oxc_alloc`, `oxc_dealloc`, `oxc_realloc`), or define `OXC_PARSER_DEFAULT_ALLOCATOR` (or `OXC_FLAT_DEFAULT_ALLOCATOR` for standalone `oxc_flat`) in **one** `.c`/`.cpp` file:
 
 ```c
 #define _POSIX_C_SOURCE 200112L
@@ -123,7 +152,37 @@ cc -std=c11 -O3 main.c liboxc_parser.a -o main
 cc -std=c11 -O3 main.c liboxc_parser.a liboxc_semantic.a -o main
 ```
 
-For custom / `nostd` allocators, omit `#define OXC_PARSER_DEFAULT_ALLOCATOR` and define:
+Standalone `oxc_flat` (C23 / C++17):
+
+```c
+#define _POSIX_C_SOURCE 200112L
+#include <stdio.h>
+#include <string.h>
+
+#define OXC_FLAT_DEFAULT_ALLOCATOR
+#include "oxc_flat.h"
+
+int main(void) {
+    const char *src = "const x: number = 1 + 2;";
+    OxcFlatSourceType st = {
+        .language = OXC_FLAT_LANGUAGE_TYPE_SCRIPT,
+        .module_kind = OXC_FLAT_MODULE_KIND_MODULE,
+        .variant = OXC_FLAT_LANGUAGE_VARIANT_STANDARD,
+        .extension = 255,
+    };
+
+    OxcFlatParseResult res = oxc_flat_parse((const uint8_t *)src, strlen(src), st);
+    printf("nodes=%zu errors=%zu\n", res.buffer.len, res.error_count);
+    oxc_flat_free(res.buffer);
+    return 0;
+}
+```
+
+```sh
+cc -std=c23 -O3 main.c liboxc_flat.a -o main
+```
+
+For custom / `nostd` allocators, omit `#define OXC_PARSER_DEFAULT_ALLOCATOR` / `#define OXC_FLAT_DEFAULT_ALLOCATOR` and define:
 
 ```c
 void *oxc_alloc(size_t size, size_t align);
@@ -144,10 +203,11 @@ cargo run --release --manifest-path rslib/Cargo.toml -p gen_zig_ast
 # Regenerate the Rust and C bindings from src/lib/flat/types.zig
 zig build flat-types
 
-# Build local rslib automatically and run Zig tests & C11 header layout checks
+# Build local rslib automatically and run Zig tests & C header layout checks
 zig build test -Dlocal=true
 cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_parser.h
 cc -std=c11 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_semantic.h
+zig cc -std=c23 -Wall -Wextra -Werror -x c -fsyntax-only include/oxc_flat.h
 ```
 
 ## License

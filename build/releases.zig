@@ -142,7 +142,7 @@ pub const crates = [_]Crate{
         .cargo_name = "oxc_flat_zig",
         .pkg_prefix = "oxc_flat",
         .header_file = "oxc_flat.h",
-        .exports = &.{ "oxc_flat_from_program", "oxc_flat_from_expression", "oxc_flat_free" },
+        .exports = &.{ "oxc_flat_parse", "oxc_flat_parse_expression", "oxc_flat_free" },
     },
 };
 
