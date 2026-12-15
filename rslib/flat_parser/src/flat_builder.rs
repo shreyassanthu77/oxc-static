@@ -88,13 +88,17 @@ pub struct FlatBuilder<'a> {
 impl<'a> FlatBuilder<'a> {
     /// Create a new empty builder referencing `source` for plain-text elision checks.
     pub fn new(source: &'a [u8]) -> Self {
+        // Start on the same power-of-two growth curve as Vec. Bound speculative
+        // storage to ~512 KiB even for a huge comment, string, or invalid input.
+        let rows = (source.len() / 10).clamp(8, 1 << 15).next_power_of_two();
+        let chunks = rows.div_ceil(64);
         Self {
-            tags: Vec::new(),
-            data: Vec::new(),
-            starts: Vec::new(),
-            ends: Vec::new(),
-            end_bases: Vec::new(),
-            end_bits: Vec::new(),
+            tags: Vec::with_capacity(rows),
+            data: Vec::with_capacity(rows),
+            starts: Vec::with_capacity(rows),
+            ends: Vec::with_capacity(rows / 2),
+            end_bases: Vec::with_capacity(chunks),
+            end_bits: Vec::with_capacity(chunks),
             bytes: Vec::new(),
             regex: RegexBuilder::new(),
             source,

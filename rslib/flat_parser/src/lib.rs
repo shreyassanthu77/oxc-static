@@ -444,7 +444,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             }
 
             // Reset flat buffer to an empty Program node on fatal error.
-            parser.flat = FlatBuilder::new(parser.source_text.as_bytes());
+            parser.flat = FlatBuilder::new(&[]);
             let mark = parser.flat.mark();
             let span = Span::new(0, 0);
             let mut data = ZERO;
