@@ -59,7 +59,7 @@ impl<'a> ParsedModuleExportName<'a> {
 }
 
 struct ExportSpecifierInfo<'a> {
-    local_node: Node,
+    local_node: Option<Node>,
     local: ParsedModuleExportName<'a>,
     exported: ParsedModuleExportName<'a>,
 }
@@ -574,13 +574,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     );
                 }
                 let modifiers = self.parse_modifiers(false, false);
-                let _class_decl =
+                let class_decl =
                     self.parse_class_declaration(class_start, &modifiers, decorators_mark);
                 let export_decl = self
                     .flat
                     .close(decorators_mark, Tag::ExportDeclaration, self.end_span(start), ZERO)
                     .expect("flat buffer");
                 if self.ctx.has_top_level() {
+                    self.record_exported_declaration_bindings(class_decl);
                     self.module_record_builder.set_module_syntax();
                 }
                 export_decl
@@ -708,7 +709,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         }
 
                         // `local` becomes a reference for `export { local }`.
-                        self.flat.patch_tag(info.local_node, Tag::IdentifierReference);
+                        if let Some(local_node) = info.local_node {
+                            self.flat.patch_tag(local_node, Tag::IdentifierReference);
+                        }
                     }
                 }
             }
@@ -717,6 +720,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.asi();
         let span = self.end_span(start);
         if self.ctx.has_top_level() {
+            for info in &specifier_infos {
+                let name = self.allocator().alloc_str(info.exported.name_str());
+                self.module_record_builder.record_export_binding(name.into(), info.exported.span());
+            }
             self.module_record_builder.set_module_syntax();
         }
         let mut data = ZERO;
@@ -738,16 +745,91 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             if self.is_ts { self.eat_modifiers_before_declaration() } else { Modifiers::empty() };
         self.ctx = self.ctx.union_ambient_if(modifiers.contains_declare());
 
-        let _declaration = self.parse_declaration(decl_start, &modifiers, decorators_mark);
+        let declaration = self.parse_declaration(decl_start, &modifiers, decorators_mark);
         self.ctx = reserved_ctx;
         let export_decl = self
             .flat
             .close(decorators_mark, Tag::ExportDeclaration, self.end_span(start), ZERO)
             .expect("flat buffer");
         if self.ctx.has_top_level() {
+            self.record_exported_declaration_bindings(declaration);
             self.module_record_builder.set_module_syntax();
         }
         export_decl
+    }
+
+    fn record_exported_declaration_bindings(&mut self, decl: Node) {
+        if self.is_ts {
+            return;
+        }
+        match self.flat.tag(decl) {
+            Tag::VariableDeclaration => {
+                let start = self.flat.subtree_start(decl);
+                let mut cur = decl.0;
+                while cur > start {
+                    let child = Node(cur - 1);
+                    if self.flat.tag(child) == Tag::VariableDeclarator
+                        && let Some(id) = self.flat_first_child(child)
+                    {
+                        self.record_binding_pattern_exports(id);
+                    }
+                    cur = self.flat.subtree_start(child);
+                }
+            }
+            Tag::Function | Tag::Class => {
+                let start = self.flat.subtree_start(decl);
+                let mut cur = decl.0;
+                while cur > start {
+                    let child = Node(cur - 1);
+                    if self.flat.tag(child) == Tag::BindingIdentifier {
+                        let name = self.allocator().alloc_str(self.flat.text_str(child));
+                        let span = self.flat.span(child);
+                        self.module_record_builder.record_export_binding(name.into(), span);
+                        break;
+                    }
+                    cur = self.flat.subtree_start(child);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn record_binding_pattern_exports(&mut self, pattern: Node) {
+        match self.flat.tag(pattern) {
+            Tag::BindingIdentifier => {
+                let name = self.allocator().alloc_str(self.flat.text_str(pattern));
+                let span = self.flat.span(pattern);
+                self.module_record_builder.record_export_binding(name.into(), span);
+            }
+            Tag::AssignmentPattern | Tag::BindingRestElement => {
+                if let Some(inner) = self.flat_first_child(pattern) {
+                    self.record_binding_pattern_exports(inner);
+                }
+            }
+            Tag::BindingProperty => {
+                // `BindingProperty` children are `[key, value]`; `value` is the last child.
+                let start = self.flat.subtree_start(pattern);
+                if pattern.0 > start {
+                    let value = Node(pattern.0 - 1);
+                    self.record_binding_pattern_exports(value);
+                }
+            }
+            Tag::ArrayPattern | Tag::ObjectPattern => {
+                // Collect direct children in source order so duplicate-export diagnostics match.
+                let start = self.flat.subtree_start(pattern);
+                let mut children = Vec::new();
+                let mut cur = pattern.0;
+                while cur > start {
+                    let child = Node(cur - 1);
+                    children.push(child);
+                    cur = self.flat.subtree_start(child);
+                }
+                for child in children.into_iter().rev() {
+                    self.record_binding_pattern_exports(child);
+                }
+            }
+            _ => {}
+        }
     }
 
     // export default HoistableDeclaration[~Yield, +Await, +Default]
@@ -759,13 +841,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         decorators_cp: FlatCheckpoint,
     ) -> Node {
         let mark = Mark(decorators_cp.len());
+        let default_keyword_span = self.cur_token().span();
         self.advance(Kind::Default);
         let _declaration = self.parse_export_default_declaration_kind(decorators_cp);
         let span = self.end_span(start);
         let export_default_decl =
             self.flat.close(mark, Tag::ExportDefaultDeclaration, span, ZERO).expect("flat buffer");
         if self.ctx.has_top_level() {
-            self.module_record_builder.set_module_syntax();
+            self.module_record_builder.record_default_export(default_keyword_span);
         }
         export_default_decl
     }
@@ -890,9 +973,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     ) -> Node {
         let mark = self.flat.mark();
         self.bump_any(); // bump `star`
-        if self.eat(Kind::As) {
-            let _exported = self.parse_module_export_name();
-        }
+        let exported = if self.eat(Kind::As) { Some(self.parse_module_export_name()) } else { None };
         self.expect(Kind::From);
         let _source = self.parse_literal_string();
         let _with_clause = self.parse_import_attributes();
@@ -903,6 +984,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let export_all_decl =
             self.flat.close(mark, Tag::ExportAllDeclaration, span, data).expect("flat buffer");
         if self.ctx.has_top_level() {
+            if let Some(exported_node) = exported {
+                let name = self.allocator().alloc_str(self.flat.text_str(exported_node));
+                let span = self.flat.span(exported_node);
+                self.module_record_builder.record_export_binding(name.into(), span);
+            }
             self.module_record_builder.set_module_syntax();
         }
         export_all_decl
@@ -944,7 +1030,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return (
                 self.dummy_node(),
                 (specifier_type == ImportOrExport::Export).then(|| ExportSpecifierInfo {
-                    local_node: Node(0),
+                    local_node: None,
                     local: ParsedModuleExportName::Identifier(Span::empty(specifier_start), ""),
                     exported: ParsedModuleExportName::Identifier(Span::empty(specifier_start), ""),
                 }),
@@ -1001,18 +1087,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 // { type "something" ...? }
                 kind = ImportOrExportKind::Type;
                 check_identifier_token = self.cur_token();
-                if let Some(parsed) = self.eat_module_export_name() {
-                    name = parsed;
-                }
+                name = self.eat_module_export_name().unwrap_or_else(|| {
+                    ParsedModuleExportName::Identifier(Span::empty(self.cur_start()), "")
+                });
             }
         }
 
         if can_parse_as_keyword && self.eat(Kind::As) {
             property_name = Some(name);
             check_identifier_token = self.cur_token();
-            if let Some(parsed) = self.eat_module_export_name() {
-                name = parsed;
-            }
+            name = self.eat_module_export_name().unwrap_or_else(|| {
+                ParsedModuleExportName::Identifier(Span::empty(self.cur_start()), "")
+            });
         }
 
         if kind == ImportOrExportKind::Type && type_or_name_token.escaped() {
@@ -1068,7 +1154,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     .flat
                     .close(mark, Tag::ExportSpecifier, self.end_span(specifier_start), data)
                     .expect("flat buffer");
-                (node, Some(ExportSpecifierInfo { local_node, local, exported: name }))
+                (node, Some(ExportSpecifierInfo { local_node: Some(local_node), local, exported: name }))
             }
         }
     }

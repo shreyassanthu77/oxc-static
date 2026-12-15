@@ -94,7 +94,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
 
         let cur_kind = self.cur_kind();
-        let id = if cur_kind == Kind::Ident {
+        let _id = if cur_kind == Kind::Ident {
             Some(self.parse_plain_binding_identifier())
         } else if cur_kind.is_binding_identifier()
             && !(cur_kind == Kind::Implements

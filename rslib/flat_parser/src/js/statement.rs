@@ -8,7 +8,7 @@ use crate::{
     Context, Mark, Node, ParserConfig as Config, ParserImpl, StatementContext, Tag, ZERO,
     diagnostics::{self, ParserDiagnostic},
     lexer::Kind,
-    modifiers::{ModifierKind, Modifiers},
+    modifiers::Modifiers,
 };
 
 impl<'a, C: Config> ParserImpl<'a, C> {

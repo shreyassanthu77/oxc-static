@@ -3,7 +3,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use oxc_allocator::{Allocator, ArenaVec};
 use oxc_span::Span;
 
-use crate::{flat_builder::Node, top_level_await::StatementCheckpoint, ts::TypeArgumentLookahead};
+use crate::{
+    diagnostics::ParserDiagnostic, flat_builder::Node, top_level_await::StatementCheckpoint,
+    ts::TypeArgumentLookahead,
+};
 
 /// The diagnostic span and flat node of a shorthand property awaiting cover validation.
 #[derive(Debug, Copy, Clone)]
@@ -53,6 +56,14 @@ pub struct ParserState<'a> {
     /// it ends: neither can be a nested assignment target anymore.
     pub parenthesized_targets: ArenaVec<'a, (u32, Span)>,
 
+    /// Non-fatal errors from eager `cover_assignment_target` inside a cover list (`cover_depth > 0`),
+    /// deferred until the enclosing cover list commits to a non-arrow expression without fatal error.
+    pub deferred_cover_errors: Vec<ParserDiagnostic<'a>>,
+
+    /// True only while parsing the top-level assignment of a direct cover-list element
+    /// (matching `CoverElement::LiteralWithDefault` in `oxc_parser`).
+    pub in_cover_element_head: bool,
+
     /// Checkpoints of the top-level statements from the first with an `await` identifier on,
     /// when `sourceType` is `unambiguous` and no module syntax has been found yet.
     ///
@@ -77,6 +88,8 @@ impl<'a> ParserState<'a> {
             cover_initialized_name: FxHashMap::default(),
             trailing_commas: FxHashMap::default(),
             parenthesized_targets: ArenaVec::new_in(&allocator),
+            deferred_cover_errors: Vec::new(),
+            in_cover_element_head: false,
             statement_checkpoints: Vec::new(),
             encountered_await_identifier: false,
         }

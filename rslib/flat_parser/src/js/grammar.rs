@@ -7,7 +7,7 @@ use oxc_syntax::{operator::AssignmentOperator, precedence::Precedence};
 use super::operator::map_assignment_operator;
 use crate::{
     Context, Node, ParserConfig as Config, ParserImpl, Tag, ZERO, cursor::ParserCheckpoint,
-    diagnostics, lexer::Kind,
+    diagnostics, lexer::Kind, modifiers::ModifierKinds,
 };
 
 impl<'a, C: Config> ParserImpl<'a, C> {
@@ -321,6 +321,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     fn parse_assignment_target_property(&mut self) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
+        let modifiers = self.parse_modifiers(
+            /* permit_const_as_modifier */ false,
+            /* stop_on_start_of_class_static_block */ false,
+        );
+        self.verify_modifiers(
+            &modifiers,
+            ModifierKinds::none(),
+            true,
+            diagnostics::modifier_cannot_be_used_here,
+        );
         let kind = self.cur_kind();
 
         // Check for shorthand property: `a` or `a = default`.

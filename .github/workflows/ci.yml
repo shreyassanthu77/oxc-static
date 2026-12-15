@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Zig 0.17.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Install Rust nightly + rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rslib -> target"
+
+      - name: Rust workspace check & tests
+        run: |
+          set -euo pipefail
+          cargo +nightly check --manifest-path rslib/Cargo.toml --workspace
+          cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_parser
+          ! cargo +nightly tree --manifest-path rslib/Cargo.toml -p oxc_flat_zig | grep -q 'oxc_parser '
+
+      - name: Differential oracle & seeded fuzzer (debug + release)
+        run: |
+          set -euo pipefail
+          cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
+          cargo +nightly test --release --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
+
+      - name: Zig check & tests (local rslib)
+        run: |
+          set -euo pipefail
+          zig build check -Dlocal=true
+          zig build test -Dlocal=true
+
+      - name: Cross-target AST layout & C/C++ header checks
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/opencode
+
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target wasm32-wasi
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target arm-linux-gnueabihf
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target x86-windows-msvc
+
+          printf '#include "include/oxc_parser.h"\n#include "include/oxc_semantic.h"\n' > /tmp/opencode/check_oxc.c
+          cc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_c11.o
+          cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_c23.o
+          c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_cpp17.o
+          zig cc -target wasm32-freestanding -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_wasm32.o
+          zig cc -target x86-windows-msvc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_win32.o
+
+          printf '#include "include/oxc_flat.h"\n' > /tmp/opencode/check_oxc_flat.c
+          zig cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_c23.o
+          zig c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_cpp17.o
+          zig cc -std=c23 -DOXC_FLAT_DEFAULT_ALLOCATOR -Wall -Wextra -Werror -Wredundant-decls -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_alloc_c23.o
+          zig c++ -std=c++17 -DOXC_FLAT_DEFAULT_ALLOCATOR -Wall -Wextra -Werror -Wredundant-decls -I. -x c++ -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_alloc_cpp17.o
+
+      - name: 32-bit wasm32-unknown-unknown Rust release check
+        run: |
+          set -euo pipefail
+          RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort" \
+            cargo +nightly build --release \
+              --manifest-path rslib/Cargo.toml \
+              --target wasm32-unknown-unknown \
+              -p oxc_parser_zig -p oxc_semantic_zig -p oxc_flat_zig \
+              -Z build-std=std,panic_abort

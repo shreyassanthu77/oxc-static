@@ -100,6 +100,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     fn rewind_to_statement(&mut self, cp: &StatementCheckpoint<'a>) {
         self.rewind(cp.parser);
+        self.module_record_builder.clear_exports();
         self.lexer.deferred_module_errors.truncate(cp.deferred_module_errors_len);
         self.deferred_script_errors.truncate(cp.deferred_script_errors_len);
         let start = cp.parser.token().start();

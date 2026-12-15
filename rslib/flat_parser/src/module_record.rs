@@ -225,6 +225,25 @@ impl<'a> ModuleRecordBuilder<'a> {
         }
     }
 
+    pub fn record_export_binding(&mut self, name: Str<'a>, span: Span) {
+        self.add_export_binding(name, span);
+        if name == "default" {
+            self.skipped_default_exports.push(span);
+        }
+        self.module_record.has_module_syntax = true;
+    }
+
+    pub fn record_default_export(&mut self, default_keyword_span: Span) {
+        self.skipped_default_exports.push(default_keyword_span);
+        self.module_record.has_module_syntax = true;
+    }
+
+    pub fn clear_exports(&mut self) {
+        self.module_record.exported_bindings.clear();
+        self.exported_bindings_duplicated.clear();
+        self.skipped_default_exports.clear();
+    }
+
     /// [ParseModule](https://tc39.es/ecma262/#sec-parsemodule)
     /// Step 10.
     fn resolve_export_entries(

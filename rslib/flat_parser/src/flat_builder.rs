@@ -373,6 +373,26 @@ impl<'a> FlatBuilder<'a> {
         Span::new(self.start(node), self.end(node))
     }
 
+    /// Return the UTF-8 text of a text-leaf node (`IdentifierName..TemplateElement`).
+    #[inline]
+    pub fn text_str(&self, node: Node) -> &str {
+        let i = node.0 as usize;
+        let text = unsafe { self.data[i].text };
+        let len = text.len.len() as usize;
+        let bytes = if text.len.in_bytes() {
+            let start = text.offset as usize;
+            &self.bytes[start..start + len]
+        } else {
+            let prefix = usize::from(matches!(
+                self.tags[i],
+                Tag::PrivateIdentifier | Tag::StringLiteral
+            ));
+            let start = self.starts[i] as usize + prefix;
+            &self.source[start..start + len]
+        };
+        std::str::from_utf8(bytes).unwrap_or("")
+    }
+
     #[inline]
     pub fn subtree_size(&self, node: Node) -> u32 {
         let i = node.0 as usize;

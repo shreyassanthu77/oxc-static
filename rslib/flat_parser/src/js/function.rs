@@ -131,6 +131,43 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         (this_param, formal_parameters)
     }
 
+    /// Like [`Self::parse_formal_parameters`], but discards any parsed `this` parameter
+    /// from the flat buffer after recording its span (matching AST nodes such as
+    /// `ArrowFunctionExpression`, `TSConstructorType`, and `TSConstructSignatureDeclaration`
+    /// that report a diagnostic on `this` parameters without retaining them in the AST).
+    pub(crate) fn parse_formal_parameters_discard_this(
+        &mut self,
+        func_kind: FunctionKind,
+        params_kind: FormalParameterKind,
+    ) -> (Option<Span>, Node) {
+        let start = self.cur_start();
+        let opening_span = self.cur_token().span();
+        self.expect(Kind::LParen);
+        let this_param_span = if self.is_ts && self.at(Kind::This) {
+            let cp = self.flat.checkpoint(0);
+            let param = self.parse_ts_this_parameter();
+            let span = self.flat.span(param);
+            self.flat.rewind(cp);
+            if !self.at(Kind::RParen) {
+                self.expect(Kind::Comma);
+            }
+            Some(span)
+        } else {
+            None
+        };
+        let params_mark = self.flat.mark();
+        let (_count, _rest) = self.parse_formal_parameters_list(func_kind, opening_span);
+        self.expect(Kind::RParen);
+
+        let mut data = ZERO;
+        data.formal_parameters.kind = crate::convert::formal_parameter_kind(params_kind);
+        let formal_parameters = self
+            .flat
+            .close(params_mark, Tag::FormalParameters, self.end_span(start), data)
+            .expect("flat buffer");
+        (this_param_span, formal_parameters)
+    }
+
     #[expect(clippy::inline_always)]
     #[inline(always)]
     fn parse_formal_parameters_list(

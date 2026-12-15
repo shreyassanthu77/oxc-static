@@ -430,23 +430,40 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.bump_any(); // bump `(`
         let expr_start = self.cur_start();
         let (expression, comma_start) = self.context(Context::In, Context::Decorator, |p| {
-            if p.at(Kind::RParen) || p.has_fatal_error() {
+            if p.at(Kind::RParen) || p.fatal_error.is_some() {
                 return (None, None);
             }
             let seq_mark = p.flat.mark();
+            p.state.in_cover_element_head = p.state.cover_depth > 0;
             let first = p.parse_assignment_expression_or_higher();
-            if p.at(Kind::RParen) || p.has_fatal_error() {
+            p.state.in_cover_element_head = false;
+            if p.at(Kind::RParen) || p.fatal_error.is_some() {
                 return (Some(first), None);
             }
-            let mut first_taken = false;
-            let (count, comma_start) =
-                p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
-                    if !first_taken {
-                        first_taken = true;
-                    } else {
-                        let _expr = p.parse_assignment_expression_or_higher();
-                    }
-                });
+            let mut count = 1usize;
+            let mut comma_start = None;
+            while !p.at(Kind::RParen) && p.fatal_error.is_none() {
+                if !p.at(Kind::Comma) {
+                    p.set_fatal_error(diagnostics::expect_closing_or_separator(
+                        Kind::RParen,
+                        Kind::Comma,
+                        p.cur_kind(),
+                        p.cur_token().span(),
+                        opening_span,
+                    ));
+                    break;
+                }
+                let comma = p.cur_start();
+                p.bump_any(); // `,`
+                if p.at(Kind::RParen) {
+                    comma_start = Some(comma);
+                    break;
+                }
+                p.state.in_cover_element_head = p.state.cover_depth > 0;
+                let _expr = p.parse_assignment_expression_or_higher();
+                p.state.in_cover_element_head = false;
+                count += 1;
+            }
             let expression = if count == 1 {
                 first
             } else {
@@ -1593,7 +1610,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         &mut self,
         mark: Mark,
         lhs_start: u32,
-        lhs: Node,
+        _lhs: Node,
         allow_return_type_in_arrow_function: bool,
     ) -> Node {
         let question_span = self.token.span();
@@ -1638,6 +1655,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         &mut self,
         allow_return_type_in_arrow_function: bool,
     ) -> Node {
+        let cover_element_head = std::mem::replace(&mut self.state.in_cover_element_head, false);
         let no_side_effects_comments =
             self.lexer.trivia_builder.previous_token_no_side_effects_comments();
         let mark = self.flat.mark();
@@ -1797,6 +1815,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 lhs_checkpoint,
                 lhs_parenthesized_span,
                 allow_return_type_in_arrow_function,
+                cover_element_head,
             );
         }
 
@@ -1942,6 +1961,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         lhs_checkpoint: Option<ParserCheckpoint<'a>>,
         left_parenthesized_span: Option<Span>,
         allow_return_type_in_arrow_function: bool,
+        cover_element_head: bool,
     ) -> Node {
         let operator = map_assignment_operator(self.cur_kind());
         let is_destructuring_literal =
@@ -1956,7 +1976,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if operator != AssignmentOperator::Assign && is_destructuring_literal {
             self.error(diagnostics::assignment_is_not_simple(self.flat.span(lhs)));
         }
+        let defer_cover_errors = cover_element_head
+            && is_destructuring_literal
+            && operator == AssignmentOperator::Assign;
+        let errs_before_cover = self.errors.len();
         let _left = self.cover_assignment_target(lhs, lhs_checkpoint);
+        if defer_cover_errors && !self.has_fatal_error() && self.errors.len() > errs_before_cover {
+            self.state.deferred_cover_errors.extend(self.errors.drain(errs_before_cover..));
+        }
         self.bump_any();
         let _right =
             self.parse_assignment_expression_or_higher_impl(allow_return_type_in_arrow_function);

@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: false
+      model:
+        description: "OpenCode model (deepseek-v4.1-flash supports #low, #high, #max)"
+        required: false
+        type: string
+        default: "opencode-go/deepseek-v4.1-flash#high"
 
 concurrency:
   group: upgrade-oxc
@@ -88,7 +93,9 @@ jobs:
 
   agent:
     needs: check
-    if: needs.check.outputs.should_run == 'true'
+    if: >-
+      needs.check.outputs.should_run == 'true' &&
+      (github.event_name == 'schedule' || github.actor == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -163,7 +170,10 @@ jobs:
         env:
           OLD_VERSION: ${{ needs.check.outputs.old_version }}
           NEW_VERSION: ${{ needs.check.outputs.new_version }}
+          MODEL: ${{ inputs.model || 'opencode-go/deepseek-v4.1-flash#high' }}
         run: |
+          set -uo pipefail
+          set +e
           OPENCODE_DISABLE_AUTOUPDATE=1 \
           OPENCODE_DISABLE_FREE_MODELS=1 \
           timeout --signal=TERM --kill-after=30s 35m \
@@ -172,10 +182,36 @@ jobs:
               --archived \
               --auto \
               --format json \
-              --model 'opencode-go/deepseek-v4.1-flash#high' \
+              --model "$MODEL" \
               --file docs/upgrade-oxc.md \
               "Read AGENTS.md and docs/upgrade-oxc.md, then upgrade upstream Oxc from $OLD_VERSION to $NEW_VERSION. Do not commit or push. End with a concise markdown summary of the upgrade for the PR body." \
-              < /dev/null > /tmp/opencode-run.jsonl 2> /tmp/opencode-stderr.log
+              < /dev/null \
+              2> >(tee /tmp/opencode-stderr.log >&2) \
+            | tee /tmp/opencode-run.jsonl \
+            | jq --unbuffered -Rr '
+                try (
+                  (try fromjson catch null) as $e
+                  | if ($e | type) != "object" then
+                      if length > 0 then . else empty end
+                    elif $e.type == "tool_use" then
+                      "[tool] \($e.part.tool // "unknown")"
+                      + (($e.part.state.title // $e.part.state.input.command // $e.part.state.input.path // $e.part.state.input.filePath // "") as $detail
+                         | if ($detail | tostring | length) > 0 then ": \($detail | tostring | split("\n")[0] | .[0:160])" else "" end)
+                      + (if ($e.part.state.status // "") == "error" then " [ERROR]" else "" end)
+                    elif $e.type == "text" then
+                      ($e.part.text // empty)
+                    elif $e.type == "error" then
+                      "[error] \($e.error.data.message // $e.error.message // $e.message // ($e | tojson))"
+                    elif $e.type == "step_finish" then
+                      "[step] reason=\($e.part.reason // "done")"
+                    else
+                      empty
+                    end
+                ) catch .
+              '
+          OPENCODE_EXIT="${PIPESTATUS[0]}"
+          wait
+          exit "$OPENCODE_EXIT"
 
       - name: Independent verification
         env:
@@ -198,6 +234,7 @@ jobs:
           cargo +nightly check --manifest-path rslib/Cargo.toml --workspace
           cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_parser
           cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
+          cargo +nightly test --release --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
           ! cargo +nightly tree --manifest-path rslib/Cargo.toml -p oxc_flat_zig | grep -q 'oxc_parser '
 
           zig build check -Dlocal=true

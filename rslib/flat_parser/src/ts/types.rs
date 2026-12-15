@@ -60,8 +60,21 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let r#abstract = self.eat(Kind::Abstract);
         let is_constructor_type = self.eat(Kind::New);
         let type_parameters = self.parse_ts_type_parameters();
-        let (this_param, _params) = self.context_remove(Context::DisallowConditionalTypes, |p| {
-            p.parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature)
+        let this_param_span = self.context_remove(Context::DisallowConditionalTypes, |p| {
+            if is_constructor_type {
+                p.parse_formal_parameters_discard_this(
+                    FunctionKind::Declaration,
+                    FormalParameterKind::Signature,
+                )
+                .0
+            } else {
+                p.parse_formal_parameters(
+                    FunctionKind::Declaration,
+                    FormalParameterKind::Signature,
+                )
+                .0
+                .map(|n| p.flat.span(n))
+            }
         });
         {
             let return_type_mark = self.flat.mark();
@@ -79,9 +92,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         let span = self.end_span(start);
         if is_constructor_type {
-            if let Some(this_param) = this_param {
+            if let Some(this_param_span) = this_param_span {
                 // type Foo = new (this: number) => any;
-                self.error(diagnostics::ts_constructor_this_parameter(self.flat.span(this_param)));
+                self.error(diagnostics::ts_constructor_this_parameter(this_param_span));
             }
             let mut data = ZERO;
             data.ts_constructor_type.is_abstract = r#abstract;
@@ -1810,13 +1823,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     ) -> Node {
         let mark = self.flat.mark();
         let _type_parameters = self.parse_ts_type_parameters();
-        let (this_param, _params) =
-            self.parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature);
-        if kind == CallOrConstructorSignature::Constructor
-            && let Some(this_param) = this_param
-        {
-            // interface Foo { new(this: number): Foo }
-            self.error(diagnostics::ts_constructor_this_parameter(self.flat.span(this_param)));
+        if kind == CallOrConstructorSignature::Constructor {
+            let (this_param_span, _params) = self.parse_formal_parameters_discard_this(
+                FunctionKind::Declaration,
+                FormalParameterKind::Signature,
+            );
+            if let Some(this_param_span) = this_param_span {
+                // interface Foo { new(this: number): Foo }
+                self.error(diagnostics::ts_constructor_this_parameter(this_param_span));
+            }
+        } else {
+            let (_this_param, _params) = self
+                .parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature);
         }
         let return_type = self.parse_ts_return_type_annotation();
         self.parse_type_member_semicolon();
