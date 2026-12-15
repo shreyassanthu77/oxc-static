@@ -918,7 +918,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             self.flat.leaf(Tag::ThisExpression, self.end_span(start), ZERO).expect("flat buffer fits")
         } else {
             let ident = self.parse_identifier_name();
-            self.flat.patch_tag(ident, Tag::IdentifierReference);
+            if self.flat.tag(ident) == Tag::IdentifierName {
+                self.flat.patch_tag(ident, Tag::IdentifierReference);
+            }
             ident
         };
         if self.at(Kind::Dot) {

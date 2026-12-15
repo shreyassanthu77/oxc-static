@@ -4,13 +4,17 @@ use std::ptr::NonNull;
 
 use oxc_allocator::Allocator;
 pub use oxc_flat_parser::types::{self, Buffer, Data, ParseResult, Tag};
+#[cfg(not(test))]
 use oxc_zig_common::ZigGlobalAlloc;
 
 #[cfg(feature = "oracle")]
 mod oracle;
 #[cfg(feature = "oracle")]
 pub use oracle::{oxc_flat_from_expression, oxc_flat_from_program};
+#[cfg(all(test, feature = "oracle"))]
+mod oracle_tests;
 
+#[cfg(not(test))]
 #[global_allocator]
 static ALLOC: ZigGlobalAlloc = ZigGlobalAlloc;
 

@@ -6,7 +6,8 @@ use oxc_ast::{
     AstKind, AstType,
     ast::{
         ArrayAssignmentTarget, ArrayPattern, ClassHeritage, Comment, Expression, Program,
-        PropertyKey, TSEnumMemberName, TSIndexSignatureName,
+        PropertyKey, TSEnumMemberName, TSIndexSignatureName, TSTemplateLiteralType,
+        TemplateLiteral,
     },
     ast_kind::AST_TYPE_MAX,
 };
@@ -164,13 +165,32 @@ impl<'a> Visit<'a> for Builder<'a> {
         self.push(first, kind.span(), tag, data);
     }
 
-    // Keep Oxc's postorder, but promote the annotation to a sibling. The
-    // name's full span is known only once the annotation has been parsed.
+    // Match `oxc_flat_parser`: emit `TsIndexSignatureName` (with just the identifier's span)
+    // followed by its `TsTypeAnnotation` sibling.
     fn visit_ts_index_signature_name(&mut self, it: &TSIndexSignatureName<'a>) {
-        self.visit_ts_type_annotation(&it.type_annotation);
+        let mut name_end = it.type_annotation.span.start;
+        if let Some(src) = self.source {
+            let start = it.span.start as usize;
+            let mut end = (name_end as usize).min(src.len());
+            while end > start && src[end - 1].is_ascii_whitespace() {
+                end -= 1;
+            }
+            name_end = end as u32;
+        }
+        let name_span = Span::new(it.span.start, name_end.max(it.span.start));
         let kind = AstKind::TSIndexSignatureName(self.alloc(it));
         self.enter_node(kind);
-        self.leave_node(kind);
+        let first = self.stack.pop().unwrap();
+        if !self.owners.is_empty() {
+            if let Some(owner) = self.owners.get_mut(&kind.node_id()) {
+                *owner = Some(types::Node(self.tags.len() as u32));
+            }
+        }
+        let mut data = ZERO;
+        data.ts_index_signature_name =
+            self.text(Tag::TsIndexSignatureName, name_span, it.name.as_str().as_bytes());
+        self.push(first, name_span, Tag::TsIndexSignatureName, data);
+        self.visit_ts_type_annotation(&it.type_annotation);
     }
 
     // The generated visitors flatten Option elements, losing the number and
@@ -234,6 +254,31 @@ impl<'a> Visit<'a> for Builder<'a> {
         ) {
             self.push(first, it.span(), Tag::ComputedKey, ZERO);
         }
+    }
+
+    // `oxc_flat_parser` emits quasis and expressions/types interleaved in parse order.
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        let kind = AstKind::TemplateLiteral(self.alloc(it));
+        self.enter_node(kind);
+        for (i, quasi) in it.quasis.iter().enumerate() {
+            self.visit_template_element(quasi);
+            if let Some(expr) = it.expressions.get(i) {
+                self.visit_expression(expr);
+            }
+        }
+        self.leave_node(kind);
+    }
+
+    fn visit_ts_template_literal_type(&mut self, it: &TSTemplateLiteralType<'a>) {
+        let kind = AstKind::TSTemplateLiteralType(self.alloc(it));
+        self.enter_node(kind);
+        for (i, quasi) in it.quasis.iter().enumerate() {
+            self.visit_template_element(quasi);
+            if let Some(ty) = it.types.get(i) {
+                self.visit_ts_type(ty);
+            }
+        }
+        self.leave_node(kind);
     }
 }
 

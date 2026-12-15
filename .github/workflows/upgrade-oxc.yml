@@ -1,0 +1,338 @@
+name: Upgrade Oxc
+
+on:
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Target upstream Oxc version (leave empty for latest crates.io release)"
+        required: false
+        type: string
+        default: ""
+      force:
+        description: "Run even if a bump branch or PR already exists"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: upgrade-oxc
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      old_version: ${{ steps.check.outputs.old_version }}
+      new_version: ${{ steps.check.outputs.new_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check for newer upstream Oxc release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          OLD_VERSION="$(tr -d '[:space:]' < rslib/flat_parser/UPSTREAM_VERSION)"
+          if [ -n "$INPUT_VERSION" ]; then
+            NEW_VERSION="$INPUT_VERSION"
+          else
+            NEW_VERSION="$(curl -fsSL -H 'User-Agent: oxc-static-ci' \
+              'https://crates.io/api/v1/crates/oxc_parser' \
+              | jq -r '.crate.max_stable_version // .crate.newest_version')"
+          fi
+
+          if [ -z "$NEW_VERSION" ] || [ "$NEW_VERSION" = "null" ]; then
+            echo "::error::Failed to resolve target oxc_parser version"
+            exit 1
+          fi
+
+          echo "old_version=$OLD_VERSION" >> "$GITHUB_OUTPUT"
+          echo "new_version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Current version: $OLD_VERSION"
+          echo "Target version:  $NEW_VERSION"
+
+          if [ "$NEW_VERSION" = "$OLD_VERSION" ]; then
+            echo "Already on $OLD_VERSION; skipping."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BRANCH="bump/oxc-$NEW_VERSION"
+          if [ "$INPUT_FORCE" != "true" ]; then
+            if [ -n "$(git ls-remote --heads origin "$BRANCH")" ]; then
+              echo "Remote branch $BRANCH already exists; skipping."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            OPEN_PRS="$(gh pr list --head "$BRANCH" --state open --json number --jq length)"
+            if [ "${OPEN_PRS:-0}" -gt 0 ]; then
+              echo "Open PR for $BRANCH already exists; skipping."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+  agent:
+    needs: check
+    if: needs.check.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Zig 0.17.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Install Rust nightly + rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rslib -> target"
+
+      - name: Install OpenCode V2
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Lock OpenCode policy
+        run: |
+          sudo mkdir -p /etc/opencode
+          sudo tee /etc/opencode/opencode.json > /dev/null <<'EOF'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "policies": [
+              { "action": "provider.use", "resource": "*", "effect": "deny" },
+              { "action": "provider.use", "resource": "opencode-go", "effect": "allow" },
+              { "action": "tool.use", "resource": "shell:git push *", "effect": "deny" },
+              { "action": "tool.use", "resource": "shell:git remote *", "effect": "deny" },
+              { "action": "tool.use", "resource": "shell:gh *", "effect": "deny" },
+              { "action": "tool.use", "resource": "shell:ssh *", "effect": "deny" },
+              { "action": "tool.use", "resource": "shell:curl *", "effect": "deny" },
+              { "action": "tool.use", "resource": "webfetch:*", "effect": "deny" },
+              { "action": "websearch.use", "resource": "*", "effect": "deny" },
+              { "action": "mcp.use", "resource": "*", "effect": "deny" },
+              { "action": "plugin.use", "resource": "*", "effect": "deny" }
+            ]
+          }
+          EOF
+
+      - name: Sign in to OpenCode
+        env:
+          AUDIENCE: https://opencode.ai/console
+          OPENCODE_CLIENT_ID: sk_8d4d15ac-a702-4f4c-be67-4f6a782f9436
+        run: |
+          oidc=$(curl -sSf --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          token=$(curl -sSf https://opencode.ai/console/auth/oauth/token \
+            -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+            -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+            -d client_id="$OPENCODE_CLIENT_ID" \
+            -d subject_token="$oidc" | jq -r .access_token)
+          test -n "$token" && test "$token" != "null"
+          echo "::add-mask::$token"
+          echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
+
+      - name: Run OpenCode upgrade agent
+        env:
+          OLD_VERSION: ${{ needs.check.outputs.old_version }}
+          NEW_VERSION: ${{ needs.check.outputs.new_version }}
+        run: |
+          OPENCODE_DISABLE_AUTOUPDATE=1 \
+          OPENCODE_DISABLE_FREE_MODELS=1 \
+          timeout --signal=TERM --kill-after=30s 35m \
+            opencode run \
+              --standalone \
+              --archived \
+              --auto \
+              --format json \
+              --model 'opencode-go/deepseek-v4.1-flash#high' \
+              --file docs/upgrade-oxc.md \
+              "Read AGENTS.md and docs/upgrade-oxc.md, then upgrade upstream Oxc from $OLD_VERSION to $NEW_VERSION. Do not commit or push. End with a concise markdown summary of the upgrade for the PR body." \
+              < /dev/null > /tmp/opencode-run.jsonl 2> /tmp/opencode-stderr.log
+
+      - name: Independent verification
+        env:
+          NEW_VERSION: ${{ needs.check.outputs.new_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/opencode
+
+          ACTUAL_VERSION="$(tr -d '[:space:]' < rslib/flat_parser/UPSTREAM_VERSION)"
+          if [ "$ACTUAL_VERSION" != "$NEW_VERSION" ]; then
+            echo "::error::Expected rslib/flat_parser/UPSTREAM_VERSION=$NEW_VERSION, got '$ACTUAL_VERSION'"
+            exit 1
+          fi
+
+          if git status --porcelain | grep -q '\.github/workflows/'; then
+            echo "::error::Agent modified files under .github/workflows/"
+            exit 1
+          fi
+
+          cargo +nightly check --manifest-path rslib/Cargo.toml --workspace
+          cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_parser
+          cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
+          ! cargo +nightly tree --manifest-path rslib/Cargo.toml -p oxc_flat_zig | grep -q 'oxc_parser '
+
+          zig build check -Dlocal=true
+          zig build test -Dlocal=true
+
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target wasm32-wasi
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target arm-linux-gnueabihf
+          zig test src/lib/oxc/ast_layout_test.zig --test-no-exec -target x86-windows-msvc
+
+          printf '#include "include/oxc_parser.h"\n#include "include/oxc_semantic.h"\n' > /tmp/opencode/check_oxc.c
+          cc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_c11.o
+          cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_c23.o
+          c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_cpp17.o
+          zig cc -target wasm32-freestanding -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_wasm32.o
+          zig cc -target x86-windows-msvc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_win32.o
+
+          printf '#include "include/oxc_flat.h"\n' > /tmp/opencode/check_oxc_flat.c
+          zig cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_c23.o
+          zig c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_cpp17.o
+          zig cc -std=c23 -DOXC_FLAT_DEFAULT_ALLOCATOR -Wall -Wextra -Werror -Wredundant-decls -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_alloc_c23.o
+          zig c++ -std=c++17 -DOXC_FLAT_DEFAULT_ALLOCATOR -Wall -Wextra -Werror -Wredundant-decls -I. -x c++ -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_alloc_cpp17.o
+
+          RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort" \
+            cargo +nightly build --release \
+              --manifest-path rslib/Cargo.toml \
+              --target wasm32-unknown-unknown \
+              -p oxc_parser_zig -p oxc_semantic_zig -p oxc_flat_zig \
+              -Z build-std=std,panic_abort
+
+      - name: Package upgrade artifacts
+        env:
+          OLD_VERSION: ${{ needs.check.outputs.old_version }}
+          NEW_VERSION: ${{ needs.check.outputs.new_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/upgrade-artifacts
+
+          git add -N .
+          git diff --binary > /tmp/upgrade-artifacts/changes.patch
+          test -s /tmp/upgrade-artifacts/changes.patch
+
+          AGENT_SUMMARY="$(jq -rs '[.[] | select(.type == "text") | .part.text] | last // empty' /tmp/opencode-run.jsonl 2>/dev/null | head -c 50000 || true)"
+
+          {
+            echo "## Upstream Oxc Upgrade: \`$OLD_VERSION\` -> \`$NEW_VERSION\`"
+            echo ""
+            if [ -n "$AGENT_SUMMARY" ]; then
+              printf '%s\n\n' "$AGENT_SUMMARY"
+            else
+              echo "Automated upgrade of upstream Oxc crates, flat parser fork, generated Zig AST bindings, and C headers."
+              echo ""
+            fi
+            echo "### Diff Stat"
+            echo '```'
+            git diff --stat
+            echo '```'
+          } > /tmp/upgrade-artifacts/summary.md
+
+      - name: Upload upgrade artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-artifacts
+          path: /tmp/upgrade-artifacts
+          retention-days: 7
+
+      - name: Prepare failure debug logs
+        if: failure()
+        run: |
+          mkdir -p /tmp/upgrade-debug-logs
+          if [ -f /tmp/opencode-stderr.log ]; then
+            cp /tmp/opencode-stderr.log /tmp/upgrade-debug-logs/opencode-stderr.log
+          fi
+          if [ -f /tmp/opencode-run.jsonl ]; then
+            tail -n 200 /tmp/opencode-run.jsonl > /tmp/upgrade-debug-logs/opencode-run-tail.jsonl
+          fi
+
+      - name: Upload failure debug logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-debug-logs
+          path: /tmp/upgrade-debug-logs
+          retention-days: 3
+          if-no-files-found: ignore
+
+  pr:
+    needs: [check, agent]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download upgrade artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: upgrade-artifacts
+          path: /tmp/upgrade-artifacts
+
+      - name: Verify patch does not modify workflows
+        run: |
+          set -euo pipefail
+          if git apply --numstat /tmp/upgrade-artifacts/changes.patch | awk '{print $3}' | grep -q '^\.github/workflows/'; then
+            echo "::error::Refusing to apply patch that modifies .github/workflows/"
+            exit 1
+          fi
+
+      - name: Apply patch, push branch, and open PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_VERSION: ${{ needs.check.outputs.new_version }}
+        run: |
+          set -euo pipefail
+
+          BRANCH="bump/oxc-$NEW_VERSION"
+          git checkout -B "$BRANCH"
+          git apply /tmp/upgrade-artifacts/changes.patch
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: bump oxc to $NEW_VERSION"
+          git push --force origin "$BRANCH"
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" \
+              --title "chore: bump oxc to $NEW_VERSION" \
+              --body-file /tmp/upgrade-artifacts/summary.md
+          else
+            gh pr create \
+              --head "$BRANCH" \
+              --base main \
+              --title "chore: bump oxc to $NEW_VERSION" \
+              --body-file /tmp/upgrade-artifacts/summary.md
+          fi

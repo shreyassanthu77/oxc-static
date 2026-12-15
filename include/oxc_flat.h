@@ -1526,13 +1526,13 @@ extern "C" {
 
 void *oxc_alloc(size_t size, size_t align) {
     if (size == 0) return NULL;
-#ifdef _WIN32
-    return _aligned_malloc(size, align < sizeof(void *) ? sizeof(void *) : align);
-#else
-    void *p = NULL;
     if (align < sizeof(void *)) align = sizeof(void *);
-    if (posix_memalign(&p, align, size) != 0) return NULL;
-    return p;
+#ifdef _WIN32
+    return _aligned_malloc(size, align);
+#else
+    size_t padded = (size + align - 1) & ~(align - 1);
+    if (padded < size) return NULL;
+    return aligned_alloc(align, padded);
 #endif
 }
 

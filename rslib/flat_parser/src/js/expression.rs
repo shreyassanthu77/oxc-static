@@ -1057,16 +1057,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         if *in_optional_chain {
                             *in_optional_chain = false;
                             let inst_span = self.end_span(lhs_start);
-                            if self.ctx.has_decorator() {
-                                self.error(diagnostics::decorator_expression_not_parenthesized(
-                                    inst_span,
-                                ));
-                            }
                             if let Some(cp) = before_type_args {
                                 self.rewind(cp);
                                 let lhs_span = self.flat.span(lhs);
                                 let _ = self.map_to_chain_expression(mark, lhs_span, lhs);
                                 let _re_args = self.parse_type_arguments_in_expression();
+                            }
+                            if self.ctx.has_decorator() {
+                                self.error(diagnostics::decorator_expression_not_parenthesized(
+                                    inst_span,
+                                ));
                             }
                         }
                         lhs = self.flat_close(

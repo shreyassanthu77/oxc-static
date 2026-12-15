@@ -388,10 +388,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 Tag::ArrayExpression | Tag::ObjectExpression => allow_destructuring,
                 _ => false,
             };
-            if !valid {
-                self.error(diagnostics::invalid_rest_assignment_target(self.flat.span(argument)));
-            }
+            let invalid_rest_span = (!valid).then(|| self.flat.span(argument));
+            let errs_before = self.errors.len();
             let _target = self.cover_assignment_target(argument, arg_cp);
+            if let Some(rest_span) = invalid_rest_span {
+                let pos = errs_before.min(self.errors.len());
+                self.errors.insert(pos, diagnostics::invalid_rest_assignment_target(rest_span));
+                if let Some(fatal) = &mut self.fatal_error {
+                    fatal.errors_len += 1;
+                }
+            }
         }
         self.flat_close(mark, Tag::AssignmentTargetRest, self.end_span(start), ZERO)
     }

@@ -155,7 +155,6 @@ cc -std=c11 -O3 main.c liboxc_parser.a liboxc_semantic.a -o main
 Standalone `oxc_flat` (C23 / C++17):
 
 ```c
-#define _POSIX_C_SOURCE 200112L
 #include <stdio.h>
 #include <string.h>
 

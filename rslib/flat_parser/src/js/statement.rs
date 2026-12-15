@@ -550,8 +550,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let expr_start = self.cur_start();
         let init_parenthesized = self.at(Kind::LParen);
 
-        let lhs_checkpoint =
-            matches!(self.cur_kind(), Kind::LBrack | Kind::LCurly).then(|| self.checkpoint());
+        let lhs_checkpoint = matches!(self.cur_kind(), Kind::LParen | Kind::LBrack | Kind::LCurly)
+            .then(|| self.checkpoint());
         let init_expression = self.context_remove(Context::In, ParserImpl::parse_expr);
 
         // Without `preserve_parens`, `([x])` parses to a bare array, which
