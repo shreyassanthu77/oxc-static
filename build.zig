@@ -70,8 +70,9 @@ pub fn build(b: *std.Build) !void {
     run_rslib.addPassthruArgs();
     rslib_step.dependOn(&run_rslib.step);
 
-    // Regenerates build.zig.zon after a release has been published:
+    // Regenerate build.zig.zon from a published release or local tarballs:
     //   zig build update-zon -- v0.161.0-patch7
+    //   zig build update-zon -- v0.161.0-patch7 --from-dist
     const update_zon_step = b.step("update-zon", "Update build.zig.zon release URLs and hashes");
     const run_update_zon = addZigRun(b, "update-zon", b.path("build/update-zon.zig"));
     run_update_zon.addArg(b.graph.zig_exe);

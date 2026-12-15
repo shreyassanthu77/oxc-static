@@ -7,15 +7,77 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.161.0-patch3)"
+        description: "Release tag (new tags use the selected ref)"
         required: true
-        default: "v0.161.0-patch3"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  check-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+      sha: ${{ steps.ref.outputs.sha }}
+      reuse: ${{ steps.ci.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release commit
+        id: ref
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          git check-ref-format "refs/tags/$TAG"
+          [[ "$TAG" == v* ]]
+          sha=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git show-ref --verify --quiet "refs/tags/$TAG"; then
+            sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse main CI for this commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          # A simultaneous branch and tag push may register the release first.
+          for delay in 0 5 10 15; do
+            sleep "$delay"
+            run=$(gh run list --workflow ci.yml --branch main --event push --commit "$SHA" \
+              --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [[ -n "$run" ]]; then
+              gh run watch "$run" --interval 15 --compact --exit-status
+              [[ "$(gh run view "$run" --json conclusion --jq .conclusion)" == success ]]
+              echo "reuse=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No main CI run for $SHA; running verification here."
+          echo "reuse=false" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: check-ci
+    if: needs.check-ci.outputs.reuse == 'false'
+    uses: ./.github/workflows/ci.yml
+    with:
+      sha: ${{ needs.check-ci.outputs.sha }}
+
   build:
+    needs: [check-ci, ci]
+    # A reused run intentionally skips the reusable CI job.
+    if: >-
+      ${{ !cancelled() && needs.check-ci.result == 'success' &&
+          (needs.check-ci.outputs.reuse == 'true' || needs.ci.result == 'success') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -35,6 +97,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check-ci.outputs.sha }}
 
       - name: Install Zig 0.17.1
         uses: mlugg/setup-zig@v2
@@ -65,23 +129,20 @@ jobs:
             dist/oxc_flat-${{ matrix.target }}.tar.gz
 
   release:
-    needs: build
+    needs: [check-ci, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.check-ci.outputs.tag }}
+      SHA: ${{ needs.check-ci.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.check-ci.outputs.sha }}
           fetch-depth: 0
-
-      - name: Determine tag
-        id: meta
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Download all target artifacts
         uses: actions/download-artifact@v4
@@ -108,19 +169,8 @@ jobs:
           cargo +nightly fetch --manifest-path rslib/Cargo.toml
           cargo +nightly run --release --manifest-path rslib/Cargo.toml -p gen_zig_ast
 
-      - name: Create or update GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.tar.gz --clobber
-          else
-            gh release create "$TAG" dist/*.tar.gz --title "$TAG" --notes "Prebuilt bare static oxc_parser, oxc_semantic and oxc_flat binaries for ${TAG}"
-          fi
-
-      - name: Update build.zig.zon URLs and hashes
-        run: zig build update-zon -- "${{ steps.meta.outputs.tag }}" "${{ github.repository }}"
+      - name: Populate Zig cache and manifest from the built archives
+        run: zig build update-zon -- "$TAG" --from-dist
 
       - name: Verify Zig tests & C/C++ headers (64-bit + 32-bit/wasm32)
         run: |
@@ -138,20 +188,35 @@ jobs:
           zig cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/check_oxc_flat.c -o /dev/null
           zig c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/check_oxc_flat.c -o /dev/null
 
-      - name: Benchmark released archives and refresh README
-        env:
-          TAG: ${{ steps.meta.outputs.tag }}
+      - name: Benchmark archives and refresh README
         run: |
           set -euo pipefail
           echo '## Parser memory usage' >> "$GITHUB_STEP_SUMMARY"
           zig build bench-memory -- --update-readme "$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$SHA" ]]
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz --clobber
+          else
+            gh release create "$TAG" dist/*.tar.gz --target "$SHA" --title "$TAG" --notes "Prebuilt bare static oxc_parser, oxc_semantic and oxc_flat binaries for ${TAG}"
+          fi
+
       - name: Commit and push generated bindings, release dependencies and benchmarks
         run: |
+          if [[ "$(git rev-parse origin/main)" != "$SHA" ]]; then
+            echo "::notice::Release commit is not the tip of main; skipping generated updates."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add src/lib/oxc/ast.zig src/lib/oxc/ast_layout_test.zig include/oxc_parser.h build.zig.zon README.md
           if ! git diff --cached --quiet; then
-            git commit -m "chore: update bindings, archives, and memory benchmarks for ${{ steps.meta.outputs.tag }}"
-            git push origin main
+            git commit -m "chore: update bindings, archives, and memory benchmarks for $TAG"
+            git push origin HEAD:main
           fi

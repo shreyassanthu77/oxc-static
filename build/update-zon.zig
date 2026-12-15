@@ -10,6 +10,7 @@ pub fn main(init: std.process.Init) !void {
 
     const zig_exe = args.next() orelse return error.MissingZigExe;
     const tag = args.next() orelse return error.MissingTag;
+    const from_dist = if (args.next()) |arg| std.mem.eql(u8, arg, "--from-dist") else false;
 
     const download_base = releases.repo ++ "/releases/download";
 
@@ -21,7 +22,10 @@ pub fn main(init: std.process.Init) !void {
 
     for (&archives, releases.release_artifact_names) |*archive, artifact_name| {
         archive.* = .{ .url = try std.fmt.allocPrint(arena, "{s}/{s}/{s}", .{ download_base, tag, artifact_name }) };
-        wg.async(io, fetch, .{ init, zig_exe, archive });
+        // Before publishing, seed Zig's cache from the exact tarballs to be
+        // uploaded. The manifest still records the public download URLs.
+        const source = if (from_dist) try std.fs.path.join(arena, &.{ "dist", artifact_name }) else archive.url;
+        wg.async(io, fetch, .{ init, zig_exe, source, archive });
     }
 
     try wg.await(io);
@@ -58,18 +62,18 @@ const Archive = struct {
     hash: ?[]const u8 = null,
 };
 
-fn fetch(init: std.process.Init, zig_exe: []const u8, archive: *Archive) std.Io.Cancelable!void {
+fn fetch(init: std.process.Init, zig_exe: []const u8, source: []const u8, archive: *Archive) std.Io.Cancelable!void {
     const res = std.process.run(init.arena.allocator(), init.io, .{
-        .argv = &.{ zig_exe, "fetch", archive.url },
+        .argv = &.{ zig_exe, "fetch", source },
         .environ_map = init.environ_map,
     }) catch |err| {
         if (err == error.Canceled) return error.Canceled;
-        std.log.err("Failed to fetch {s}: {t}", .{ archive.url, err });
+        std.log.err("Failed to fetch {s}: {t}", .{ source, err });
         return;
     };
     const hash = std.mem.trim(u8, res.stdout, " \r\n\t");
     if (!res.term.success() or hash.len == 0) {
-        std.log.err("Failed to fetch {s}: {s}", .{ archive.url, res.stderr });
+        std.log.err("Failed to fetch {s}: {s}", .{ source, res.stderr });
         return;
     }
     archive.hash = hash;
