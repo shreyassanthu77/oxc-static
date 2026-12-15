@@ -1,13 +1,15 @@
 //! Native flat syntax tree parser C ABI.
 
-use std::{mem::offset_of, ptr::NonNull};
+use std::ptr::NonNull;
 
 use oxc_allocator::{Allocator, Vec as ArenaVec};
 use oxc_diagnostics::{Diagnostics, Severity};
 use oxc_flat_parser::{ParseOptions, Parser, convert::decode_source_type};
 pub use oxc_flat_parser::types::{self, Buffer, Data, ParseResult, Tag};
 use oxc_span::Span;
-use oxc_syntax::module_record::{self, ModuleRecord};
+use oxc_syntax::module_record::{
+    ExportExportName, ExportImportName, ExportLocalName, ImportImportName, ModuleRecord, NameSpan,
+};
 #[cfg(not(test))]
 use oxc_zig_common::ZigGlobalAlloc;
 
@@ -48,12 +50,11 @@ pub unsafe extern "C" fn oxc_flat_parse_expression(
 }
 
 fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResult {
-    // Only module entries borrow parser scratch space. Diagnostics can be
-    // copied into a small separate arena on error and need no arena on success.
+    // Parser scratch space is always dropped before returning. Non-empty module
+    // records and diagnostics are copied into a small dedicated arena only when present.
     let scratch = Allocator::new();
-    let mut owner = (options.module_record && !expression).then(|| Box::new(Allocator::new()));
-    let arena = owner.as_deref().unwrap_or(&scratch);
-    let parser = Parser::new(arena, source, decode_source_type(options.source_type))
+    let mut owner: Option<Box<Allocator>> = None;
+    let parser = Parser::new(&scratch, source, decode_source_type(options.source_type))
         .with_options(ParseOptions {
             parse_regular_expression: options.parse_regular_expression,
             allow_return_outside_function: options.allow_return_outside_function,
@@ -71,9 +72,14 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
     } else {
         let ret = parser.parse();
         if options.module_record {
-            let record = arena.alloc(into_module_record(ret.module_record));
-            // The C result owns the arena; the caller keeps source alive.
-            module_record = Some(NonNull::from(record));
+            module_record = Some(if is_empty_module_record(&ret.module_record) {
+                NonNull::from(&EMPTY_MODULE_RECORD.0)
+            } else {
+                let cap = module_record_capacity(&ret.module_record);
+                let arena = owner.get_or_insert_with(|| Box::new(Allocator::with_capacity(cap)));
+                let record = arena.alloc(copy_module_record(arena, source, &ret.module_record));
+                NonNull::from(record)
+            });
         }
         (ret.buffer, ret.errors, ret.panicked, ret.is_flow_language)
     };
@@ -143,14 +149,73 @@ const fn empty_str() -> types::Str {
     types::Str { ptr: None, len: 0 }
 }
 
-fn into_module_record(mr: ModuleRecord<'_>) -> types::ModuleRecord {
-    let (import_entries_ptr, import_entries_len) = slice_parts(mr.import_entries);
-    let (local_export_entries_ptr, local_export_entries_len) = slice_parts(mr.local_export_entries);
+struct SyncModuleRecord(types::ModuleRecord);
+// SAFETY: `EMPTY_MODULE_RECORD` is immutable and contains only null pointers.
+unsafe impl Sync for SyncModuleRecord {}
+
+static EMPTY_MODULE_RECORD: SyncModuleRecord = SyncModuleRecord(types::ModuleRecord {
+    has_module_syntax: false,
+    import_entries_ptr: None,
+    import_entries_len: 0,
+    local_export_entries_ptr: None,
+    local_export_entries_len: 0,
+    indirect_export_entries_ptr: None,
+    indirect_export_entries_len: 0,
+    star_export_entries_ptr: None,
+    star_export_entries_len: 0,
+    dynamic_imports_ptr: None,
+    dynamic_imports_len: 0,
+    import_metas_ptr: None,
+    import_metas_len: 0,
+});
+
+fn is_empty_module_record(mr: &ModuleRecord<'_>) -> bool {
+    !mr.has_module_syntax
+        && mr.import_entries.is_empty()
+        && mr.local_export_entries.is_empty()
+        && mr.indirect_export_entries.is_empty()
+        && mr.star_export_entries.is_empty()
+        && mr.dynamic_imports.is_empty()
+        && mr.import_metas.is_empty()
+}
+
+fn module_record_capacity(mr: &ModuleRecord<'_>) -> usize {
+    let exports = mr.local_export_entries.len()
+        + mr.indirect_export_entries.len()
+        + mr.star_export_entries.len();
+    size_of::<types::ModuleRecord>()
+        + mr.import_entries.len() * size_of::<types::ImportEntry>()
+        + exports * size_of::<types::ExportEntry>()
+        + mr.dynamic_imports.len() * size_of::<types::DynamicImport>()
+        + mr.import_metas.len() * size_of::<types::Span>()
+        + 64
+}
+
+fn copy_module_record(
+    arena: &Allocator,
+    source: &str,
+    mr: &ModuleRecord<'_>,
+) -> types::ModuleRecord {
+    let (import_entries_ptr, import_entries_len) =
+        copy_slice(arena, &mr.import_entries, |entry| copy_import_entry(arena, source, entry));
+    let (local_export_entries_ptr, local_export_entries_len) =
+        copy_slice(arena, &mr.local_export_entries, |entry| {
+            copy_export_entry(arena, source, entry)
+        });
     let (indirect_export_entries_ptr, indirect_export_entries_len) =
-        slice_parts(mr.indirect_export_entries);
-    let (star_export_entries_ptr, star_export_entries_len) = slice_parts(mr.star_export_entries);
-    let (dynamic_imports_ptr, dynamic_imports_len) = slice_parts(mr.dynamic_imports);
-    let (import_metas_ptr, import_metas_len) = slice_parts(mr.import_metas);
+        copy_slice(arena, &mr.indirect_export_entries, |entry| {
+            copy_export_entry(arena, source, entry)
+        });
+    let (star_export_entries_ptr, star_export_entries_len) =
+        copy_slice(arena, &mr.star_export_entries, |entry| {
+            copy_export_entry(arena, source, entry)
+        });
+    let (dynamic_imports_ptr, dynamic_imports_len) =
+        copy_slice(arena, &mr.dynamic_imports, |di| types::DynamicImport {
+            span: copy_span(di.span),
+            module_request: copy_span(di.module_request),
+        });
+    let (import_metas_ptr, import_metas_len) = copy_slice(arena, &mr.import_metas, |&s| copy_span(s));
     types::ModuleRecord {
         has_module_syntax: mr.has_module_syntax,
         import_entries_ptr,
@@ -168,86 +233,137 @@ fn into_module_record(mr: ModuleRecord<'_>) -> types::ModuleRecord {
     }
 }
 
-fn slice_parts<Dst, Src>(vec: ArenaVec<'_, Src>) -> (Option<NonNull<Dst>>, usize) {
-    let slice = vec.into_arena_slice();
-    if slice.is_empty() {
-        (None, 0)
-    } else {
-        (NonNull::new(slice.as_ptr().cast_mut().cast()), slice.len())
+fn copy_slice<Src, Dst>(
+    arena: &Allocator,
+    src: &[Src],
+    mut f: impl FnMut(&Src) -> Dst,
+) -> (Option<NonNull<Dst>>, usize) {
+    if src.is_empty() {
+        return (None, 0);
+    }
+    let mut out = ArenaVec::with_capacity_in(src.len(), &arena);
+    for item in src {
+        out.push(f(item));
+    }
+    let slice = out.into_arena_slice();
+    (NonNull::new(slice.as_ptr().cast_mut()), slice.len())
+}
+
+const fn copy_span(span: Span) -> types::Span {
+    types::Span { start: span.start, end: span.end }
+}
+
+const fn empty_name_payload() -> types::NamePayload {
+    types::NamePayload {
+        name: types::NameSpan { span: types::Span { start: 0, end: 0 }, name: empty_str() },
     }
 }
 
-// Verify that zero-copy slices in `into_module_record` match upstream Oxc layouts.
-const _: () = {
-    assert!(size_of::<Span>() == size_of::<types::Span>());
-    assert!(offset_of!(Span, start) == offset_of!(types::Span, start));
-    assert!(offset_of!(Span, end) == offset_of!(types::Span, end));
+fn copy_str(arena: &Allocator, source: &str, s: &str) -> types::Str {
+    if s.is_empty() {
+        return empty_str();
+    }
+    let src_start = source.as_ptr() as usize;
+    let src_end = src_start + source.len();
+    let ptr = s.as_ptr() as usize;
+    if ptr >= src_start && ptr + s.len() <= src_end {
+        types::Str { ptr: NonNull::new(s.as_ptr().cast_mut()), len: s.len() }
+    } else {
+        alloc_str(arena, s)
+    }
+}
 
-    assert!(size_of::<module_record::DynamicImport>() == size_of::<types::DynamicImport>());
-    assert!(
-        offset_of!(module_record::DynamicImport, span) == offset_of!(types::DynamicImport, span)
-    );
-    assert!(
-        offset_of!(module_record::DynamicImport, module_request)
-            == offset_of!(types::DynamicImport, module_request)
-    );
+fn copy_name_span(arena: &Allocator, source: &str, ns: &NameSpan<'_>) -> types::NameSpan {
+    types::NameSpan { span: copy_span(ns.span), name: copy_str(arena, source, ns.name.as_str()) }
+}
 
-    assert!(size_of::<module_record::NameSpan<'_>>() == size_of::<types::NameSpan>());
-    assert!(offset_of!(module_record::NameSpan<'_>, span) == offset_of!(types::NameSpan, span));
-    assert!(offset_of!(module_record::NameSpan<'_>, name) == offset_of!(types::NameSpan, name));
-    assert!(size_of::<Option<module_record::NameSpan<'_>>>() == size_of::<types::NameSpan>());
+fn copy_import_entry(
+    arena: &Allocator,
+    source: &str,
+    entry: &oxc_syntax::module_record::ImportEntry<'_>,
+) -> types::ImportEntry {
+    let (import_name_tag, import_name) = match &entry.import_name {
+        ImportImportName::Name(ns) => (
+            types::ImportNameTag::Name,
+            types::NamePayload { name: copy_name_span(arena, source, ns) },
+        ),
+        ImportImportName::NamespaceObject => {
+            (types::ImportNameTag::NamespaceObject, empty_name_payload())
+        }
+        ImportImportName::Default(span) => {
+            (types::ImportNameTag::Default, types::NamePayload { span: copy_span(*span) })
+        }
+        ImportImportName::Source(span) => {
+            (types::ImportNameTag::Source, types::NamePayload { span: copy_span(*span) })
+        }
+    };
+    types::ImportEntry {
+        statement_span: copy_span(entry.statement_span),
+        module_request: copy_name_span(arena, source, &entry.module_request),
+        import_name_tag,
+        import_name,
+        local_name: copy_name_span(arena, source, &entry.local_name),
+        is_type: entry.is_type,
+    }
+}
 
-    assert!(size_of::<module_record::ImportEntry<'_>>() == size_of::<types::ImportEntry>());
-    assert!(
-        offset_of!(module_record::ImportEntry<'_>, statement_span)
-            == offset_of!(types::ImportEntry, statement_span)
-    );
-    assert!(
-        offset_of!(module_record::ImportEntry<'_>, module_request)
-            == offset_of!(types::ImportEntry, module_request)
-    );
-    assert!(
-        offset_of!(module_record::ImportEntry<'_>, import_name)
-            == offset_of!(types::ImportEntry, import_name_tag)
-    );
-    assert!(
-        offset_of!(module_record::ImportEntry<'_>, local_name)
-            == offset_of!(types::ImportEntry, local_name)
-    );
-    assert!(
-        offset_of!(module_record::ImportEntry<'_>, is_type)
-            == offset_of!(types::ImportEntry, is_type)
-    );
-
-    assert!(size_of::<module_record::ExportEntry<'_>>() == size_of::<types::ExportEntry>());
-    assert!(
-        offset_of!(module_record::ExportEntry<'_>, span) == offset_of!(types::ExportEntry, span)
-    );
-    assert!(
-        offset_of!(module_record::ExportEntry<'_>, statement_span)
-            == offset_of!(types::ExportEntry, statement_span)
-    );
-    assert!(
-        offset_of!(module_record::ExportEntry<'_>, module_request)
-            == offset_of!(types::ExportEntry, module_request)
-    );
-    assert!(
-        offset_of!(module_record::ExportEntry<'_>, import_name)
-            == offset_of!(types::ExportEntry, import_name_tag)
-    );
-    assert!(
-        offset_of!(module_record::ExportEntry<'_>, export_name)
-            == offset_of!(types::ExportEntry, export_name_tag)
-    );
-    assert!(
-        offset_of!(module_record::ExportEntry<'_>, local_name)
-            == offset_of!(types::ExportEntry, local_name_tag)
-    );
-    assert!(
-        offset_of!(module_record::ExportEntry<'_>, is_type)
-            == offset_of!(types::ExportEntry, is_type)
-    );
-};
+fn copy_export_entry(
+    arena: &Allocator,
+    source: &str,
+    entry: &oxc_syntax::module_record::ExportEntry<'_>,
+) -> types::ExportEntry {
+    let module_request = match &entry.module_request {
+        Some(ns) => copy_name_span(arena, source, ns),
+        None => types::NameSpan { span: types::Span { start: 0, end: 0 }, name: empty_str() },
+    };
+    let (import_name_tag, import_name) = match &entry.import_name {
+        ExportImportName::Name(ns) => (
+            types::ExportImportNameTag::Name,
+            types::NamePayload { name: copy_name_span(arena, source, ns) },
+        ),
+        ExportImportName::All => (types::ExportImportNameTag::All, empty_name_payload()),
+        ExportImportName::AllButDefault => {
+            (types::ExportImportNameTag::AllButDefault, empty_name_payload())
+        }
+        ExportImportName::Null => (types::ExportImportNameTag::Null, empty_name_payload()),
+        ExportImportName::Source(span) => {
+            (types::ExportImportNameTag::Source, types::NamePayload { span: copy_span(*span) })
+        }
+    };
+    let (export_name_tag, export_name) = match &entry.export_name {
+        ExportExportName::Name(ns) => (
+            types::ExportNameTag::Name,
+            types::NamePayload { name: copy_name_span(arena, source, ns) },
+        ),
+        ExportExportName::Default(span) => {
+            (types::ExportNameTag::Default, types::NamePayload { span: copy_span(*span) })
+        }
+        ExportExportName::Null => (types::ExportNameTag::Null, empty_name_payload()),
+    };
+    let (local_name_tag, local_name) = match &entry.local_name {
+        ExportLocalName::Name(ns) => (
+            types::ExportNameTag::Name,
+            types::NamePayload { name: copy_name_span(arena, source, ns) },
+        ),
+        ExportLocalName::Default(ns) => (
+            types::ExportNameTag::Default,
+            types::NamePayload { name: copy_name_span(arena, source, ns) },
+        ),
+        ExportLocalName::Null => (types::ExportNameTag::Null, empty_name_payload()),
+    };
+    types::ExportEntry {
+        span: copy_span(entry.span),
+        statement_span: copy_span(entry.statement_span),
+        module_request,
+        import_name_tag,
+        import_name,
+        export_name_tag,
+        export_name,
+        local_name_tag,
+        local_name,
+        is_type: entry.is_type,
+    }
+}
 
 /// Release both the flat columns and any retained metadata.
 #[unsafe(no_mangle)]

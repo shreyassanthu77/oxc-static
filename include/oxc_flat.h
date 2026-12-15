@@ -264,7 +264,7 @@ struct OXC_FLAT_TYPE(Options) {
     bool allow_return_outside_function;
     bool preserve_parens;
     bool allow_v8_intrinsics;
-    /// Retain the parser arena and borrow the source for module records.
+    /// Collect static import/export module records (keep the source alive until deinit).
     /// Ignored when parsing an expression.
     bool module_record;
 };

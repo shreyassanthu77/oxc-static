@@ -130,7 +130,7 @@ pub fn main(init: std.process.Init) !void {
 
 Use `ast.span(node).text(source)` for the original spelling and `ast.decoded(node, source)` for decoded names and strings. For example, `\u0061` decodes to `a`. Comments are in `ast.comments` in source order. Use `ast.end(node)` for end offsets because `ast.ends` is compressed.
 
-Read errors from `ast.diagnostics`. To get `ast.module_record`, pass `.module_record = true` in the [parse options](src/lib/flat/types.zig) and keep the source alive until `ast.deinit()`.
+Read errors from `ast.diagnostics` and import/export records from `ast.module_record` (enabled by default for programs; pass `.module_record = false` to skip it, and keep the source alive until `ast.deinit()`).
 
 ### Top-down traversal
 

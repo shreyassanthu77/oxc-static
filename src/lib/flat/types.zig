@@ -85,9 +85,9 @@ pub const Options = extern struct {
     allow_return_outside_function: bool = false,
     preserve_parens: bool = true,
     allow_v8_intrinsics: bool = false,
-    /// Retain the parser arena and borrow the source for module records.
+    /// Collect static import/export module records (keep the source alive until deinit).
     /// Ignored when parsing an expression.
-    module_record: bool = false,
+    module_record: bool = true,
 };
 
 /// Release once with `oxc_flat_free`, including on error.

@@ -84,7 +84,7 @@ pub struct Options {
     pub allow_return_outside_function: bool,
     pub preserve_parens: bool,
     pub allow_v8_intrinsics: bool,
-    /// Retain the parser arena and borrow the source for module records.
+    /// Collect static import/export module records (keep the source alive until deinit).
     /// Ignored when parsing an expression.
     pub module_record: bool,
 }

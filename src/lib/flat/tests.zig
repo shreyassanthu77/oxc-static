@@ -54,6 +54,7 @@ test "flat options apply to programs and expressions" {
     var program = Ast.parse(testing.allocator, "return %DebugPrint(1);", .{
         .allow_return_outside_function = true,
         .allow_v8_intrinsics = true,
+        .module_record = false,
     });
     defer program.deinit();
     try testing.expectEqual(0, program.diagnostics.len);
@@ -62,7 +63,6 @@ test "flat options apply to programs and expressions" {
 
     var expr = Ast.parseExpression(testing.allocator, "(x)", .{
         .preserve_parens = false,
-        .module_record = true,
     });
     defer expr.deinit();
     try testing.expect(expr.module_record == null);
@@ -88,7 +88,7 @@ test "module records survive parsing and coexist with recoverable diagnostics" {
         \\export const a = import("dynamic"); import.meta.url;
         \\export {a};
     ;
-    var ast = Ast.parse(testing.allocator, source, .{ .module_record = true });
+    var ast = Ast.parse(testing.allocator, source, .{});
     defer ast.deinit();
     try testing.expect(!ast.panicked);
     try testing.expectEqual(1, ast.diagnostics.len);
