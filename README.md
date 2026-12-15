@@ -1,61 +1,51 @@
 # oxc-static
 
-Parse **JavaScript, TypeScript, JSX, and TSX** from **Zig, C, or C++** with [Oxc](https://github.com/oxc-project/oxc).
+Prebuilt static libraries of [Oxc](https://github.com/oxc-project/oxc) for parsing JavaScript, TypeScript, JSX, and TSX from Zig, C, and C++.
 
-Prebuilt static libraries for [11 targets](#supported-targets), including WebAssembly and freestanding environments. No Rust toolchain, libc, `libm`, or I/O required. You supply the source and allocator.
+No Rust toolchain, libc, `libm`, or I/O required. Ships for [11 targets](#supported-targets) including WebAssembly and freestanding environments—you supply the source buffer and allocator.
 
-[Zig](#zig) · [C / C++](#c-and-c) · [Flat AST](#bottom-up-analysis-with-oxc_flat) · [Semantic analysis](#semantic-analysis) · [Memory benchmarks](#memory-benchmarks) · [Releases](https://github.com/shreyassanthu77/oxc-static/releases)
+## Libraries
 
-## Regular or flat?
+| Zig module | C archive | What it is |
+| --- | --- | --- |
+| `oxc` | `liboxc_parser.a` | Upstream Oxc parser. Arena-allocated pointer AST, diagnostics, module records, optional regex AST. |
+| `oxc_semantic` | `liboxc_semantic.a` | Upstream Oxc semantic analysis (scopes, symbols, references). Layers on `oxc`. |
+| `oxc_flat` | `liboxc_flat.a` | Forked parser emitting a flat postorder SoA AST directly. Lower memory usage, dense `u32` node indices, diagnostics, module records, flat regex AST. |
 
-Both parsers give you a full syntax tree. You can build a linter, formatter, or compiler on either one.
+Both parsers produce a full syntax tree with diagnostics and module records. Pick `oxc` if you want named struct fields (`expr.left`) or `oxc_semantic`; pick `oxc_flat` if you want [lower memory usage](#memory-benchmarks) and flat arrays you can index directly.
 
-**`oxc`** wraps the official upstream parser. Read typed nodes directly from Oxc's arena without copying them. You get named fields like `expr.left`, detailed diagnostics, import/export records, an optional regex AST, and access to [`oxc_semantic`](#semantic-analysis).
+## Setup
 
-**`oxc_flat`** stores the tree in compact parallel arrays. It [uses less memory](#memory-benchmarks), and you can scan contiguous node tags without chasing pointers. Every subtree occupies a consecutive range. Every node has a dense `u32` index, so you can store scope IDs, inferred types, or other analysis results in arrays alongside the tree.
+### Zig
 
-Our [parser fork](rslib/flat_parser) emits the flat tree directly, without building a pointer tree or linking `oxc_parser`. We [test it against upstream](rslib/flat/src/oracle_tests.rs). Both parsers provide diagnostics and module records. Only `oxc` exposes `oxc_semantic` and the nested regex AST.
-
-### One expression, two layouts
-
-Parse `a + b * c` with `parseExpression`. The regular tree has named children. The flat tree stores children before their parent (postorder):
-
-```text
-Regular AST                        Flat AST
-                                   Index   Node                   Subtree size
-BinaryExpression (+)                 0     IdentifierReference a       1
-├─ left:  a                          1     IdentifierReference b       1
-└─ right: BinaryExpression (*)       2     IdentifierReference c       1
-   ├─ left:  b                       3     BinaryExpression    *       3
-   └─ right: c                       4     BinaryExpression    +       5
-```
-
-In the regular tree, `add.right` gives you `b * c`. In the flat tree, that subtree ends at index `3` and has size `3`, so its tags are `ast.tags[1..4]`. A forward pass reaches `b` and `c` before `*`, then `*` before `+`. You can [compute a result for every subtree](#bottom-up-analysis-with-oxc_flat) without recursion.
-
-## Zig
-
-With **Zig 0.17.1** or later, add the package from your project directory:
+Requires **Zig 0.17.1+**:
 
 ```sh
 zig fetch --save git+https://github.com/shreyassanthu77/oxc-static
 ```
 
-In `build.zig`, add the imports you need before `b.installArtifact(exe)`:
+Add the modules you need in `build.zig` before `b.installArtifact(exe)`:
 
 ```zig
 const dep = b.dependency("oxc_static", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("oxc", dep.module("oxc"));
 // exe.root_module.addImport("oxc_semantic", dep.module("oxc_semantic")); // add to oxc
-// exe.root_module.addImport("oxc_flat", dep.module("oxc_flat"));         // works on its own
+// exe.root_module.addImport("oxc_flat", dep.module("oxc_flat"));         // standalone
 ```
 
-For a local build, pass `.local = true` to `b.dependency`.
+Pass `.local = true` to `b.dependency` to build from a local checkout instead of prebuilt archives.
 
-Set `.source_type` to `.mjs`, `.cjs`, `.js`, `.jsx`, `.ts`, `.tsx`, `.d_ts`, or `.fromPath("app.tsx")`. For `.js` files, `.fromPath` lets the parser infer script vs module. The explicit `.js` preset forces script mode.
+Both Zig parsers accept `.source_type` as `.mjs`, `.cjs`, `.js`, `.jsx`, `.ts`, `.tsx`, `.d_ts`, or `.fromPath("app.tsx")`. For `.js`, `.fromPath` infers script vs module; `.js` forces script mode.
 
-### Imports and diagnostics with `oxc`
+### C and C++
 
-This program prints `./math` and the local name `double`:
+Download and extract the archive for your [target](#supported-targets) from [Releases](https://github.com/shreyassanthu77/oxc-static/releases) (matching versions across headers and libraries). Each archive contains a header and a `.a` static library.
+
+Define one default allocator macro (`OXC_PARSER_DEFAULT_ALLOCATOR` or `OXC_FLAT_DEFAULT_ALLOCATOR`) in **one** translation unit, or omit them and [provide your own hooks](#memory-and-ownership). Both libraries share the same allocation symbols.
+
+## Regular parser (`oxc`)
+
+Reads typed nodes directly from Oxc's arena without copying.
 
 ```zig
 const std = @import("std");
@@ -83,86 +73,26 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-The parser can recover and return a tree with diagnostics. Check `fatal_error` before using it. For a single expression, use `oxc.parseExpression(init.gpa, source, .{})` and check `result.expression` for `null`.
+- The parser recovers from errors and may still return a tree with diagnostics; check `fatal_error` before traversing.
+- For a single expression, call `oxc.parseExpression(init.gpa, source, .{})` and check `result.expression` for `null`.
+- `module_record.import_entries` only includes bound imports (not side-effect imports like `import "./setup"`). To see every static import, walk `result.program.body`:
+  ```zig
+  for (result.program.body.slice()) |*stmt| {
+      switch (stmt.unpack()) {
+          .import_declaration => |decl| std.debug.print("{s}\n", .{decl.source.value.slice()}),
+          else => {},
+      }
+  }
+  ```
+- Generated types in [`src/lib/oxc/ast.zig`](src/lib/oxc/ast.zig) use `.slice()` for strings/vectors, `.unpack()` for tagged unions, and `.get()` for encoded IDs/optionals. See [`src/lib/oxc/root.zig`](src/lib/oxc/root.zig) for options like `parse_regular_expression` and `preserve_parens`.
 
-`import_entries` lists bindings. A side-effect import like `import "./setup"` has none. To find every static import, inspect the statements directly:
+### Semantic analysis (`oxc_semantic`)
 
-```zig
-for (result.program.body.slice()) |*stmt| {
-    switch (stmt.unpack()) {
-        .import_declaration => |decl| std.debug.print("{s}\n", .{decl.source.value.slice()}),
-        else => {},
-    }
-}
-```
-
-The [generated types](src/lib/oxc/ast.zig) use `.slice()` for strings and vectors, `.unpack()` for tagged unions, and `.get()` for encoded IDs and optional values. See [parser options](src/lib/oxc/root.zig) for settings such as `parse_regular_expression` and `preserve_parens`.
-
-### Bottom-up analysis with `oxc_flat`
-
-Compute the maximum nesting depth of calls in one pass. Store the depth of each subtree at its node index. When you reach a parent, you already know the depth of each child:
-
-```zig
-const std = @import("std");
-const Ast = @import("oxc_flat");
-
-pub fn main(init: std.process.Init) !void {
-    const source = "max(read(a), abs(parse(b)))";
-    var ast = Ast.parseExpression(init.gpa, source, .{});
-    defer ast.deinit();
-    if (ast.tags.len == 0) return error.InvalidExpression;
-
-    const depth = try init.gpa.alloc(u32, ast.tags.len);
-    defer init.gpa.free(depth);
-    for (ast.tags, 0..) |tag, i| {
-        var children = ast.childrenReverse(Ast.types.Node.from(i));
-        var deepest: u32 = 0;
-        while (children.next()) |child| {
-            deepest = @max(deepest, depth[child.index()]);
-        }
-        depth[i] = deepest + @as(u32, @intFromBool(tag == .call_expression));
-    }
-    std.debug.print("{d}\n", .{depth[ast.root().index()]}); // 3: max → abs → parse
-}
-```
-
-`childrenReverse` visits direct children from right to left, skipping their descendants. For a node at `i`, the full subtree occupies `i + 1 - ast.subtreeSize(node)..i + 1`. Check `ast.tags[i]` before reading the matching [payload](src/lib/flat/types.zig) from `ast.data[i]`.
-
-Use `ast.span(node).text(source)` for the original spelling and `ast.decoded(node, source)` for decoded names and strings. For example, `\u0061` decodes to `a`. Comments are in `ast.comments` in source order. Use `ast.end(node)` for end offsets because `ast.ends` is compressed.
-
-Read errors from `ast.diagnostics` and import/export records from `ast.module_record` (enabled by default for programs; pass `.module_record = false` to skip it, and keep the source alive until `ast.deinit()`).
-
-### Top-down traversal
-
-Use `Ast.parse` for a whole file and [`Ast.Walk`](src/lib/flat/walk.zig) when you need context from enclosing nodes. This prints `outside()` and skips `inside()`:
-
-```zig
-const source = "outside(); function f() { inside(); }";
-var ast = Ast.parse(init.gpa, source, .{});
-defer ast.deinit();
-if (ast.panicked or ast.diagnostics.len != 0) return error.ParseFailed;
-
-var walk: Ast.Walk = .empty;
-defer walk.deinit(init.gpa);
-try walk.start(init.gpa, &ast, ast.root());
-while (try walk.next(init.gpa)) |event| switch (event) {
-    .enter => |n| switch (ast.tags[n.index()]) {
-        .function_body => walk.skip(),
-        .call_expression => std.debug.print("{s}\n", .{ast.span(n).text(source)}),
-        else => {},
-    },
-    .leave => {},
-};
-```
-
-`skip()` after `.enter` skips the subtree and matching `.leave` in O(1). Call `start` again to reuse the walker's stack. A failed `parseExpression` returns an empty tree, so check `ast.tags.len` before calling `root()`.
-
-### Semantic analysis
-
-Import `oxc_semantic` alongside `oxc` and enable identifier hashes **before parsing**. To find which declaration a use of `x` refers to, follow its reference ID to a symbol:
+Import `oxc_semantic` alongside `oxc` and set `.enable_ident_hashes = true` **before parsing**:
 
 ```zig
 const semantic = @import("oxc_semantic");
+
 var parsed = oxc.parse(init.gpa, "const x = 42; x + 1;", .{ .enable_ident_hashes = true });
 defer parsed.deinit();
 if (parsed.fatal_error or parsed.diagnostics.len != 0) return error.ParseFailed;
@@ -170,7 +100,7 @@ if (parsed.fatal_error or parsed.diagnostics.len != 0) return error.ParseFailed;
 const sem = semantic.analyze(&parsed, .{ .check_syntax_error = true });
 if (sem.diagnostics.len != 0) return error.SemanticError;
 
-// The second statement is x + 1. For arbitrary input, switch on the tags first.
+// Second statement is `x + 1`. For arbitrary input, switch on tags first.
 const stmt = parsed.program.body.slice()[1].unpack().expression_statement;
 const use = stmt.expression.unpack().binary_expression.left.unpack().identifier;
 const ref = sem.references[use.reference_id.get().?];
@@ -179,17 +109,11 @@ const symbol = sem.symbols[id];
 std.debug.print("{s} declared at byte {d}\n", .{ symbol.name.slice(), symbol.span.start });
 ```
 
-[`analyze`](src/lib/oxc/semantic.zig) populates IDs on the AST and returns scopes, symbols, references, and diagnostics. An unresolved reference may be a global. `check_syntax_error` enables additional checks such as duplicate declarations. This pass doesn't type-check TypeScript.
+[`semantic.analyze`](src/lib/oxc/semantic.zig) populates IDs on the AST and returns scopes, symbols, references, and diagnostics. An unresolved reference may be a global. `check_syntax_error` enables checks like duplicate declarations; it does not type-check TypeScript.
 
-## C and C++
+### C and C++
 
-Download and extract the archive for your [target](#supported-targets) from [Releases](https://github.com/shreyassanthu77/oxc-static/releases). Each archive contains a header and a static library. Use matching releases for all headers and libraries.
-
-Define one default allocator macro in exactly one translation unit, or [provide your own hooks](#memory-and-ownership). Both libraries use the same allocation symbols.
-
-### Regular parser (C11 or C++17)
-
-Extract `oxc_parser-<target>.tar.gz` and save this as `main.c`:
+Extract `oxc_parser-<target>.tar.gz`:
 
 ```c
 #define _POSIX_C_SOURCE 200112L
@@ -214,12 +138,12 @@ int main(void) {
 
 ```sh
 cc -std=c11 main.c liboxc_parser.a -o main
-./main
+# C++17: use `OxcParseOptions opts{};` and `c++ -std=c++17 main.cpp liboxc_parser.a -o main`
 ```
 
-For C++17, use `OxcParseOptions opts{};` and compile with `c++ -std=c++17 main.cpp liboxc_parser.a -o main`.
+For a single expression, call `oxc_parse_expression` and check `result.ok`.
 
-For semantic analysis, also extract `oxc_semantic-<target>.tar.gz`, include `oxc_semantic.h`, and link `liboxc_semantic.a`. Set `opts.enable_ident_hashes = true` before parsing. On success, run this before `oxc_free`:
+For semantic analysis, also extract `oxc_semantic-<target>.tar.gz`, include `oxc_semantic.h`, link `liboxc_semantic.a`, and set `opts.enable_ident_hashes = true` before parsing. Run before `oxc_free`:
 
 ```c
 OxcSemanticOptions checks = { true };
@@ -230,9 +154,86 @@ for (size_t i = 0; i < sem.symbols_len; ++i) {
 }
 ```
 
-### Flat parser (C11 or C++17)
+## Flat parser (`oxc_flat`)
 
-Extract `oxc_flat-<target>.tar.gz`. This standalone example prints the source of each call, innermost first:
+Our [parser fork](rslib/flat_parser) emits a flat postorder tree directly—without building a pointer AST or linking `oxc_parser`—and is [tested against upstream](rslib/flat/src/oracle_tests.rs).
+
+Children appear before their parent, every subtree occupies a contiguous index range, and every node has a dense `u32` index (useful for parallel side tables like scopes or types). For `a + b * c`:
+
+```text
+Regular AST                        Flat AST
+                                   Index   Node                   Subtree size
+BinaryExpression (+)                 0     IdentifierReference a       1
+├─ left:  a                          1     IdentifierReference b       1
+└─ right: BinaryExpression (*)       2     IdentifierReference c       1
+   ├─ left:  b                       3     BinaryExpression    *       3
+   └─ right: c                       4     BinaryExpression    +       5
+```
+
+Subtree `b * c` ends at index `3` with size `3`, so its tags are `ast.tags[1..4]`.
+
+### Bottom-up pass
+
+A forward loop visits children before parents, so bottom-up passes need no recursion:
+
+```zig
+const std = @import("std");
+const Ast = @import("oxc_flat");
+
+pub fn main(init: std.process.Init) !void {
+    const source = "max(read(a), abs(parse(b)))";
+    var ast = Ast.parseExpression(init.gpa, source, .{});
+    defer ast.deinit();
+    if (ast.tags.len == 0) return error.InvalidExpression;
+
+    const depth = try init.gpa.alloc(u32, ast.tags.len);
+    defer init.gpa.free(depth);
+    for (ast.tags, 0..) |tag, i| {
+        var children = ast.childrenReverse(Ast.types.Node.from(i));
+        var deepest: u32 = 0;
+        while (children.next()) |child| {
+            deepest = @max(deepest, depth[child.index()]);
+        }
+        depth[i] = deepest + @as(u32, @intFromBool(tag == .call_expression));
+    }
+    std.debug.print("{d}\n", .{depth[ast.root().index()]}); // 3: max -> abs -> parse
+}
+```
+
+- `childrenReverse` yields direct children right-to-left, skipping descendants.
+- A node at `i` spans `i + 1 - ast.subtreeSize(node)..i + 1`. Check `ast.tags[i]` before reading the matching payload from `ast.data[i]` ([`src/lib/flat/types.zig`](src/lib/flat/types.zig)).
+- `ast.span(node).text(source)` returns raw source text; `ast.decoded(node, source)` decodes escapes (e.g. `\u0061` -> `a`). Use `ast.end(node)` for end offsets (`ast.ends` is compressed).
+- Comments are in `ast.comments` in source order, diagnostics in `ast.diagnostics`, flat regex ASTs in `ast.regex` (plus standalone `Ast.Regex.parse` in [`src/lib/flat/regex.zig`](src/lib/flat/regex.zig)), and module records in `ast.module_record` (enabled by default for `Ast.parse`; pass `.module_record = false` to skip).
+- A failed `parseExpression` returns an empty tree—check `ast.tags.len != 0` before calling `ast.root()`.
+
+### Top-down traversal
+
+Use `Ast.parse` with [`Ast.Walk`](src/lib/flat/walk.zig) when you need enclosing context:
+
+```zig
+const source = "outside(); function f() { inside(); }";
+var ast = Ast.parse(init.gpa, source, .{});
+defer ast.deinit();
+if (ast.panicked or ast.diagnostics.len != 0) return error.ParseFailed;
+
+var walk: Ast.Walk = .empty;
+defer walk.deinit(init.gpa);
+try walk.start(init.gpa, &ast, ast.root());
+while (try walk.next(init.gpa)) |event| switch (event) {
+    .enter => |n| switch (ast.tags[n.index()]) {
+        .function_body => walk.skip(),
+        .call_expression => std.debug.print("{s}\n", .{ast.span(n).text(source)}),
+        else => {},
+    },
+    .leave => {},
+};
+```
+
+Calling `walk.skip()` on `.enter` skips the subtree and its `.leave` event in O(1). Call `walk.start` again to reuse the walker's stack.
+
+### C and C++
+
+Extract `oxc_flat-<target>.tar.gz`:
 
 ```c
 #define OXC_FLAT_DEFAULT_ALLOCATOR
@@ -270,15 +271,15 @@ cc -std=c11 flat.c liboxc_flat.a -o flat
 c++ -std=c++17 flat.cpp liboxc_flat.a -o flat
 ```
 
-To parse a single expression, call `oxc_parse_expression` and check `result.ok`, or call `oxc_flat_parse_expression` and check `result.buffer.len != 0` before reading the root.
+For a single expression, call `oxc_flat_parse_expression` and check `result.buffer.len != 0` before reading the root.
 
 ## Memory and ownership
 
-Pass valid UTF-8. Spans are half-open byte ranges `[start, end)`. Keep the source unchanged while using regular results. Flat trees own their arrays, but reading spans and decoded text can still require the original source.
+- Input must be valid UTF-8. Spans are half-open byte ranges `[start, end)`.
+- Keep the source buffer alive and unchanged while using `oxc` results. `oxc_flat` owns its arrays, but reading spans, decoded text, and module records still references the original source.
+- Free every result once, even on parse error: `defer result.deinit()` in Zig (keeping the allocator alive until then), `oxc_free(result.allocator)` for C regular trees (also frees semantic tables and diagnostics), or `oxc_flat_free(result)` for C flat trees.
 
-Release each result once, even on a parse error. In Zig, use `defer result.deinit()` and keep the allocator alive until then. In C, call `oxc_free(result.allocator)` for regular trees or `oxc_flat_free(result)` for flat trees. The regular result owns its semantic tables and diagnostics.
-
-The default C allocator macros use the platform C runtime. For freestanding builds or custom allocation, omit both macros and implement these functions with C linkage:
+For freestanding builds or custom allocation in C/C++, omit the `OXC_*_DEFAULT_ALLOCATOR` macros and implement these with C linkage:
 
 ```c
 void *oxc_alloc(size_t size, size_t align);
@@ -286,13 +287,26 @@ void  oxc_dealloc(void *ptr, size_t size, size_t align);
 void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 ```
 
+## Supported targets
+
+Zig selects the archive automatically from your build target. For C/C++, substitute the suffix for `<target>` (e.g. `oxc_flat-aarch64-macos.tar.gz`).
+
+| Platform | Archive suffixes |
+| --- | --- |
+| Linux, FreeBSD, NetBSD, OpenBSD, freestanding ELF | `x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `arm-linux`, `x86-linux` |
+| macOS | `x86_64-macos`, `aarch64-macos` |
+| Windows | `x86_64-windows`, `aarch64-windows`, `x86-windows` |
+| WebAssembly (freestanding or WASI) | `wasm32` |
+
+The `-linux` archives contain bare ELF objects. x86/x86-64 builds enable SSE4.1 and `arm-linux` targets ARMv7 hard-float; see [`build/releases.zig`](build/releases.zig) for exact triples and flags.
+
 ## Memory benchmarks
 
 > [!WARNING]
 > Benchmarks don't mean shit, the're just a fun comparison that i (well my agent but same thing) put in to make us look better.
 > Take the following numbers with a grain of salt and do your own testing. kthxbye.
 
-**Peak** is the maximum memory allocated at any one time during parsing. **Retained** is what remains allocated when parsing finishes, including the regular parser's arena and module record. Both savings columns show the percentage reduction from regular to flat.
+**Peak** is maximum live bytes allocated during parsing; **Retained** is what remains after parsing finishes (including the regular parser's arena and module record). Savings show the percentage reduction from regular to flat.
 
 <!-- BEGIN memory benchmark -->
 `v0.163.0-patch1` · `x86_64-linux` · All sizes in KiB
@@ -306,22 +320,7 @@ void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 | [TanStack Router link.tsx](https://raw.githubusercontent.com/TanStack/router/v1.120.5/packages/react-router/src/link.tsx) | 14.8 | 112.1 | 86.9 | 22.5% | 112.0 | 40.2 | 64.1% |
 <!-- END memory benchmark -->
 
-Run `zig build bench-memory` with the prebuilt libraries, or add `-Dlocal=true` to benchmark the checkout. CI refreshes the table on each release.
-
-The [benchmark](build/bench-memory.zig) downloads checksum-pinned files with `curl` and measures live bytes requested through Zig's allocator hooks. It excludes the source buffer, allocator overhead, and semantic analysis. Each parse must succeed and return to zero live bytes after cleanup.
-
-## Supported targets
-
-Zig selects the archive from your build target. For C and C++, substitute the suffix below for `<target>`, for example `oxc_flat-aarch64-macos.tar.gz`.
-
-| Platform | Archive suffixes |
-| --- | --- |
-| Linux, FreeBSD, NetBSD, OpenBSD, freestanding ELF | `x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `arm-linux`, `x86-linux` |
-| macOS | `x86_64-macos`, `aarch64-macos` |
-| Windows | `x86_64-windows`, `aarch64-windows`, `x86-windows` |
-| WebAssembly (freestanding or WASI) | `wasm32` |
-
-The `-linux` archives contain bare ELF objects. Check CPU and ABI compatibility when embedding them: x86 and x86-64 builds enable SSE4.1, and `arm-linux` targets ARMv7 hard-float. See [target definitions](build/releases.zig) for exact triples and flags.
+Run `zig build bench-memory` (or `-Dlocal=true` for a local checkout). [`build/bench-memory.zig`](build/bench-memory.zig) downloads checksum-pinned inputs via `curl` and tracks live bytes through Zig's allocator hooks, excluding the source buffer, allocator overhead, and semantic analysis. CI updates this table on each release.
 
 ## Development
 
@@ -340,7 +339,7 @@ zig build flat-types
 cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
 ```
 
-See [upgrading Oxc](docs/upgrade-oxc.md) for the fork sync and release process.
+See [`docs/upgrade-oxc.md`](docs/upgrade-oxc.md) for the fork sync and release process.
 
 ## License
 
