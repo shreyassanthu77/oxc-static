@@ -285,6 +285,10 @@ void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 
 ## Memory benchmarks
 
+> [!WARNING]
+> Benchmarks don't mean shit, the're just a fun comparison that i (well my agent but same thing) put in to make us look better.
+> Take the following numbers with a grain of salt and do your own testing. kthxbye.
+
 **Peak** is the maximum memory allocated at any one time during parsing. **Retained** is what remains allocated when parsing finishes, including the regular parser's arena and module record. Both savings columns show the percentage reduction from regular to flat.
 
 <!-- BEGIN memory benchmark -->
