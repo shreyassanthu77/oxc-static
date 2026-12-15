@@ -45,7 +45,7 @@ impl OptNode {
     pub const NONE: Self = Self(4294967295);
 }
 
-/// Owned parallel arrays. Release this buffer once with `oxc_flat_free`.
+/// Parallel arrays owned by the parse result.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
 /// Direct children are visited backwards from i - 1 by subtracting each
@@ -74,13 +74,160 @@ pub struct Buffer {
     pub comments_len: usize,
 }
 
-/// Result of `oxc_flat_parse` and `oxc_flat_parse_expression`.
+/// Options for parsing a program or expression.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Options {
+    pub source_type: SourceType,
+    /// Validate regex patterns; only the pattern text and flags are retained.
+    pub parse_regular_expression: bool,
+    pub allow_return_outside_function: bool,
+    pub preserve_parens: bool,
+    pub allow_v8_intrinsics: bool,
+    /// Retain the parser arena and borrow the source for module records.
+    /// Ignored when parsing an expression.
+    pub module_record: bool,
+}
+
+/// Release once with `oxc_flat_free`, including on error.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct ParseResult {
     pub buffer: Buffer,
-    pub error_count: usize,
+    pub allocator: Option<NonNull<c_void>>,
+    pub diagnostics_ptr: Option<NonNull<Diagnostic>>,
+    pub diagnostics_len: usize,
+    pub module_record: Option<NonNull<ModuleRecord>>,
     pub panicked: bool,
+    pub is_flow_language: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Diagnostic {
+    pub message: Str,
+    pub help: Str,
+    pub labels_ptr: Option<NonNull<LabeledSpan>>,
+    pub labels_len: usize,
+    pub severity: Severity,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Severity {
+    Warning = 0,
+    Error = 1,
+    Advice = 2,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct LabeledSpan {
+    pub span: Span,
+    pub label: Str,
+    pub primary: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ModuleRecord {
+    pub has_module_syntax: bool,
+    pub import_entries_ptr: Option<NonNull<ImportEntry>>,
+    pub import_entries_len: usize,
+    pub local_export_entries_ptr: Option<NonNull<ExportEntry>>,
+    pub local_export_entries_len: usize,
+    pub indirect_export_entries_ptr: Option<NonNull<ExportEntry>>,
+    pub indirect_export_entries_len: usize,
+    pub star_export_entries_ptr: Option<NonNull<ExportEntry>>,
+    pub star_export_entries_len: usize,
+    pub dynamic_imports_ptr: Option<NonNull<DynamicImport>>,
+    pub dynamic_imports_len: usize,
+    pub import_metas_ptr: Option<NonNull<Span>>,
+    pub import_metas_len: usize,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct DynamicImport {
+    pub span: Span,
+    pub module_request: Span,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ImportEntry {
+    pub statement_span: Span,
+    pub module_request: NameSpan,
+    pub import_name_tag: ImportNameTag,
+    pub import_name: NamePayload,
+    pub local_name: NameSpan,
+    pub is_type: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ExportEntry {
+    pub span: Span,
+    pub statement_span: Span,
+    /// Absent when name.ptr is null.
+    pub module_request: NameSpan,
+    pub import_name_tag: ExportImportNameTag,
+    pub import_name: NamePayload,
+    pub export_name_tag: ExportNameTag,
+    pub export_name: NamePayload,
+    pub local_name_tag: ExportNameTag,
+    pub local_name: NamePayload,
+    pub is_type: bool,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ImportNameTag {
+    Name = 0,
+    NamespaceObject = 1,
+    Default = 2,
+    Source = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ExportImportNameTag {
+    Name = 0,
+    All = 1,
+    AllButDefault = 2,
+    Null = 3,
+    Source = 4,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ExportNameTag {
+    Name = 0,
+    Default = 1,
+    Null = 2,
+}
+
+/// `name` for named bindings and default local names, `span` for source
+/// and other default names. Remaining tags have no payload.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union NamePayload {
+    pub name: NameSpan,
+    pub span: Span,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct NameSpan {
+    pub span: Span,
+    pub name: Str,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Str {
+    pub ptr: Option<NonNull<u8>>,
+    pub len: usize,
 }
 
 #[repr(C)]

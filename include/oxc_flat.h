@@ -15,6 +15,10 @@
 #define OXC_FLAT_TAG(name) OXC_FLAT_##name
 #endif
 
+#define OXC_FLAT_ENUM_SEVERITY(name) OXC_FLAT_TAG(SEVERITY_##name)
+#define OXC_FLAT_ENUM_IMPORT_NAME(name) OXC_FLAT_TAG(IMPORT_NAME_##name)
+#define OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(name) OXC_FLAT_TAG(EXPORT_IMPORT_NAME_##name)
+#define OXC_FLAT_ENUM_EXPORT_NAME(name) OXC_FLAT_TAG(EXPORT_NAME_##name)
 #define OXC_FLAT_ENUM_COMMENT_PLACEMENT(name) OXC_FLAT_TAG(COMMENT_PLACEMENT_##name)
 #define OXC_FLAT_ENUM_COMMENT_KIND(name) OXC_FLAT_TAG(COMMENT_KIND_##name)
 #define OXC_FLAT_ENUM_COMMENT_POSITION(name) OXC_FLAT_TAG(COMMENT_POSITION_##name)
@@ -48,7 +52,25 @@ typedef uint32_t OXC_FLAT_TYPE(Node);
 enum OXC_FLAT_TYPE(OptNode) : uint32_t;
 typedef enum OXC_FLAT_TYPE(OptNode) OXC_FLAT_TYPE(OptNode);
 typedef struct OXC_FLAT_TYPE(Buffer) OXC_FLAT_TYPE(Buffer);
+typedef struct OXC_FLAT_TYPE(Options) OXC_FLAT_TYPE(Options);
 typedef struct OXC_FLAT_TYPE(ParseResult) OXC_FLAT_TYPE(ParseResult);
+typedef struct OXC_FLAT_TYPE(Diagnostic) OXC_FLAT_TYPE(Diagnostic);
+enum OXC_FLAT_TYPE(Severity) : uint8_t;
+typedef enum OXC_FLAT_TYPE(Severity) OXC_FLAT_TYPE(Severity);
+typedef struct OXC_FLAT_TYPE(LabeledSpan) OXC_FLAT_TYPE(LabeledSpan);
+typedef struct OXC_FLAT_TYPE(ModuleRecord) OXC_FLAT_TYPE(ModuleRecord);
+typedef struct OXC_FLAT_TYPE(DynamicImport) OXC_FLAT_TYPE(DynamicImport);
+typedef struct OXC_FLAT_TYPE(ImportEntry) OXC_FLAT_TYPE(ImportEntry);
+typedef struct OXC_FLAT_TYPE(ExportEntry) OXC_FLAT_TYPE(ExportEntry);
+enum OXC_FLAT_TYPE(ImportNameTag) : uint8_t;
+typedef enum OXC_FLAT_TYPE(ImportNameTag) OXC_FLAT_TYPE(ImportNameTag);
+enum OXC_FLAT_TYPE(ExportImportNameTag) : uint8_t;
+typedef enum OXC_FLAT_TYPE(ExportImportNameTag) OXC_FLAT_TYPE(ExportImportNameTag);
+enum OXC_FLAT_TYPE(ExportNameTag) : uint8_t;
+typedef enum OXC_FLAT_TYPE(ExportNameTag) OXC_FLAT_TYPE(ExportNameTag);
+typedef union OXC_FLAT_TYPE(NamePayload) OXC_FLAT_TYPE(NamePayload);
+typedef struct OXC_FLAT_TYPE(NameSpan) OXC_FLAT_TYPE(NameSpan);
+typedef struct OXC_FLAT_TYPE(Str) OXC_FLAT_TYPE(Str);
 typedef struct OXC_FLAT_TYPE(Comment) OXC_FLAT_TYPE(Comment);
 enum OXC_FLAT_TYPE(CommentPlacement) : uint8_t;
 typedef enum OXC_FLAT_TYPE(CommentPlacement) OXC_FLAT_TYPE(CommentPlacement);
@@ -199,7 +221,7 @@ enum OXC_FLAT_TYPE(OptNode) : uint32_t {
     OXC_FLAT_TAG(NONE) = 4294967295,
 };
 
-/// Owned parallel arrays. Release this buffer once with `oxc_flat_free`.
+/// Parallel arrays owned by the parse result.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
 /// Direct children are visited backwards from i - 1 by subtracting each
@@ -226,11 +248,157 @@ struct OXC_FLAT_TYPE(Buffer) {
     uintptr_t comments_len;
 };
 
-/// Result of `oxc_flat_parse` and `oxc_flat_parse_expression`.
+enum OXC_FLAT_TYPE(Language) : uint8_t {
+    OXC_FLAT_ENUM_LANGUAGE(JAVA_SCRIPT) = 0,
+    OXC_FLAT_ENUM_LANGUAGE(TYPE_SCRIPT) = 1,
+    OXC_FLAT_ENUM_LANGUAGE(TYPE_SCRIPT_DEFINITION) = 2,
+};
+
+enum OXC_FLAT_TYPE(ModuleKind) : uint8_t {
+    OXC_FLAT_ENUM_MODULE_KIND(SCRIPT) = 0,
+    OXC_FLAT_ENUM_MODULE_KIND(MODULE) = 1,
+    OXC_FLAT_ENUM_MODULE_KIND(UNAMBIGUOUS) = 2,
+    OXC_FLAT_ENUM_MODULE_KIND(COMMON_JS) = 3,
+};
+
+enum OXC_FLAT_TYPE(LanguageVariant) : uint8_t {
+    OXC_FLAT_ENUM_LANGUAGE_VARIANT(STANDARD) = 0,
+    OXC_FLAT_ENUM_LANGUAGE_VARIANT(JSX) = 1,
+};
+
+/// Explicit FFI encoding rather than Rust's `Option<FileExtension>` niche.
+struct OXC_FLAT_TYPE(SourceType) {
+    OXC_FLAT_TYPE(Language) language;
+    OXC_FLAT_TYPE(ModuleKind) module_kind;
+    OXC_FLAT_TYPE(LanguageVariant) variant;
+    /// FileExtension discriminant or 255 when no path was supplied.
+    uint8_t extension;
+};
+
+/// Options for parsing a program or expression.
+struct OXC_FLAT_TYPE(Options) {
+    OXC_FLAT_TYPE(SourceType) source_type;
+    /// Validate regex patterns; only the pattern text and flags are retained.
+    bool parse_regular_expression;
+    bool allow_return_outside_function;
+    bool preserve_parens;
+    bool allow_v8_intrinsics;
+    /// Retain the parser arena and borrow the source for module records.
+    /// Ignored when parsing an expression.
+    bool module_record;
+};
+
+/// Release once with `oxc_flat_free`, including on error.
 struct OXC_FLAT_TYPE(ParseResult) {
     OXC_FLAT_TYPE(Buffer) buffer;
-    uintptr_t error_count;
+    void *allocator;
+    const OXC_FLAT_TYPE(Diagnostic) *diagnostics_ptr;
+    uintptr_t diagnostics_len;
+    const OXC_FLAT_TYPE(ModuleRecord) *module_record;
     bool panicked;
+    bool is_flow_language;
+};
+
+struct OXC_FLAT_TYPE(Str) {
+    const uint8_t *ptr;
+    uintptr_t len;
+};
+
+enum OXC_FLAT_TYPE(Severity) : uint8_t {
+    OXC_FLAT_ENUM_SEVERITY(WARNING) = 0,
+    OXC_FLAT_ENUM_SEVERITY(ERROR) = 1,
+    OXC_FLAT_ENUM_SEVERITY(ADVICE) = 2,
+};
+
+struct OXC_FLAT_TYPE(Diagnostic) {
+    OXC_FLAT_TYPE(Str) message;
+    OXC_FLAT_TYPE(Str) help;
+    const OXC_FLAT_TYPE(LabeledSpan) *labels_ptr;
+    uintptr_t labels_len;
+    OXC_FLAT_TYPE(Severity) severity;
+};
+
+struct OXC_FLAT_TYPE(LabeledSpan) {
+    OXC_FLAT_TYPE(Span) span;
+    OXC_FLAT_TYPE(Str) label;
+    bool primary;
+};
+
+struct OXC_FLAT_TYPE(ModuleRecord) {
+    bool has_module_syntax;
+    const OXC_FLAT_TYPE(ImportEntry) *import_entries_ptr;
+    uintptr_t import_entries_len;
+    const OXC_FLAT_TYPE(ExportEntry) *local_export_entries_ptr;
+    uintptr_t local_export_entries_len;
+    const OXC_FLAT_TYPE(ExportEntry) *indirect_export_entries_ptr;
+    uintptr_t indirect_export_entries_len;
+    const OXC_FLAT_TYPE(ExportEntry) *star_export_entries_ptr;
+    uintptr_t star_export_entries_len;
+    const OXC_FLAT_TYPE(DynamicImport) *dynamic_imports_ptr;
+    uintptr_t dynamic_imports_len;
+    const OXC_FLAT_TYPE(Span) *import_metas_ptr;
+    uintptr_t import_metas_len;
+};
+
+struct OXC_FLAT_TYPE(DynamicImport) {
+    OXC_FLAT_TYPE(Span) span;
+    OXC_FLAT_TYPE(Span) module_request;
+};
+
+struct OXC_FLAT_TYPE(NameSpan) {
+    OXC_FLAT_TYPE(Span) span;
+    OXC_FLAT_TYPE(Str) name;
+};
+
+enum OXC_FLAT_TYPE(ImportNameTag) : uint8_t {
+    OXC_FLAT_ENUM_IMPORT_NAME(NAME) = 0,
+    OXC_FLAT_ENUM_IMPORT_NAME(NAMESPACE_OBJECT) = 1,
+    OXC_FLAT_ENUM_IMPORT_NAME(DEFAULT) = 2,
+    OXC_FLAT_ENUM_IMPORT_NAME(SOURCE) = 3,
+};
+
+/// `name` for named bindings and default local names, `span` for source
+/// and other default names. Remaining tags have no payload.
+union OXC_FLAT_TYPE(NamePayload) {
+    OXC_FLAT_TYPE(NameSpan) name;
+    OXC_FLAT_TYPE(Span) span;
+};
+
+struct OXC_FLAT_TYPE(ImportEntry) {
+    OXC_FLAT_TYPE(Span) statement_span;
+    OXC_FLAT_TYPE(NameSpan) module_request;
+    OXC_FLAT_TYPE(ImportNameTag) import_name_tag;
+    OXC_FLAT_TYPE(NamePayload) import_name;
+    OXC_FLAT_TYPE(NameSpan) local_name;
+    bool is_type;
+};
+
+enum OXC_FLAT_TYPE(ExportImportNameTag) : uint8_t {
+    OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(NAME) = 0,
+    OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(ALL) = 1,
+    OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(ALL_BUT_DEFAULT) = 2,
+    OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(NULL) = 3,
+    OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(SOURCE) = 4,
+};
+
+enum OXC_FLAT_TYPE(ExportNameTag) : uint8_t {
+    OXC_FLAT_ENUM_EXPORT_NAME(NAME) = 0,
+    OXC_FLAT_ENUM_EXPORT_NAME(DEFAULT) = 1,
+    OXC_FLAT_ENUM_EXPORT_NAME(NULL) = 2,
+};
+
+struct OXC_FLAT_TYPE(ExportEntry) {
+    OXC_FLAT_TYPE(Span) span;
+    OXC_FLAT_TYPE(Span) statement_span;
+    /// Absent when name.ptr is null.
+    OXC_FLAT_TYPE(NameSpan) module_request;
+    OXC_FLAT_TYPE(ExportImportNameTag) import_name_tag;
+    OXC_FLAT_TYPE(NamePayload) import_name;
+    OXC_FLAT_TYPE(ExportNameTag) export_name_tag;
+    OXC_FLAT_TYPE(NamePayload) export_name;
+    OXC_FLAT_TYPE(ExportNameTag) local_name_tag;
+    OXC_FLAT_TYPE(NamePayload) local_name;
+    bool is_type;
 };
 
 enum OXC_FLAT_TYPE(CommentPlacement) : uint8_t {
@@ -587,33 +755,6 @@ struct OXC_FLAT_TYPE(RegExpLiteral) {
     uint32_t offset;
     uint8_t len[3];
     OXC_FLAT_TYPE(RegExpFlags) flags;
-};
-
-enum OXC_FLAT_TYPE(Language) : uint8_t {
-    OXC_FLAT_ENUM_LANGUAGE(JAVA_SCRIPT) = 0,
-    OXC_FLAT_ENUM_LANGUAGE(TYPE_SCRIPT) = 1,
-    OXC_FLAT_ENUM_LANGUAGE(TYPE_SCRIPT_DEFINITION) = 2,
-};
-
-enum OXC_FLAT_TYPE(ModuleKind) : uint8_t {
-    OXC_FLAT_ENUM_MODULE_KIND(SCRIPT) = 0,
-    OXC_FLAT_ENUM_MODULE_KIND(MODULE) = 1,
-    OXC_FLAT_ENUM_MODULE_KIND(UNAMBIGUOUS) = 2,
-    OXC_FLAT_ENUM_MODULE_KIND(COMMON_JS) = 3,
-};
-
-enum OXC_FLAT_TYPE(LanguageVariant) : uint8_t {
-    OXC_FLAT_ENUM_LANGUAGE_VARIANT(STANDARD) = 0,
-    OXC_FLAT_ENUM_LANGUAGE_VARIANT(JSX) = 1,
-};
-
-/// Explicit FFI encoding rather than Rust's `Option<FileExtension>` niche.
-struct OXC_FLAT_TYPE(SourceType) {
-    OXC_FLAT_TYPE(Language) language;
-    OXC_FLAT_TYPE(ModuleKind) module_kind;
-    OXC_FLAT_TYPE(LanguageVariant) variant;
-    /// FileExtension discriminant or 255 when no path was supplied.
-    uint8_t extension;
 };
 
 struct OXC_FLAT_TYPE(Program) {
@@ -1472,6 +1613,10 @@ union OXC_FLAT_TYPE(Data) {
     OXC_FLAT_TYPE(Interior) class_heritage;
 };
 
+#undef OXC_FLAT_ENUM_SEVERITY
+#undef OXC_FLAT_ENUM_IMPORT_NAME
+#undef OXC_FLAT_ENUM_EXPORT_IMPORT_NAME
+#undef OXC_FLAT_ENUM_EXPORT_NAME
 #undef OXC_FLAT_ENUM_COMMENT_PLACEMENT
 #undef OXC_FLAT_ENUM_COMMENT_KIND
 #undef OXC_FLAT_ENUM_COMMENT_POSITION
@@ -1508,9 +1653,9 @@ extern void *oxc_alloc(size_t size, size_t align);
 extern void  oxc_dealloc(void *ptr, size_t size, size_t align);
 extern void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
 
-OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, OXC_FLAT_TYPE(SourceType) source_type);
-OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, OXC_FLAT_TYPE(SourceType) source_type);
-void oxc_flat_free(OXC_FLAT_TYPE(Buffer) buffer);
+OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
+OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
+void oxc_flat_free(OXC_FLAT_TYPE(ParseResult) result);
 
 #ifdef __cplusplus
 }

@@ -2,7 +2,10 @@ use oxc_allocator::GetAllocator;
 use oxc_ast::ast::{ImportOrExportKind, ImportPhase, WithClauseKeyword};
 use oxc_span::Span;
 use oxc_str::JSStr;
-use oxc_syntax::module_record::DynamicImport;
+use oxc_syntax::module_record::{
+    DynamicImport, ExportEntry, ExportExportName, ExportImportName, ExportLocalName, ImportEntry,
+    ImportImportName, NameSpan,
+};
 use rustc_hash::FxHashMap;
 
 use super::FunctionKind;
@@ -59,6 +62,8 @@ impl<'a> ParsedModuleExportName<'a> {
 }
 
 struct ExportSpecifierInfo<'a> {
+    span: Span,
+    is_type: bool,
     local_node: Option<Node>,
     local: ParsedModuleExportName<'a>,
     exported: ParsedModuleExportName<'a>,
@@ -304,7 +309,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             count == 0
         };
 
-        let _source = self.parse_literal_string();
+        let source = self.parse_literal_string();
         let _with_clause = self.parse_import_attributes();
         self.asi();
         let span = self.end_span(start);
@@ -318,9 +323,56 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         if should_record_module_record {
             self.module_record_builder.set_module_syntax();
+            if self.options.module_record
+                && let Some(request) = self.module_request(source)
+            {
+                // Specifiers contain only name leaves, so scan their roots in source order.
+                for i in mark.0..source.0 {
+                    let spec = Node(i);
+                    let tag = self.flat.tag(spec);
+                    let mut is_type = import_kind.is_type();
+                    let import_name = match tag {
+                        Tag::ImportSpecifier => {
+                            is_type |= unsafe { self.flat.data(spec).import_specifier.kind }
+                                == crate::types::ImportOrExportKind::Type;
+                            ImportImportName::Name(self.module_name(Node(i - 2)))
+                        }
+                        Tag::ImportNamespaceSpecifier => ImportImportName::NamespaceObject,
+                        Tag::ImportDefaultSpecifier if phase == Some(ImportPhase::Source) => {
+                            ImportImportName::Source(self.flat.span(spec))
+                        }
+                        Tag::ImportDefaultSpecifier => ImportImportName::Default(self.flat.span(spec)),
+                        _ => continue,
+                    };
+                    self.module_record_builder.add_import_entry(ImportEntry {
+                        statement_span: span,
+                        module_request: request.clone(),
+                        import_name,
+                        local_name: self.module_name(Node(i - 1)),
+                        is_type,
+                    });
+                }
+            }
         }
 
         import_decl
+    }
+
+    fn module_request(&self, node: Node) -> Option<NameSpan<'a>> {
+        if self.flat.tag(node) != Tag::StringLiteral {
+            return None;
+        }
+        let name = self.allocator().alloc_str(self.flat.utf8_text(node)?);
+        Some(NameSpan::new(name.into(), self.flat.span(node)))
+    }
+
+    fn module_name(&self, node: Node) -> NameSpan<'a> {
+        if self.flat.tag(node) == Tag::NullLiteral {
+            // Placeholder emitted during fatal error recovery.
+            return NameSpan::new("".into(), Span::empty(0));
+        }
+        let name = self.allocator().alloc_str(self.flat.text_str(node));
+        NameSpan::new(name.into(), self.flat.span(node))
     }
 
     // Full Syntax: <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import#syntax>
@@ -554,6 +606,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         .close(export_mark, Tag::ExportDeclaration, self.end_span(start), ZERO)
                         .expect("flat buffer");
                     if self.ctx.has_top_level() {
+                        if self.options.module_record {
+                            self.record_exported_declaration_bindings(inner, self.end_span(start));
+                        }
                         self.module_record_builder.set_module_syntax();
                     }
                     export_decl
@@ -581,7 +636,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     .close(decorators_mark, Tag::ExportDeclaration, self.end_span(start), ZERO)
                     .expect("flat buffer");
                 if self.ctx.has_top_level() {
-                    self.record_exported_declaration_bindings(class_decl);
+                    self.record_exported_declaration_bindings(class_decl, self.end_span(start));
                     self.module_record_builder.set_module_syntax();
                 }
                 export_decl
@@ -677,16 +732,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             })
         });
         self.expect(Kind::RCurly);
-        let has_source = if self.eat(Kind::From) {
-            let _source = self.parse_literal_string();
+        let source = if self.eat(Kind::From) {
+            let source = self.parse_literal_string();
             let _with_clause = self.parse_import_attributes();
-            true
+            Some(source)
         } else {
-            false
+            None
         };
 
         // ExportDeclaration : export NamedExports ;
-        if !has_source {
+        if source.is_none() {
             for info in &specifier_infos {
                 match info.local {
                     // It is a Syntax Error if ReferencedBindings of NamedExports contains any StringLiterals.
@@ -720,14 +775,34 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.asi();
         let span = self.end_span(start);
         if self.ctx.has_top_level() {
+            let request = source
+                .filter(|_| self.options.module_record)
+                .and_then(|node| self.module_request(node));
             for info in &specifier_infos {
-                let name = self.allocator().alloc_str(info.exported.name_str());
-                self.module_record_builder.record_export_binding(name.into(), info.exported.span());
+                let name = info.exported.name_str().into();
+                self.module_record_builder.record_export_binding(name, info.exported.span());
+                if self.options.module_record && (source.is_none() || request.is_some()) {
+                    let local = NameSpan::new(info.local.name_str().into(), info.local.span());
+                    let (import_name, local_name) = if source.is_some() {
+                        (ExportImportName::Name(local), ExportLocalName::Null)
+                    } else {
+                        (ExportImportName::Null, ExportLocalName::Name(local))
+                    };
+                    self.module_record_builder.add_export_entry(ExportEntry {
+                        statement_span: span,
+                        span: info.span,
+                        module_request: request.clone(),
+                        import_name,
+                        export_name: ExportExportName::Name(NameSpan::new(name, info.exported.span())),
+                        local_name,
+                        is_type: export_kind.is_type() || info.is_type,
+                    });
+                }
             }
             self.module_record_builder.set_module_syntax();
         }
         let mut data = ZERO;
-        if has_source {
+        if source.is_some() {
             data.export_from_declaration.kind = crate::convert::import_or_export_kind(export_kind);
             self.flat.close(mark, Tag::ExportFromDeclaration, span, data).expect("flat buffer")
         } else {
@@ -752,18 +827,25 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             .close(decorators_mark, Tag::ExportDeclaration, self.end_span(start), ZERO)
             .expect("flat buffer");
         if self.ctx.has_top_level() {
-            self.record_exported_declaration_bindings(declaration);
+            self.record_exported_declaration_bindings(declaration, self.end_span(start));
             self.module_record_builder.set_module_syntax();
         }
         export_decl
     }
 
-    fn record_exported_declaration_bindings(&mut self, decl: Node) {
-        if self.is_ts {
+    fn record_exported_declaration_bindings(&mut self, decl: Node, statement_span: Span) {
+        if self.is_ts && !self.options.module_record {
             return;
         }
+        let entry = ExportEntry {
+            statement_span,
+            span: self.flat.span(decl),
+            is_type: self.export_is_type(decl, false),
+            ..Default::default()
+        };
         match self.flat.tag(decl) {
             Tag::VariableDeclaration => {
+                let mut ids = Vec::new();
                 let start = self.flat.subtree_start(decl);
                 let mut cur = decl.0;
                 while cur > start {
@@ -771,39 +853,88 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     if self.flat.tag(child) == Tag::VariableDeclarator
                         && let Some(id) = self.flat_first_child(child)
                     {
-                        self.record_binding_pattern_exports(id);
+                        // Visit the first binding immediately. Only multi-declarator
+                        // exports need scratch space to restore source order.
+                        if self.flat.subtree_start(child) == start {
+                            self.record_binding_pattern_exports(id, &entry);
+                        } else {
+                            ids.push(id);
+                        }
                     }
                     cur = self.flat.subtree_start(child);
                 }
-            }
-            Tag::Function | Tag::Class => {
-                let start = self.flat.subtree_start(decl);
-                let mut cur = decl.0;
-                while cur > start {
-                    let child = Node(cur - 1);
-                    if self.flat.tag(child) == Tag::BindingIdentifier {
-                        let name = self.allocator().alloc_str(self.flat.text_str(child));
-                        let span = self.flat.span(child);
-                        self.module_record_builder.record_export_binding(name.into(), span);
-                        break;
-                    }
-                    cur = self.flat.subtree_start(child);
+                for id in ids.into_iter().rev() {
+                    self.record_binding_pattern_exports(id, &entry);
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(id) = self.declaration_id(decl) {
+                    self.record_binding_pattern_exports(id, &entry);
+                }
+            }
         }
     }
 
-    fn record_binding_pattern_exports(&mut self, pattern: Node) {
+    fn declaration_id(&self, decl: Node) -> Option<Node> {
+        // With preserve_parens off, `export default (class C {})` has a class
+        // child too, but C belongs to the expression, not to this module.
+        match self.flat.tag(decl) {
+            Tag::Class if unsafe { self.flat.data(decl).class.kind }
+                == crate::types::ClassType::ClassExpression => return None,
+            Tag::Function if matches!(
+                unsafe { self.flat.data(decl).function.kind },
+                crate::types::FunctionType::FunctionExpression
+                    | crate::types::FunctionType::TsEmptyBodyFunctionExpression
+            ) => return None,
+            _ => {}
+        }
+        let start = self.flat.subtree_start(decl);
+        let mut cur = decl.0;
+        while cur > start {
+            let child = Node(cur - 1);
+            if self.flat.tag(child) == Tag::BindingIdentifier {
+                return Some(child);
+            }
+            cur = self.flat.subtree_start(child);
+        }
+        None
+    }
+
+    fn export_is_type(&self, decl: Node, default: bool) -> bool {
+        let data = self.flat.data(decl);
+        // SAFETY: read only the payload selected by the declaration tag.
+        unsafe {
+            match self.flat.tag(decl) {
+                Tag::VariableDeclaration => data.variable_declaration.declare,
+                Tag::Class => data.class.declare,
+                Tag::Function => {
+                    data.function.flags.declare()
+                        || (default && data.function.kind == crate::types::FunctionType::TsDeclareFunction)
+                }
+                Tag::TsEnumDeclaration => data.ts_enum_declaration.declare,
+                Tag::TsNamespaceDeclaration => data.ts_namespace_declaration.declare,
+                Tag::TsInterfaceDeclaration | Tag::TsTypeAliasDeclaration => true,
+                _ => false,
+            }
+        }
+    }
+
+    fn record_binding_pattern_exports(&mut self, pattern: Node, entry: &ExportEntry<'a>) {
         match self.flat.tag(pattern) {
             Tag::BindingIdentifier => {
-                let name = self.allocator().alloc_str(self.flat.text_str(pattern));
-                let span = self.flat.span(pattern);
-                self.module_record_builder.record_export_binding(name.into(), span);
+                let id = self.module_name(pattern);
+                self.module_record_builder.record_export_binding(id.name, id.span);
+                if self.options.module_record {
+                    self.module_record_builder.add_export_entry(ExportEntry {
+                        export_name: ExportExportName::Name(id.clone()),
+                        local_name: ExportLocalName::Name(id),
+                        ..entry.clone()
+                    });
+                }
             }
             Tag::AssignmentPattern | Tag::BindingRestElement => {
                 if let Some(inner) = self.flat_first_child(pattern) {
-                    self.record_binding_pattern_exports(inner);
+                    self.record_binding_pattern_exports(inner, entry);
                 }
             }
             Tag::BindingProperty => {
@@ -811,7 +942,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 let start = self.flat.subtree_start(pattern);
                 if pattern.0 > start {
                     let value = Node(pattern.0 - 1);
-                    self.record_binding_pattern_exports(value);
+                    self.record_binding_pattern_exports(value, entry);
                 }
             }
             Tag::ArrayPattern | Tag::ObjectPattern => {
@@ -825,7 +956,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     cur = self.flat.subtree_start(child);
                 }
                 for child in children.into_iter().rev() {
-                    self.record_binding_pattern_exports(child);
+                    self.record_binding_pattern_exports(child, entry);
                 }
             }
             _ => {}
@@ -843,12 +974,31 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mark = Mark(decorators_cp.len());
         let default_keyword_span = self.cur_token().span();
         self.advance(Kind::Default);
-        let _declaration = self.parse_export_default_declaration_kind(decorators_cp);
+        let declaration = self.parse_export_default_declaration_kind(decorators_cp);
         let span = self.end_span(start);
         let export_default_decl =
             self.flat.close(mark, Tag::ExportDefaultDeclaration, span, ZERO).expect("flat buffer");
         if self.ctx.has_top_level() {
             self.module_record_builder.record_default_export(default_keyword_span);
+            if self.options.module_record {
+                let local_name = match self.flat.tag(declaration) {
+                    Tag::IdentifierReference => ExportLocalName::Default(self.module_name(declaration)),
+                    Tag::Function | Tag::Class | Tag::TsInterfaceDeclaration => {
+                        self.declaration_id(declaration).map_or(ExportLocalName::Null, |id| {
+                            ExportLocalName::Name(self.module_name(id))
+                        })
+                    }
+                    _ => ExportLocalName::Null,
+                };
+                self.module_record_builder.add_export_entry(ExportEntry {
+                    statement_span: span,
+                    span: self.flat.span(declaration),
+                    export_name: ExportExportName::Default(default_keyword_span),
+                    local_name,
+                    is_type: self.export_is_type(declaration, true),
+                    ..Default::default()
+                });
+            }
         }
         export_default_decl
     }
@@ -975,7 +1125,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.bump_any(); // bump `star`
         let exported = if self.eat(Kind::As) { Some(self.parse_module_export_name()) } else { None };
         self.expect(Kind::From);
-        let _source = self.parse_literal_string();
+        let source = self.parse_literal_string();
         let _with_clause = self.parse_import_attributes();
         self.asi();
         let span = self.end_span(start);
@@ -984,10 +1134,26 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let export_all_decl =
             self.flat.close(mark, Tag::ExportAllDeclaration, span, data).expect("flat buffer");
         if self.ctx.has_top_level() {
-            if let Some(exported_node) = exported {
-                let name = self.allocator().alloc_str(self.flat.text_str(exported_node));
-                let span = self.flat.span(exported_node);
-                self.module_record_builder.record_export_binding(name.into(), span);
+            let name = exported.map(|node| self.module_name(node));
+            if let Some(name) = &name {
+                self.module_record_builder.record_export_binding(name.name, name.span);
+            }
+            if self.options.module_record
+                && let Some(request) = self.module_request(source)
+            {
+                self.module_record_builder.add_export_entry(ExportEntry {
+                    statement_span: span,
+                    span,
+                    module_request: Some(request),
+                    import_name: if name.is_some() {
+                        ExportImportName::All
+                    } else {
+                        ExportImportName::AllButDefault
+                    },
+                    export_name: name.map_or(ExportExportName::Null, ExportExportName::Name),
+                    is_type: export_kind.is_type(),
+                    ..Default::default()
+                });
             }
             self.module_record_builder.set_module_syntax();
         }
@@ -1030,6 +1196,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return (
                 self.dummy_node(),
                 (specifier_type == ImportOrExport::Export).then(|| ExportSpecifierInfo {
+                    span: Span::empty(specifier_start),
+                    is_type: false,
                     local_node: None,
                     local: ParsedModuleExportName::Identifier(Span::empty(specifier_start), ""),
                     exported: ParsedModuleExportName::Identifier(Span::empty(specifier_start), ""),
@@ -1154,7 +1322,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     .flat
                     .close(mark, Tag::ExportSpecifier, self.end_span(specifier_start), data)
                     .expect("flat buffer");
-                (node, Some(ExportSpecifierInfo { local_node: Some(local_node), local, exported: name }))
+                (node, Some(ExportSpecifierInfo {
+                    span: self.flat.span(node),
+                    is_type: kind.is_type(),
+                    local_node: Some(local_node),
+                    local,
+                    exported: name,
+                }))
             }
         }
     }

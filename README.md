@@ -14,7 +14,7 @@ Both parsers give you a full syntax tree. You can build a linter, formatter, or 
 
 **`oxc_flat`** stores the tree in compact parallel arrays. It [uses less memory](#memory-benchmarks), and you can scan contiguous node tags without chasing pointers. Every subtree occupies a consecutive range. Every node has a dense `u32` index, so you can store scope IDs, inferred types, or other analysis results in arrays alongside the tree.
 
-The tradeoff: `oxc_flat` is our [fork of Oxc's parser](rslib/flat_parser). It emits the flat tree directly, without building a pointer tree or linking `oxc_parser`. We [test it against upstream](rslib/flat/src/oracle_tests.rs). It doesn't yet expose `oxc_semantic`, module records, or the nested regex AST. For parse errors you get `error_count` and `panicked` instead of detailed diagnostics.
+Our [parser fork](rslib/flat_parser) emits the flat tree directly, without building a pointer tree or linking `oxc_parser`. We [test it against upstream](rslib/flat/src/oracle_tests.rs). Both parsers provide diagnostics and module records. Only `oxc` exposes `oxc_semantic` and the nested regex AST.
 
 ### One expression, two layouts
 
@@ -49,7 +49,9 @@ exe.root_module.addImport("oxc", dep.module("oxc"));
 // exe.root_module.addImport("oxc_flat", dep.module("oxc_flat"));         // works on its own
 ```
 
-Both APIs accept `.mjs`, `.cjs`, `.js`, `.jsx`, `.ts`, `.tsx`, `.d_ts`, or `.fromPath("app.tsx")`. For `.js` files, `.fromPath` lets the parser infer script vs module. The explicit `.js` preset forces script mode.
+For a local build, pass `.local = true` to `b.dependency`.
+
+Set `.source_type` to `.mjs`, `.cjs`, `.js`, `.jsx`, `.ts`, `.tsx`, `.d_ts`, or `.fromPath("app.tsx")`. For `.js` files, `.fromPath` lets the parser infer script vs module. The explicit `.js` preset forces script mode.
 
 ### Imports and diagnostics with `oxc`
 
@@ -106,7 +108,7 @@ const Ast = @import("oxc_flat");
 
 pub fn main(init: std.process.Init) !void {
     const source = "max(read(a), abs(parse(b)))";
-    var ast = Ast.parseExpression(init.gpa, source, .mjs);
+    var ast = Ast.parseExpression(init.gpa, source, .{});
     defer ast.deinit();
     if (ast.tags.len == 0) return error.InvalidExpression;
 
@@ -128,15 +130,17 @@ pub fn main(init: std.process.Init) !void {
 
 Use `ast.span(node).text(source)` for the original spelling and `ast.decoded(node, source)` for decoded names and strings. For example, `\u0061` decodes to `a`. Comments are in `ast.comments` in source order. Use `ast.end(node)` for end offsets because `ast.ends` is compressed.
 
+Read errors from `ast.diagnostics`. To get `ast.module_record`, pass `.module_record = true` in the [parse options](src/lib/flat/types.zig) and keep the source alive until `ast.deinit()`.
+
 ### Top-down traversal
 
 Use `Ast.parse` for a whole file and [`Ast.Walk`](src/lib/flat/walk.zig) when you need context from enclosing nodes. This prints `outside()` and skips `inside()`:
 
 ```zig
 const source = "outside(); function f() { inside(); }";
-var ast = Ast.parse(init.gpa, source, .mjs);
+var ast = Ast.parse(init.gpa, source, .{});
 defer ast.deinit();
-if (ast.panicked or ast.error_count != 0) return error.ParseFailed;
+if (ast.panicked or ast.diagnostics.len != 0) return error.ParseFailed;
 
 var walk: Ast.Walk = .empty;
 defer walk.deinit(init.gpa);
@@ -243,9 +247,11 @@ int main(void) {
         OXC_FLAT_LANGUAGE_VARIANT_STANDARD,
         255 /* no file extension supplied */
     };
-    OxcFlatParseResult result = oxc_flat_parse((const uint8_t *)src, sizeof(src) - 1, type);
+    OxcFlatOptions options = {};
+    options.source_type = type;
+    OxcFlatParseResult result = oxc_flat_parse((const uint8_t *)src, sizeof(src) - 1, &options);
     const OxcFlatBuffer *buf = &result.buffer;
-    int failed = result.panicked || result.error_count != 0;
+    int failed = result.panicked || result.diagnostics_len != 0;
     if (!failed) {
         for (size_t i = 0; i < buf->len; ++i) {
             if (buf->tags[i] != OXC_FLAT_CALL_EXPRESSION) continue;
@@ -254,7 +260,7 @@ int main(void) {
             printf("%.*s\n", (int)(end - start), src + start);
         }
     }
-    oxc_flat_free(result.buffer);
+    oxc_flat_free(result);
     return failed;
 }
 ```
@@ -273,7 +279,7 @@ To parse a single expression, call `oxc_parse_expression` and check `result.ok`,
 
 Pass valid UTF-8. Spans are half-open byte ranges `[start, end)`. Keep the source unchanged while using regular results. Flat trees own their arrays, but reading spans and decoded text can still require the original source.
 
-Release each result once, even on a parse error. In Zig, use `defer result.deinit()` and keep the allocator alive until then. In C, call `oxc_free(result.allocator)` for regular trees or `oxc_flat_free(result.buffer)` for flat trees. The regular result owns its semantic tables and diagnostics.
+Release each result once, even on a parse error. In Zig, use `defer result.deinit()` and keep the allocator alive until then. In C, call `oxc_free(result.allocator)` for regular trees or `oxc_flat_free(result)` for flat trees. The regular result owns its semantic tables and diagnostics.
 
 The default C allocator macros use the platform C runtime. For freestanding builds or custom allocation, omit both macros and implement these functions with C linkage:
 

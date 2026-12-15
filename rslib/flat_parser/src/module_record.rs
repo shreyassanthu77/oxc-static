@@ -17,8 +17,8 @@ pub struct ModuleRecordBuilder<'a> {
     import_metas: BufferedVec<ArenaVec<'a, Span>, 4>,
     export_entries: BufferedVec<ArenaVec<'a, ExportEntry<'a>>, 4>,
     exported_bindings_duplicated: ArenaVec<'a, NameSpan<'a>>,
-    /// `default` exports of declarations skipped because their module request is not UTF-8.
-    /// They still count towards the duplicate default export check.
+    /// All `default` exports, including those with non-UTF-8 module requests.
+    /// Needed for diagnostics even when full module records are disabled.
     skipped_default_exports: ArenaVec<'a, Span>,
 }
 
@@ -184,19 +184,9 @@ impl<'a> ModuleRecordBuilder<'a> {
             // Multiple default exports
             // `export default foo`
             // `export { default }`
-            let default_exports = module_record
-                .local_export_entries
-                .iter()
-                .filter_map(|export_entry| export_entry.export_name.default_export_span())
-                .chain(
-                    module_record
-                        .indirect_export_entries
-                        .iter()
-                        .filter_map(|export_entry| export_entry.export_name.default_export_span()),
-                )
-                .chain(skipped_default_exports.iter().copied());
-            if default_exports.clone().count() > 1 {
-                errors.push(diagnostics::duplicate_default_export(default_exports.collect()));
+            // Flat parsing tracks every default independently of optional entries.
+            if skipped_default_exports.len() > 1 {
+                errors.push(diagnostics::duplicate_default_export(skipped_default_exports.to_vec()));
             }
         }
 
@@ -211,11 +201,11 @@ impl<'a> ModuleRecordBuilder<'a> {
             .push(requested_module);
     }
 
-    fn add_import_entry(&mut self, entry: ImportEntry<'a>) {
+    pub fn add_import_entry(&mut self, entry: ImportEntry<'a>) {
         self.import_entries.push(entry);
     }
 
-    fn add_export_entry(&mut self, entry: ExportEntry<'a>) {
+    pub fn add_export_entry(&mut self, entry: ExportEntry<'a>) {
         self.export_entries.push(entry);
     }
 
@@ -239,6 +229,9 @@ impl<'a> ModuleRecordBuilder<'a> {
     }
 
     pub fn clear_exports(&mut self) {
+        // An unambiguous reparse starts before the first module declaration.
+        self.import_entries.clear();
+        self.export_entries.clear();
         self.module_record.exported_bindings.clear();
         self.exported_bindings_duplicated.clear();
         self.skipped_default_exports.clear();

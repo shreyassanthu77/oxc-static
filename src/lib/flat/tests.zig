@@ -11,18 +11,18 @@ test "parse JS/TS programs, SourceType presets and fromPath" {
     try testing.expectEqual(Ast.types.SourceType.cjs, Ast.types.SourceType.fromPath("mod.cjs"));
     try testing.expectEqual(Ast.types.SourceType.unambiguous, Ast.types.SourceType.fromPath("script.js"));
 
-    var js_ast = Ast.parse(testing.allocator, "const x = 1;", .mjs);
+    var js_ast = Ast.parse(testing.allocator, "const x = 1;", .{});
     defer js_ast.deinit();
-    try testing.expectEqual(0, js_ast.error_count);
+    try testing.expectEqual(0, js_ast.diagnostics.len);
     try testing.expect(!js_ast.panicked);
     try testing.expectEqual(.program, js_ast.tags[js_ast.root().index()]);
     const js_st = js_ast.data[js_ast.root().index()].program.source_type;
     try testing.expectEqual(Ast.types.Language.java_script, js_st.language);
     try testing.expectEqual(Ast.types.ModuleKind.module, js_st.module_kind);
 
-    var ts_ast = Ast.parse(testing.allocator, "const x: number = 1;", Ast.types.SourceType.fromPath("a.ts"));
+    var ts_ast = Ast.parse(testing.allocator, "const x: number = 1;", .{ .source_type = .fromPath("a.ts") });
     defer ts_ast.deinit();
-    try testing.expectEqual(0, ts_ast.error_count);
+    try testing.expectEqual(0, ts_ast.diagnostics.len);
     try testing.expect(!ts_ast.panicked);
     const ts_st = ts_ast.data[ts_ast.root().index()].program.source_type;
     try testing.expectEqual(Ast.types.Language.type_script, ts_st.language);
@@ -31,9 +31,9 @@ test "parse JS/TS programs, SourceType presets and fromPath" {
 
 test "parseExpression parses valid expressions and returns empty ast on syntax error" {
     const source = "f<T>(x, y + 1)";
-    var ok = Ast.parseExpression(testing.allocator, source, .ts);
+    var ok = Ast.parseExpression(testing.allocator, source, .{ .source_type = .ts });
     defer ok.deinit();
-    try testing.expectEqual(0, ok.error_count);
+    try testing.expectEqual(0, ok.diagnostics.len);
     try testing.expect(!ok.panicked);
     try testing.expectEqual(.call_expression, ok.tags[ok.root().index()]);
 
@@ -43,9 +43,94 @@ test "parseExpression parses valid expressions and returns empty ast on syntax e
     }
     try testing.expect(children.next() == null);
 
-    var bad = Ast.parseExpression(testing.allocator, "1 + * 2", .mjs);
+    var bad = Ast.parseExpression(testing.allocator, "1 + * 2", .{});
     defer bad.deinit();
-    try testing.expect(bad.error_count > 0);
+    try testing.expect(bad.diagnostics.len > 0);
+    try testing.expect(bad.panicked);
+    try testing.expectEqual(0, bad.tags.len);
+}
+
+test "flat options apply to programs and expressions" {
+    var program = Ast.parse(testing.allocator, "return %DebugPrint(1);", .{
+        .allow_return_outside_function = true,
+        .allow_v8_intrinsics = true,
+    });
+    defer program.deinit();
+    try testing.expectEqual(0, program.diagnostics.len);
+    try testing.expect(program.module_record == null);
+    try testing.expect(std.mem.indexOfScalar(Ast.types.Tag, program.tags, .v8_intrinsic_expression) != null);
+
+    var expr = Ast.parseExpression(testing.allocator, "(x)", .{
+        .preserve_parens = false,
+        .module_record = true,
+    });
+    defer expr.deinit();
+    try testing.expect(expr.module_record == null);
+    try testing.expectEqualSlices(Ast.types.Tag, &.{.identifier_reference}, expr.tags);
+}
+
+test "flat diagnostics own labels and detect failed Flow parses" {
+    const source = "// @flow\nconst x: number = 1;";
+    var ast = Ast.parse(testing.allocator, source, .{});
+    defer ast.deinit();
+    try testing.expect(ast.is_flow_language);
+    try testing.expectEqual(1, ast.diagnostics.len);
+    const diagnostic = ast.diagnostics[0];
+    try testing.expectEqual(.@"error", diagnostic.severity);
+    try testing.expectEqualStrings("Flow is not supported", diagnostic.message.slice());
+    try testing.expectEqualStrings("// @flow", diagnostic.labels()[0].span.text(source));
+}
+
+test "module records survive parsing and coexist with recoverable diagnostics" {
+    const source =
+        \\import {x as y} from "m\u006fd";
+        \\export {y}; export * from "all";
+        \\export const a = import("dynamic"); import.meta.url;
+        \\export {a};
+    ;
+    var ast = Ast.parse(testing.allocator, source, .{ .module_record = true });
+    defer ast.deinit();
+    try testing.expect(!ast.panicked);
+    try testing.expectEqual(1, ast.diagnostics.len);
+    try testing.expectEqual(2, ast.diagnostics[0].labels().len);
+    const record = ast.module_record.?;
+    try testing.expect(record.has_module_syntax);
+    const entry = record.importEntries()[0];
+    try testing.expectEqualStrings("mod", entry.module_request.name.slice());
+    try testing.expectEqual(.name, entry.import_name_tag);
+    try testing.expectEqualStrings("x", entry.import_name.name.name.slice());
+    try testing.expectEqualStrings("y", entry.local_name.name.slice());
+    const locals = record.localExportEntries();
+    try testing.expectEqual(2, locals.len);
+    try testing.expect(locals[0].module_request.get() == null);
+    try testing.expectEqualStrings("a", locals[1].export_name.name.name.slice());
+    const indirects = record.indirectExportEntries();
+    try testing.expectEqual(1, indirects.len);
+    const reexport = &indirects[0];
+    try testing.expectEqualStrings("mod", reexport.module_request.get().?.name.slice());
+    try testing.expectEqual(.name, reexport.import_name_tag);
+    try testing.expectEqualStrings("x", reexport.import_name.name.name.slice());
+    try testing.expectEqual(.null, reexport.local_name_tag);
+    const stars = record.starExportEntries();
+    try testing.expectEqual(1, stars.len);
+    try testing.expectEqual(.all_but_default, stars[0].import_name_tag);
+    try testing.expectEqualStrings("\"dynamic\"", record.dynamicImports()[0].module_request.text(source));
+    try testing.expectEqualStrings("import.meta", record.importMetas()[0].text(source));
+}
+
+test "regex validation is opt-in and respects program and expression recovery" {
+    const source = "const π = /(/;";
+    var off = Ast.parse(testing.allocator, source, .{});
+    defer off.deinit();
+    try testing.expectEqual(0, off.diagnostics.len);
+    var on = Ast.parse(testing.allocator, source, .{ .parse_regular_expression = true });
+    defer on.deinit();
+    try testing.expect(!on.panicked);
+    try testing.expectEqual(1, on.diagnostics.len);
+    try testing.expect(on.diagnostics[0].labels()[0].span.start >= "const π = /".len);
+    var bad = Ast.parseExpression(testing.allocator, "/(/", .{ .parse_regular_expression = true });
+    defer bad.deinit();
+    try testing.expectEqual(1, bad.diagnostics.len);
     try testing.expect(bad.panicked);
     try testing.expectEqual(0, bad.tags.len);
 }
@@ -79,9 +164,9 @@ test "Ast queries: span, decoded, templateRaw and comments" {
         \\"use\x20strict";
         \\const \u0061 = ["plain", "\uD800", 0x2a, /abc/gi, `a\n${x}b`, tag`\unicode`];
     ;
-    var ast = Ast.parse(testing.allocator, source, .mjs);
+    var ast = Ast.parse(testing.allocator, source, .{});
     defer ast.deinit();
-    try testing.expectEqual(0, ast.error_count);
+    try testing.expectEqual(0, ast.diagnostics.len);
     try testing.expect(!ast.panicked);
 
     try testing.expectEqual(1, ast.comments.len);
@@ -162,9 +247,9 @@ test "Ast queries: span, decoded, templateRaw and comments" {
 
 test "Ast structure: postorder layout, subtreeSize and childrenReverse" {
     const source = "const x = a + b * c;";
-    var ast = Ast.parse(testing.allocator, source, .mjs);
+    var ast = Ast.parse(testing.allocator, source, .{});
     defer ast.deinit();
-    try testing.expectEqual(0, ast.error_count);
+    try testing.expectEqual(0, ast.diagnostics.len);
 
     const expected_tags = [_]Ast.types.Tag{
         .binding_identifier,
@@ -196,7 +281,7 @@ test "Ast structure: postorder layout, subtreeSize and childrenReverse" {
 
 test "Walk: enter/leave pairing, skip and reusable start across ASTs" {
     const src1 = "a + b * c";
-    var ast1 = Ast.parseExpression(testing.allocator, src1, .mjs);
+    var ast1 = Ast.parseExpression(testing.allocator, src1, .{});
     defer ast1.deinit();
 
     const Expected = struct { tag: Ast.types.Tag, text: []const u8, enter: bool };
@@ -265,7 +350,7 @@ test "Walk: enter/leave pairing, skip and reusable start across ASTs" {
 
     // Reuse a Walk.empty cursor via start() across two ASTs.
     const src2 = "const y = 1;";
-    var ast2 = Ast.parse(testing.allocator, src2, .mjs);
+    var ast2 = Ast.parse(testing.allocator, src2, .{});
     defer ast2.deinit();
 
     var cursor: Ast.Walk = .empty;
@@ -292,9 +377,9 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
         \\const f = async (x: number) => <Card title="ok">{x}</Card>;
         \\interface A { [k: string]: number }
     ;
-    var ast = Ast.parse(testing.allocator, source, .tsx);
+    var ast = Ast.parse(testing.allocator, source, .{ .source_type = .tsx });
     defer ast.deinit();
-    try testing.expectEqual(0, ast.error_count);
+    try testing.expectEqual(0, ast.diagnostics.len);
     try testing.expect(!ast.panicked);
 
     var saw_obj_target = false;
@@ -334,9 +419,9 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
     try testing.expect(saw_index_sig);
 
     // Fatal syntax error resets to an empty Program with [0, 0) span and zero leaks.
-    var bad = Ast.parse(testing.allocator, "const = ;", .mjs);
+    var bad = Ast.parse(testing.allocator, "const = ;", .{});
     defer bad.deinit();
-    try testing.expect(bad.error_count > 0);
+    try testing.expect(bad.diagnostics.len > 0);
     try testing.expect(bad.panicked);
     try testing.expectEqual(1, bad.tags.len);
     const root = bad.root();

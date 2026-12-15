@@ -1,7 +1,5 @@
 //! Parse JavaScript, TypeScript and JSX directly into owned postorder columns.
-//! Keep the source for spans, unescaped text and raw directives. Semantic IDs,
-//! the optional nested regex AST, diagnostics and module records are not copied.
-//! Rebuild consumers with the matching header/library: Buffer is returned by value.
+//! Keep the source for spans, unescaped text, raw directives and module records.
 const std = @import("std");
 const oxc_alloc = @import("oxc_alloc");
 const Ast = @This();
@@ -21,34 +19,32 @@ end_bases: []const u32,
 end_bits: []const u64,
 bytes: []const u8,
 comments: []const types.Comment,
-error_count: usize,
+diagnostics: []const types.Diagnostic,
+module_record: ?*const types.ModuleRecord,
 panicked: bool,
+is_flow_language: bool,
 allocator: std.mem.Allocator,
+raw: types.ParseResult,
 
-/// Parse source directly into a flat syntax tree.
-pub fn parse(allocator: std.mem.Allocator, source: []const u8, source_type: types.SourceType) Ast {
+/// Keep the source alive until deinit when requesting a module record.
+pub fn parse(allocator: std.mem.Allocator, source: []const u8, options: types.Options) Ast {
     const prev = oxc_alloc.setTlsAllocator(allocator);
     defer oxc_alloc.restoreTlsAllocator(prev);
-    return init(allocator, oxc_flat_parse(source.ptr, source.len, source_type));
+    return init(allocator, oxc_flat_parse(source.ptr, source.len, &options));
 }
 
 /// Parse a single expression directly into a flat syntax tree.
-/// On syntax error `ast.tags.len == 0`, `error_count > 0`, and `panicked == true`.
-pub fn parseExpression(allocator: std.mem.Allocator, source: []const u8, source_type: types.SourceType) Ast {
+/// On syntax error the tree is empty and diagnostics describe the failure.
+pub fn parseExpression(allocator: std.mem.Allocator, source: []const u8, options: types.Options) Ast {
     const prev = oxc_alloc.setTlsAllocator(allocator);
     defer oxc_alloc.restoreTlsAllocator(prev);
-    return init(allocator, oxc_flat_parse_expression(source.ptr, source.len, source_type));
+    return init(allocator, oxc_flat_parse_expression(source.ptr, source.len, &options));
 }
 
 pub fn deinit(self: *Ast) void {
-    self.allocator.free(self.tags);
-    self.allocator.free(self.data);
-    self.allocator.free(self.starts);
-    self.allocator.free(self.ends);
-    self.allocator.free(self.end_bases);
-    self.allocator.free(self.end_bits);
-    self.allocator.free(self.bytes);
-    self.allocator.free(self.comments);
+    const prev = oxc_alloc.setTlsAllocator(self.allocator);
+    defer oxc_alloc.restoreTlsAllocator(prev);
+    oxc_flat_free(self.raw);
     self.* = undefined;
 }
 
@@ -157,9 +153,12 @@ fn init(allocator: std.mem.Allocator, raw: types.ParseResult) Ast {
         .end_bits = if (chunks == 0) &.{} else buffer.end_bits[0..chunks],
         .bytes = if (buffer.bytes_len == 0) &.{} else buffer.bytes[0..buffer.bytes_len],
         .comments = if (buffer.comments_len == 0) &.{} else buffer.comments[0..buffer.comments_len],
-        .error_count = raw.error_count,
+        .diagnostics = if (raw.diagnostics_len == 0) &.{} else raw.diagnostics_ptr.?[0..raw.diagnostics_len],
+        .module_record = raw.module_record,
         .panicked = raw.panicked,
+        .is_flow_language = raw.is_flow_language,
         .allocator = allocator,
+        .raw = raw,
     };
 }
 
@@ -168,5 +167,6 @@ fn prefixed(self: *const Ast, offset: usize) []const u8 {
     return self.bytes[offset + 4 ..][0..len];
 }
 
-extern fn oxc_flat_parse(source_ptr: [*]const u8, source_len: usize, source_type: types.SourceType) callconv(.c) types.ParseResult;
-extern fn oxc_flat_parse_expression(source_ptr: [*]const u8, source_len: usize, source_type: types.SourceType) callconv(.c) types.ParseResult;
+extern fn oxc_flat_parse(source_ptr: [*]const u8, source_len: usize, options: *const types.Options) callconv(.c) types.ParseResult;
+extern fn oxc_flat_parse_expression(source_ptr: [*]const u8, source_len: usize, options: *const types.Options) callconv(.c) types.ParseResult;
+extern fn oxc_flat_free(result: types.ParseResult) callconv(.c) void;

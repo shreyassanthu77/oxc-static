@@ -376,6 +376,11 @@ impl<'a> FlatBuilder<'a> {
     /// Return the UTF-8 text of a text-leaf node (`IdentifierName..TemplateElement`).
     #[inline]
     pub fn text_str(&self, node: Node) -> &str {
+        self.utf8_text(node).unwrap_or("")
+    }
+
+    /// Module requests containing WTF-8 lone surrogates have no UTF-8 name.
+    pub(crate) fn utf8_text(&self, node: Node) -> Option<&str> {
         let i = node.0 as usize;
         let text = unsafe { self.data[i].text };
         let len = text.len.len() as usize;
@@ -390,7 +395,7 @@ impl<'a> FlatBuilder<'a> {
             let start = self.starts[i] as usize + prefix;
             &self.source[start..start + len]
         };
-        std::str::from_utf8(bytes).unwrap_or("")
+        std::str::from_utf8(bytes).ok()
     }
 
     #[inline]

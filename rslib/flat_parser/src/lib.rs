@@ -37,6 +37,7 @@ use oxc_allocator::{Allocator, GetAllocator};
 use oxc_data_structures::brands::{BrandOrigin, BrandScope, Unbranded};
 use oxc_diagnostics::Diagnostics;
 use oxc_span::{SourceType, Span};
+use oxc_syntax::module_record::ModuleRecord;
 
 pub use crate::{
     flat_builder::{BuildError, FlatBuilder, FlatCheckpoint, Mark, Node, ZERO},
@@ -76,11 +77,14 @@ static MAX_LEN_ERROR: &str = cfg_select! {
 
 /// Return value of [`Parser::parse`].
 #[non_exhaustive]
-pub struct FlatParserReturn {
+pub struct FlatParserReturn<'a> {
     /// Owned flat syntax tree buffer in postorder.
     ///
     /// On fatal error, contains an empty `Program` node.
     pub buffer: Buffer,
+
+    /// Import/export records borrowing the source and parser arena.
+    pub module_record: ModuleRecord<'a>,
 
     /// Syntax errors encountered while parsing.
     pub errors: Diagnostics,
@@ -98,10 +102,10 @@ pub struct FlatParserReturn {
     pub source_type: SourceType,
 }
 
-// SAFETY: `FlatParserReturn` has no lifetime parameters and does not contain
-// any branded types (`BrandOrigin`, `Brand`, `Source`, `SourcePosition`).
-unsafe impl Unbranded for FlatParserReturn {
-    type WithLifetime<'a> = FlatParserReturn;
+// SAFETY: Only the module record borrows the source and arena. Like upstream's
+// ParserReturn, it contains no branded lexer types or references to parser state.
+unsafe impl Unbranded for FlatParserReturn<'_> {
+    type WithLifetime<'a> = FlatParserReturn<'a>;
 }
 
 /// Parse options.
@@ -134,6 +138,9 @@ pub struct ParseOptions {
     ///
     /// Default: `true`
     pub enable_ident_hashes: bool,
+
+    /// Collect static import/export entries in addition to tracking module syntax.
+    pub module_record: bool,
 }
 
 impl Default for ParseOptions {
@@ -145,6 +152,7 @@ impl Default for ParseOptions {
             preserve_parens: true,
             allow_v8_intrinsics: false,
             enable_ident_hashes: true,
+            module_record: false,
         }
     }
 }
@@ -190,22 +198,22 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
     }
 
     /// Main entry point: parse a program directly into a flat [`Buffer`].
-    pub fn parse(self) -> FlatParserReturn {
+    pub fn parse(self) -> FlatParserReturn<'a> {
         let Self { allocator, source_text, source_type, options, config } = self;
         let config_any: &dyn Any = &config;
         let Ok(source) = ValidSource::from_str(source_text, source_type, allocator) else {
-            return invalid_flat_parser_return(diagnostics::overlong_source(), source_type);
+            return invalid_flat_parser_return(diagnostics::overlong_source(), source_type, allocator);
         };
 
         if config_any.is::<NoTokensParserConfig>() {
             #[inline(never)]
-            fn parse(source: ValidSource<'_>, options: ParseOptions) -> FlatParserReturn {
+            fn parse(source: ValidSource<'_>, options: ParseOptions) -> FlatParserReturn<'_> {
                 ParserImpl::parse(source, options, NoTokensParserConfig)
             }
             parse(source, options)
         } else if config_any.is::<TokensParserConfig>() {
             #[inline(never)]
-            fn parse(source: ValidSource<'_>, options: ParseOptions) -> FlatParserReturn {
+            fn parse(source: ValidSource<'_>, options: ParseOptions) -> FlatParserReturn<'_> {
                 ParserImpl::parse(source, options, TokensParserConfig)
             }
             parse(source, options)
@@ -215,7 +223,7 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
                 source: ValidSource<'_>,
                 options: ParseOptions,
                 config: RuntimeParserConfig,
-            ) -> FlatParserReturn {
+            ) -> FlatParserReturn<'_> {
                 ParserImpl::parse(source, options, config)
             }
             parse(source, options, config)
@@ -265,10 +273,11 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
 /// Create the return value for a source which failed validation (see [`ValidSource`]).
 #[cold]
 #[inline(never)]
-fn invalid_flat_parser_return(
+fn invalid_flat_parser_return<'a>(
     error: ParserDiagnostic<'_>,
     source_type: SourceType,
-) -> FlatParserReturn {
+    allocator: &'a Allocator,
+) -> FlatParserReturn<'a> {
     let source_type =
         if source_type.is_unambiguous() { source_type.with_script(true) } else { source_type };
     let mut flat = FlatBuilder::new(&[]);
@@ -280,6 +289,7 @@ fn invalid_flat_parser_return(
         .expect("empty program fits in flat buffer");
     FlatParserReturn {
         buffer: flat.finish(&[]),
+        module_record: ModuleRecord::new(allocator),
         errors: error.into_diagnostic().into(),
         irregular_whitespaces: Box::default(),
         panicked: true,
@@ -375,7 +385,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
     ///
     /// Returns an empty `Program` on unrecoverable error.
     /// Recoverable errors are stored inside `errors`.
-    fn parse(source: ValidSource<'a>, options: ParseOptions, config: C) -> FlatParserReturn {
+    fn parse(source: ValidSource<'a>, options: ParseOptions, config: C) -> FlatParserReturn<'a> {
         BrandOrigin::scope_within(|brand_origin, brand_scope: BrandScope<'_, 'a>| {
             let ret = ParserImpl::parse_impl(source, options, config, brand_origin);
             brand_scope.extend_lifetime::<FlatParserReturn>(ret)
@@ -388,7 +398,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         options: ParseOptions,
         config: C,
         brand_origin: BrandOrigin<'a>,
-    ) -> FlatParserReturn {
+    ) -> FlatParserReturn<'a> {
         let mut parser = Self::new(source, options, config, brand_origin);
 
         let mut program_node = parser.parse_program();
@@ -468,6 +478,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
 
         FlatParserReturn {
             buffer,
+            module_record,
             errors,
             irregular_whitespaces,
             panicked: has_fatal_error,

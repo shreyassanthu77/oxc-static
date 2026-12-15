@@ -5,7 +5,7 @@ use oxc_allocator::Allocator;
 use oxc_span::SourceType;
 
 use crate::{
-    oxc_flat_free, oxc_flat_from_expression, oxc_flat_from_program,
+    free_buffer, oxc_flat_from_expression, oxc_flat_from_program,
     types::{Buffer, Comment, Data, Tag},
 };
 
@@ -13,7 +13,7 @@ struct OwnedBuffer(Buffer);
 
 impl Drop for OwnedBuffer {
     fn drop(&mut self) {
-        unsafe { oxc_flat_free(self.0) };
+        unsafe { free_buffer(self.0) };
     }
 }
 
@@ -275,6 +275,7 @@ fn check_program_with_options(
     let flat_ret = oxc_flat_parser::Parser::new(&flat_alloc, source, source_type)
         .with_options(oxc_flat_parser::ParseOptions {
             preserve_parens,
+            module_record: true,
             ..Default::default()
         })
         .parse();
@@ -300,7 +301,48 @@ fn check_program_with_options(
         flat_ret.errors,
         oxc_ret.diagnostics,
     );
+    assert_eq!(flat_ret.is_flow_language, oxc_ret.is_flow_language, "{label}: {source}");
     assert_buffers_equal(label, source, &flat_buf, &oracle_buf);
+    // A fatal parse discards the program. The two parsers use different
+    // placeholder nodes and spans while unwinding incomplete declarations.
+    if flat_ret.panicked {
+        return;
+    }
+    let flat = &flat_ret.module_record;
+    let upstream = &oxc_ret.module_record;
+    assert_eq!(flat.has_module_syntax, upstream.has_module_syntax, "{label}: {source}");
+    assert_eq!(flat.import_entries, upstream.import_entries, "{label}: {source}");
+    assert_eq!(flat.local_export_entries, upstream.local_export_entries, "{label}: {source}");
+    assert_eq!(flat.indirect_export_entries, upstream.indirect_export_entries, "{label}: {source}");
+    assert_eq!(flat.star_export_entries, upstream.star_export_entries, "{label}: {source}");
+    assert_eq!(flat.dynamic_imports, upstream.dynamic_imports, "{label}: {source}");
+    assert_eq!(flat.import_metas, upstream.import_metas, "{label}: {source}");
+}
+
+#[test]
+fn oracle_module_records() {
+    for source in [
+        r#"import def, {a as b, "a-b" as ab} from "m"; export {b, def as d, ab};"#,
+        r#"import * as ns from "./f"; export { ns }; export * as y from "m"; export * from "z";"#,
+        r#"import source wasm from "w"; export { wasm }; import.defer("x"); import.meta.url;"#,
+        r#"import "\uD800"; export * from "\uD800"; export {a as default} from "\uD800";"#,
+        r#"export const {a: [x,, ...y], ...z} = obj, b = 1; export default function f() {}"#,
+        r#"export default class {}; export { name as "alias" } from "p";"#,
+        r#"export default x; export { x as default }; export { q as default } from "p";"#,
+        r#"await x; import { foo } from "x"; export { foo }; import.meta; import("name");"#,
+        r#"// @flow
+            const x: number = 3;"#,
+    ] {
+        check_program("module records", source, SourceType::unambiguous());
+    }
+    for source in [
+        r#"import { type T, value } from "m"; export { T, type value }; export type * from "t";"#,
+        "export interface I {} export type T = I; export enum E { A } export namespace N {}",
+        "export declare const x: number; export declare class C {} export default interface X {}",
+        "export import Foo = Bar; export default function f(): void;",
+    ] {
+        check_program("TS module records", source, SourceType::ts());
+    }
 }
 
 fn check_expression(label: &str, source: &str, source_type: SourceType) {
@@ -487,6 +529,8 @@ fn oracle_parity_preserve_parens_false() {
         ("paren_assignment_property", script, "({ a: (b) } = x);"),
         ("paren_assignment_rest", script, "[...([])] = x;"),
         ("paren_ts_assignment", ts, "([a, (b)] = x);"),
+        ("default_class_expression", ts, "export default (class C {});"),
+        ("default_function_expression", ts, "export default (function f() {});"),
     ];
 
     for &(label, source_type, source) in cases {

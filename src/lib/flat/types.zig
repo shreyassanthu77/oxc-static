@@ -50,7 +50,7 @@ pub const OptNode = enum(u32) {
     const ffizz = .{ .c_macro = "OXC_FLAT_TAG", .c_case = .upper, .rust_case = .upper };
 };
 
-/// Owned parallel arrays. Release this buffer once with `oxc_flat_free`.
+/// Parallel arrays owned by the parse result.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
 /// Direct children are visited backwards from i - 1 by subtracting each
@@ -77,12 +77,180 @@ pub const Buffer = extern struct {
     comments_len: usize,
 };
 
-/// Result of `oxc_flat_parse` and `oxc_flat_parse_expression`.
+/// Options for parsing a program or expression.
+pub const Options = extern struct {
+    source_type: SourceType = .mjs,
+    /// Validate regex patterns; only the pattern text and flags are retained.
+    parse_regular_expression: bool = false,
+    allow_return_outside_function: bool = false,
+    preserve_parens: bool = true,
+    allow_v8_intrinsics: bool = false,
+    /// Retain the parser arena and borrow the source for module records.
+    /// Ignored when parsing an expression.
+    module_record: bool = false,
+};
+
+/// Release once with `oxc_flat_free`, including on error.
 pub const ParseResult = extern struct {
     buffer: Buffer,
-    error_count: usize,
+    allocator: ?*anyopaque,
+    diagnostics_ptr: ?[*]const Diagnostic,
+    diagnostics_len: usize,
+    module_record: ?*const ModuleRecord,
     panicked: bool,
+    is_flow_language: bool,
 };
+
+pub const Diagnostic = extern struct {
+    message: Str,
+    help: Str,
+    labels_ptr: ?[*]const LabeledSpan,
+    labels_len: usize,
+    severity: Severity,
+
+    pub fn labels(self: Diagnostic) []const LabeledSpan {
+        return sliceOf(LabeledSpan, self.labels_ptr, self.labels_len);
+    }
+};
+
+pub const Severity = enum(u8) {
+    warning,
+    @"error",
+    advice,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_SEVERITY", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const LabeledSpan = extern struct {
+    span: Span,
+    label: Str,
+    primary: bool,
+};
+
+pub const ModuleRecord = extern struct {
+    has_module_syntax: bool,
+    import_entries_ptr: ?[*]const ImportEntry,
+    import_entries_len: usize,
+    local_export_entries_ptr: ?[*]const ExportEntry,
+    local_export_entries_len: usize,
+    indirect_export_entries_ptr: ?[*]const ExportEntry,
+    indirect_export_entries_len: usize,
+    star_export_entries_ptr: ?[*]const ExportEntry,
+    star_export_entries_len: usize,
+    dynamic_imports_ptr: ?[*]const DynamicImport,
+    dynamic_imports_len: usize,
+    import_metas_ptr: ?[*]const Span,
+    import_metas_len: usize,
+
+    pub fn importEntries(self: *const ModuleRecord) []const ImportEntry {
+        return sliceOf(ImportEntry, self.import_entries_ptr, self.import_entries_len);
+    }
+
+    pub fn localExportEntries(self: *const ModuleRecord) []const ExportEntry {
+        return sliceOf(ExportEntry, self.local_export_entries_ptr, self.local_export_entries_len);
+    }
+
+    pub fn indirectExportEntries(self: *const ModuleRecord) []const ExportEntry {
+        return sliceOf(ExportEntry, self.indirect_export_entries_ptr, self.indirect_export_entries_len);
+    }
+
+    pub fn starExportEntries(self: *const ModuleRecord) []const ExportEntry {
+        return sliceOf(ExportEntry, self.star_export_entries_ptr, self.star_export_entries_len);
+    }
+
+    pub fn dynamicImports(self: *const ModuleRecord) []const DynamicImport {
+        return sliceOf(DynamicImport, self.dynamic_imports_ptr, self.dynamic_imports_len);
+    }
+
+    pub fn importMetas(self: *const ModuleRecord) []const Span {
+        return sliceOf(Span, self.import_metas_ptr, self.import_metas_len);
+    }
+};
+
+pub const DynamicImport = extern struct {
+    span: Span,
+    module_request: Span,
+};
+
+pub const ImportEntry = extern struct {
+    statement_span: Span,
+    module_request: NameSpan,
+    import_name_tag: ImportNameTag,
+    import_name: NamePayload,
+    local_name: NameSpan,
+    is_type: bool,
+};
+
+pub const ExportEntry = extern struct {
+    span: Span,
+    statement_span: Span,
+    /// Absent when name.ptr is null.
+    module_request: NameSpan,
+    import_name_tag: ExportImportNameTag,
+    import_name: NamePayload,
+    export_name_tag: ExportNameTag,
+    export_name: NamePayload,
+    local_name_tag: ExportNameTag,
+    local_name: NamePayload,
+    is_type: bool,
+};
+
+pub const ImportNameTag = enum(u8) {
+    name,
+    namespace_object,
+    default,
+    source,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_IMPORT_NAME", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const ExportImportNameTag = enum(u8) {
+    name,
+    all,
+    all_but_default,
+    null,
+    source,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_EXPORT_IMPORT_NAME", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const ExportNameTag = enum(u8) {
+    name,
+    default,
+    null,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_EXPORT_NAME", .c_case = .upper, .rust_case = .pascal };
+};
+
+/// `name` for named bindings and default local names, `span` for source
+/// and other default names. Remaining tags have no payload.
+pub const NamePayload = extern union {
+    name: NameSpan,
+    span: Span,
+};
+
+pub const NameSpan = extern struct {
+    span: Span,
+    name: Str,
+
+    pub fn get(self: *const NameSpan) ?*const NameSpan {
+        return if (self.name.ptr == null) null else self;
+    }
+};
+
+pub const Str = extern struct {
+    ptr: ?[*]const u8,
+    len: usize,
+
+    pub fn slice(self: Str) []const u8 {
+        return sliceOf(u8, self.ptr, self.len);
+    }
+};
+
+fn sliceOf(comptime T: type, ptr: ?[*]const T, len: usize) []const T {
+    if (len == 0) return &.{};
+    return ptr.?[0..len];
+}
 
 pub const Comment = extern struct {
     span: Span,
@@ -846,7 +1014,7 @@ pub const AccessorPropertyType = enum(u8) {
 
 pub const ImportOrExportKind = enum(u8) {
     value = 0,
-    @"type" = 1,
+    type = 1,
 
     const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_IMPORT_EXPORT_KIND", .c_case = .upper, .rust_case = .pascal };
 };
@@ -1322,6 +1490,10 @@ const ffizz = .{
     \\#define OXC_FLAT_TAG(name) OXC_FLAT_##name
     \\#endif
     \\
+    \\#define OXC_FLAT_ENUM_SEVERITY(name) OXC_FLAT_TAG(SEVERITY_##name)
+    \\#define OXC_FLAT_ENUM_IMPORT_NAME(name) OXC_FLAT_TAG(IMPORT_NAME_##name)
+    \\#define OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(name) OXC_FLAT_TAG(EXPORT_IMPORT_NAME_##name)
+    \\#define OXC_FLAT_ENUM_EXPORT_NAME(name) OXC_FLAT_TAG(EXPORT_NAME_##name)
     \\#define OXC_FLAT_ENUM_COMMENT_PLACEMENT(name) OXC_FLAT_TAG(COMMENT_PLACEMENT_##name)
     \\#define OXC_FLAT_ENUM_COMMENT_KIND(name) OXC_FLAT_TAG(COMMENT_KIND_##name)
     \\#define OXC_FLAT_ENUM_COMMENT_POSITION(name) OXC_FLAT_TAG(COMMENT_POSITION_##name)
@@ -1350,6 +1522,10 @@ const ffizz = .{
     \\#define OXC_FLAT_ENUM_TS_NAMESPACE_KIND(name) OXC_FLAT_TAG(TS_NAMESPACE_KIND_##name)
     ,
     .c_epilogue =
+    \\#undef OXC_FLAT_ENUM_SEVERITY
+    \\#undef OXC_FLAT_ENUM_IMPORT_NAME
+    \\#undef OXC_FLAT_ENUM_EXPORT_IMPORT_NAME
+    \\#undef OXC_FLAT_ENUM_EXPORT_NAME
     \\#undef OXC_FLAT_ENUM_COMMENT_PLACEMENT
     \\#undef OXC_FLAT_ENUM_COMMENT_KIND
     \\#undef OXC_FLAT_ENUM_COMMENT_POSITION
@@ -1386,9 +1562,9 @@ const ffizz = .{
     \\extern void  oxc_dealloc(void *ptr, size_t size, size_t align);
     \\extern void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size);
     \\
-    \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, OXC_FLAT_TYPE(SourceType) source_type);
-    \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, OXC_FLAT_TYPE(SourceType) source_type);
-    \\void oxc_flat_free(OXC_FLAT_TYPE(Buffer) buffer);
+    \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
+    \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
+    \\void oxc_flat_free(OXC_FLAT_TYPE(ParseResult) result);
     \\
     \\#ifdef __cplusplus
     \\}

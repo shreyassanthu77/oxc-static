@@ -54,7 +54,7 @@ For each conflicted file and any `ADDED_UPSTREAM` file:
 - Emit flat nodes via `self.flat` instead of allocating Oxc AST nodes.
 - Use `oxc_parser-<NEW>/src/` (path printed in Step 1) as the authoritative upstream reference, and follow existing `FlatBuilder` (`mark`, `close`, `leaf`, `push_text`, `patch_tag`) and `FlatCheckpoint` (`checkpoint`, `rewind`) patterns in `rslib/flat_parser/src/`.
 - **Heavily rewritten fork files** (`js/cover.rs`, `js/grammar.rs`, `top_level_await.rs`, `lib.rs`, `ts/statement.rs`, `ts/types.rs`) may produce large `git merge-file` conflict blocks containing deleted upstream AST code. Resolve these by keeping the fork's flat-builder structure and porting only the upstream semantic diff (`diff -u <OLD_DIR>/src/<file> <NEW_DIR>/src/<file>`).
-- **Upstream unit tests:** `**/tests.rs` files are skipped automatically by the prep script. If an auto-merged file pulls in new AST-dependent `#[cfg(test)]` tests that reference nonexistent `ParserReturn` fields (`.program`, `.diagnostics`, `.module_record`), remove those obsolete AST test blocks so `cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_parser` stays green.
+- **Upstream unit tests:** `**/tests.rs` files are skipped automatically by the prep script. If an auto-merged file pulls in new AST-dependent `#[cfg(test)]` tests that reference nonexistent `ParserReturn` fields (`.program`, `.diagnostics`), remove those obsolete AST test blocks so `cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_parser` stays green.
 - **Upstream doctests:** Newly copied upstream files (`ADDED_UPSTREAM`) may contain doctests importing `oxc_parser::...` — update those doctest imports to `oxc_flat_parser::...` (or remove AST-only doctests) so `cargo +nightly test -p oxc_flat_parser` passes doctests too.
 
 ### 4. Regenerate `oxc_parser` Bindings
@@ -97,7 +97,7 @@ cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_parser
 cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
 ```
 
-The oracle test suite compares `oxc_flat_parser` directly against upstream `oxc_parser` + `oracle` across both `parse` and `parse_expression` (panicked/fatal status, error counts, tags, starts, RLE-decoded ends, payloads, decoded text/templates/regexes, and comments).
+The oracle test suite compares `oxc_flat_parser` directly against upstream `oxc_parser` + `oracle` across both `parse` and `parse_expression` (panicked/fatal status, error counts, tags, starts, RLE-decoded ends, payloads, decoded text/templates/regexes, and comments). Programs also compare Flow detection and, for nonfatal parses, the module record fields exposed by the ABI.
 
 - Fix any parity discrepancies until both suites pass 100%.
 - Add targeted test cases to `rslib/flat/src/oracle_tests.rs` covering any new syntax or parser behavior introduced in `<NEW>`.

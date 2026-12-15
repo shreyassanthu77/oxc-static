@@ -106,11 +106,11 @@ fn measure(comptime parser: enum { regular, flat }, name: []const u8, source: []
     var counter: Counter = .{};
     var result = switch (parser) {
         .regular => oxc.parse(counter.allocator(), source, .{ .source_type = .fromPath(name) }),
-        .flat => Flat.parse(counter.allocator(), source, .fromPath(name)),
+        .flat => Flat.parse(counter.allocator(), source, .{ .source_type = .fromPath(name) }),
     };
     const failed = switch (parser) {
         .regular => result.fatal_error or result.diagnostics.len != 0,
-        .flat => result.panicked or result.error_count != 0,
+        .flat => result.panicked or result.diagnostics.len != 0,
     };
     const snapshot = counter;
     result.deinit();
