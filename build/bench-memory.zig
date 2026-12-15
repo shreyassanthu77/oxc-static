@@ -66,8 +66,8 @@ pub fn main(init: std.process.Init) !void {
     }
     try w.print("`{s}-{s}` · All sizes in KiB\n\n", .{ @tagName(builtin.cpu.arch), @tagName(builtin.os.tag) });
     try w.writeAll(
-        \\| Input | Source | Regular peak | Flat peak | Regular retained | Flat retained | Retained savings |
-        \\| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+        \\| Input | Source | Regular peak | Flat peak | Peak savings | Regular retained | Flat retained | Retained savings |
+        \\| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
         \\
     );
     for (fixtures, args[0..fixtures.len]) |fixture, path| {
@@ -81,9 +81,10 @@ pub fn main(init: std.process.Init) !void {
         }
         const regular = try measure(.regular, name, source);
         const flat = try measure(.flat, name, source);
-        const savings = 100 * (1 - @as(f64, @floatFromInt(flat.live)) / @as(f64, @floatFromInt(regular.live)));
-        try w.print("| [{s}]({s}) | {d:.1} | {d:.1} | {d:.1} | {d:.1} | {d:.1} | {d:.1}% |\n", .{
-            fixture.label, fixture.url, kib(source.len), kib(regular.peak), kib(flat.peak), kib(regular.live), kib(flat.live), savings,
+        try w.print("| [{s}]({s}) | {d:.1} | {d:.1} | {d:.1} | {d:.1}% | {d:.1} | {d:.1} | {d:.1}% |\n", .{
+            fixture.label,     fixture.url,    kib(source.len),
+            kib(regular.peak), kib(flat.peak), savingsPercent(regular.peak, flat.peak),
+            kib(regular.live), kib(flat.live), savingsPercent(regular.live, flat.live),
         });
     }
 
@@ -93,6 +94,10 @@ pub fn main(init: std.process.Init) !void {
 
 fn kib(bytes: usize) f64 {
     return @as(f64, @floatFromInt(bytes)) / 1024;
+}
+
+fn savingsPercent(regular: usize, flat: usize) f64 {
+    return 100 * (1 - @as(f64, @floatFromInt(flat)) / @as(f64, @floatFromInt(regular)));
 }
 
 fn measure(comptime parser: enum { regular, flat }, name: []const u8, source: []const u8) !Counter {
