@@ -47,11 +47,12 @@ jobs:
           cargo +nightly test --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
           cargo +nightly test --release --manifest-path rslib/Cargo.toml -p oxc_flat_zig --features oracle
 
-      - name: Zig check & tests (local rslib)
+      - name: Zig check, tests & memory benchmark (local rslib)
         run: |
           set -euo pipefail
           zig build check -Dlocal=true
-          zig build test -Dlocal=true
+          echo '## Parser memory usage' >> "$GITHUB_STEP_SUMMARY"
+          zig build test bench-memory -Dlocal=true | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Cross-target AST layout & C/C++ header checks
         run: |

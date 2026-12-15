@@ -146,6 +146,10 @@ pub fn build(b: *std.Build) !void {
         });
         test_step.dependOn(&b.addRunArtifact(flat_tests).step);
         check_step.dependOn(&flat_tests.step);
+
+        if (b.dep_prefix.len == 0) {
+            @import("build/bench-memory.zig").addStep(b, target, oxc_mod, flat_mod);
+        }
     }
 
     // Only developers regenerating the bindings need ffizz.
