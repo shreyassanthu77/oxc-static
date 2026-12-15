@@ -145,6 +145,18 @@ impl<'a> FlatBuilder<'a> {
         self.push(mark.0 as usize, span, tag, data)
     }
 
+    /// An unescaped identifier's decoded text is exactly its source span.
+    #[inline]
+    pub(crate) fn push_plain_identifier(&mut self, tag: Tag, span: Span) -> Result<Node, BuildError> {
+        debug_assert!(matches!(
+            tag,
+            Tag::IdentifierName | Tag::IdentifierReference | Tag::BindingIdentifier | Tag::LabelIdentifier
+        ));
+        let len = text_len_u31(span.size() as usize)?;
+        let text = Text { offset: len, len: TextLen::new().with_len(len) };
+        self.leaf(tag, span, Data { text })
+    }
+
     /// Emit a `Text` leaf node (`Tag::IdentifierName..Tag::TemplateElement`).
     ///
     /// `prefix_bytes` is `1` for `Tag::StringLiteral` (opening quote) and

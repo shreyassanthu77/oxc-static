@@ -722,12 +722,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
             self.check_identifier(kind, ctx);
 
-            let (span, name) = self.parse_identifier_kind(Kind::Ident);
-            Some(
-                self.flat
-                    .push_text(Tag::BindingIdentifier, span, name.as_str(), 0)
-                    .expect("flat buffer"),
-            )
+            Some(self.parse_identifier_leaf(Tag::BindingIdentifier))
         } else {
             if func_kind.is_id_required() {
                 if kind == Kind::LParen || (kind == Kind::LAngle && self.is_ts) {

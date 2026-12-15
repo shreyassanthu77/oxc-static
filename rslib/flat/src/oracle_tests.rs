@@ -406,6 +406,7 @@ fn hand_written_program_cases() -> Vec<(&'static str, SourceType, &'static str)>
     vec![
         // Empty, hashbang, directives, basic statements
         ("empty", mjs, ""),
+        ("identifier_leaves", mjs, r"const π = \u0061 => \u0061.\u0062; outer: for (;;) break outer;"),
         ("hashbang_and_directive", mjs, "#!/usr/bin/env node\n'use strict';\nconst x = 1;"),
         ("empty_and_debugger", script, "; ; debugger;"),
         ("labels_and_with", script, "outer: with (obj) { if (a) break outer; else continue; }"),

@@ -194,11 +194,25 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         })
     }
 
+    /// Consume a checked identifier without constructing an `Ident` or comparing
+    /// the source slice to itself. Only escapes require the lexer's decoded text.
+    #[inline]
+    pub(crate) fn parse_identifier_leaf(&mut self, tag: Tag) -> Node {
+        let token = self.cur_token();
+        let span = token.span();
+        if token.escaped() {
+            let name = self.cur_string();
+            self.advance(Kind::Ident);
+            return self.flat_push_text(tag, span, name, 0);
+        }
+        self.advance(Kind::Ident);
+        self.flat.push_plain_identifier(tag, span).expect("flat buffer capacity exceeded")
+    }
+
     /// `PrimaryExpression`: Identifier Reference
     pub(crate) fn parse_identifier_expression(&mut self) -> Node {
         if self.at(Kind::Ident) {
-            let (span, name) = self.parse_identifier_kind(Kind::Ident);
-            return self.flat_push_text(Tag::IdentifierReference, span, name.as_str(), 0);
+            return self.parse_plain_identifier_expression();
         }
         self.parse_identifier_reference()
     }
@@ -207,8 +221,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     #[inline(always)]
     pub(super) fn parse_plain_identifier_expression(&mut self) -> Node {
         debug_assert!(self.at(Kind::Ident));
-        let (span, name) = self.parse_identifier_kind(Kind::Ident);
-        self.flat_push_text(Tag::IdentifierReference, span, name.as_str(), 0)
+        self.parse_identifier_leaf(Tag::IdentifierReference)
     }
 
     #[expect(clippy::inline_always)]
@@ -223,8 +236,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return self.unexpected_node();
         }
         self.check_identifier(kind, self.ctx);
-        let (span, name) = self.parse_identifier_kind(Kind::Ident);
-        self.flat_push_text(Tag::IdentifierReference, span, name.as_str(), 0)
+        self.parse_identifier_leaf(Tag::IdentifierReference)
     }
 
     /// `BindingIdentifier` : Identifier
@@ -249,8 +261,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let kind = self.cur_kind();
         debug_assert!(kind.is_binding_identifier());
         self.check_identifier(kind, self.ctx);
-        let (span, name) = self.parse_identifier_kind(Kind::Ident);
-        self.flat_push_text(Tag::BindingIdentifier, span, name.as_str(), 0)
+        self.parse_identifier_leaf(Tag::BindingIdentifier)
     }
 
     /// Ordinary identifiers cannot trigger the parser's `Await`/`Yield` checks.
@@ -258,8 +269,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     #[inline]
     pub(crate) fn parse_plain_binding_identifier(&mut self) -> Node {
         debug_assert!(self.at(Kind::Ident));
-        let (span, name) = self.parse_identifier_kind(Kind::Ident);
-        self.flat_push_text(Tag::BindingIdentifier, span, name.as_str(), 0)
+        self.parse_identifier_leaf(Tag::BindingIdentifier)
     }
 
     pub(crate) fn parse_label_identifier(&mut self) -> Node {
@@ -272,8 +282,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             // In unambiguous mode, the statement is parsed again if the source is a module
             self.state.encountered_await_identifier = true;
         }
-        let (span, name) = self.parse_identifier_kind(Kind::Ident);
-        self.flat_push_text(Tag::LabelIdentifier, span, name.as_str(), 0)
+        self.parse_identifier_leaf(Tag::LabelIdentifier)
     }
 
     #[expect(clippy::inline_always)]
@@ -289,8 +298,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     #[inline]
     pub(crate) fn parse_known_identifier_name(&mut self) -> Node {
         debug_assert!(self.cur_kind().is_identifier_name());
-        let (span, name) = self.parse_identifier_kind(Kind::Ident);
-        self.flat_push_text(Tag::IdentifierName, span, name.as_str(), 0)
+        self.parse_identifier_leaf(Tag::IdentifierName)
     }
 
     #[inline]
@@ -1683,13 +1691,12 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let pure_comments = self.lexer.trivia_builder.previous_token_pure_comments();
             let primary = match kind {
                 Kind::Ident => {
-                    let (span, name) = self.parse_identifier_kind(Kind::Ident);
+                    let ident = self.parse_plain_identifier_expression();
                     if self.at(Kind::Arrow) {
-                        let arrow_expr = self.parse_simple_arrow_function_expression(
+                        let arrow_expr = self.parse_simple_arrow_function_from_emitted_ident(
+                            mark,
                             start,
-                            span,
-                            name,
-                            /* async */ false,
+                            ident,
                             allow_return_type_in_arrow_function,
                         );
                         if let Some(comments) = no_side_effects_comments {
@@ -1697,7 +1704,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         }
                         return arrow_expr;
                     }
-                    self.flat_push_text(Tag::IdentifierReference, span, name.as_str(), 0)
+                    ident
                 }
                 Kind::This => self.parse_this_expression(),
                 _ => self.parse_literal_expression(),

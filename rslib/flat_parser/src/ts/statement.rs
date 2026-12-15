@@ -1086,11 +1086,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if !self.cur_kind().is_identifier_name() {
             return self.ts_unexpected();
         }
-        let (span, name) = self.parse_identifier_kind(Kind::Ident);
-        let mut result = self
-            .flat
-            .push_text(Tag::IdentifierReference, span, name.as_str(), 0)
-            .expect("flat buffer fits");
+        let mut result = self.parse_identifier_leaf(Tag::IdentifierReference);
         while self.eat(Kind::Dot) {
             self.check_ts_module_reference_name();
             let _right = self.parse_identifier_name();

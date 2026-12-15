@@ -933,10 +933,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             self.bump_any();
             self.flat.leaf(Tag::ThisExpression, self.end_span(start), ZERO).expect("flat buffer fits")
         } else if self.cur_kind().is_identifier_name() {
-            let (span, name) = self.parse_identifier_kind(Kind::Ident);
-            self.flat
-                .push_text(Tag::IdentifierReference, span, name.as_str(), 0)
-                .expect("flat buffer fits")
+            self.parse_identifier_leaf(Tag::IdentifierReference)
         } else {
             return self.unexpected_node();
         };
