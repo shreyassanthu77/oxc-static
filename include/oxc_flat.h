@@ -1974,6 +1974,22 @@ void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_size) {
 #endif
 #endif /* OXC_FLAT_DEFAULT_ALLOCATOR */
 
+/* Zig flat parser defaults: JavaScript module, parentheses preserved. */
+static inline OXC_FLAT_TYPE(Options) oxc_flat_options_default(void) {
+    OXC_FLAT_TYPE(Options) options;
+    options.source_type.language = OXC_FLAT_TAG(LANGUAGE_JAVA_SCRIPT);
+    options.source_type.module_kind = OXC_FLAT_TAG(MODULE_KIND_MODULE);
+    options.source_type.variant = OXC_FLAT_TAG(LANGUAGE_VARIANT_STANDARD);
+    options.source_type.extension = 255; /* no file extension supplied */
+    options.parse_regular_expression = false;
+    options.allow_return_outside_function = false;
+    options.preserve_parens = true;
+    options.allow_v8_intrinsics = false;
+    options.module_record = true;
+    options.regions = true;
+    return options;
+}
+
 static inline bool oxc_flat_is_leaf(OXC_FLAT_TYPE(Tag) tag) {
     return (uint8_t)tag < (uint8_t)OXC_FLAT_TAG(PROGRAM);
 }

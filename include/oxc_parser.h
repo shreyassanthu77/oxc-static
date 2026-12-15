@@ -4093,6 +4093,20 @@ typedef struct OxcParseOptions {
     bool enable_ident_hashes;
 } OxcParseOptions;
 
+/* Zig parser defaults: JavaScript module, parentheses preserved. */
+static inline OxcParseOptions oxc_parse_options_default(void) {
+    OxcParseOptions options;
+    options.language = OXC_LANGUAGE_JAVA_SCRIPT;
+    options.module_kind = OXC_MODULE_KIND_MODULE;
+    options.variant = OXC_LANGUAGE_VARIANT_STANDARD;
+    options.parse_regular_expression = false;
+    options.allow_return_outside_function = false;
+    options.preserve_parens = true;
+    options.allow_v8_intrinsics = false;
+    options.enable_ident_hashes = false;
+    return options;
+}
+
 OXC_ENUM_BEGIN(OxcSeverity, uint8_t) {
     OXC_SEVERITY_WARNING = 0,
     OXC_SEVERITY_ERROR   = 1,

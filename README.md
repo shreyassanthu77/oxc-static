@@ -123,10 +123,8 @@ Extract `oxc_parser-<target>.tar.gz`:
 
 int main(void) {
     const char src[] = "const answer: number = 42;";
-    OxcParseOptions opts = {0};
+    OxcParseOptions opts = oxc_parse_options_default();
     opts.language = OXC_LANGUAGE_TYPE_SCRIPT;
-    opts.module_kind = OXC_MODULE_KIND_MODULE;
-    opts.preserve_parens = true;
 
     OxcParseResult result = oxc_parse((const uint8_t *)src, sizeof(src) - 1, &opts);
     int failed = result.fatal_error || result.diagnostics_len != 0;
@@ -138,7 +136,7 @@ int main(void) {
 
 ```sh
 cc -std=c11 main.c liboxc_parser.a -o main
-# C++17: use `OxcParseOptions opts{};` and `c++ -std=c++17 main.cpp liboxc_parser.a -o main`
+c++ -std=c++17 main.cpp liboxc_parser.a -o main
 ```
 
 For a single expression, call `oxc_parse_expression` and check `result.ok`.
@@ -229,7 +227,7 @@ while (walk.next()) |event| switch (event) {
 };
 ```
 
-`skip()` skips the region and its matching `leave` in O(1). With regions disabled, a nonempty tree yields one run. In C, set `options.regions = true` and read `result.buffer.regions`.
+`skip()` skips the region and its matching `leave` in O(1). With regions disabled, a nonempty tree yields one run. In C, `oxc_flat_options_default()` enables regions; read them from `result.buffer.regions`.
 
 ### Top-down traversal
 
@@ -267,14 +265,8 @@ Extract `oxc_flat-<target>.tar.gz`:
 
 int main(void) {
     const char src[] = "const answer: number = double(parse(input));";
-    OxcFlatSourceType type = {
-        OXC_FLAT_LANGUAGE_TYPE_SCRIPT,
-        OXC_FLAT_MODULE_KIND_MODULE,
-        OXC_FLAT_LANGUAGE_VARIANT_STANDARD,
-        255 /* no file extension supplied */
-    };
-    OxcFlatOptions options = {0};
-    options.source_type = type;
+    OxcFlatOptions options = oxc_flat_options_default();
+    options.source_type.language = OXC_FLAT_LANGUAGE_TYPE_SCRIPT;
     OxcFlatParseResult result = oxc_flat_parse((const uint8_t *)src, sizeof(src) - 1, &options);
     const OxcFlatBuffer *buf = &result.buffer;
     int failed = result.panicked || result.diagnostics_len != 0;
