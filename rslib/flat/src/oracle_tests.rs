@@ -147,7 +147,39 @@ fn data_raw_bytes(d: Data) -> [u8; 8] {
     unsafe { std::mem::transmute::<Data, [u8; 8]>(d) }
 }
 
+/// Match each opening against the oracle's subtree size, then check nesting
+/// and exclusive subtree ends as we reach the corresponding postorder rows.
+fn assert_regions(source: &str, flat: &OwnedBuffer, oracle: &OwnedBuffer) {
+    let r = flat.0.regions;
+    let (first, last, parent, after) = unsafe {
+        (
+            std::slice::from_raw_parts(r.first.as_ptr(), r.len),
+            std::slice::from_raw_parts(r.last.as_ptr(), r.len),
+            std::slice::from_raw_parts(r.parent.as_ptr(), r.len),
+            std::slice::from_raw_parts(r.after.as_ptr(), r.len),
+        )
+    };
+    let mut stack = Vec::new();
+    let mut next = 0;
+    for (row, tag) in oracle.tags().iter().enumerate() {
+        while next < r.len && first[next].0 as usize == row {
+            assert_eq!(parent[next].0, stack.last().copied().unwrap_or(u32::MAX), "{source}");
+            stack.push(next as u32);
+            next += 1;
+        }
+        if tag.is_region() {
+            let id = stack.pop().expect("missing region") as usize;
+            let size = unsafe { oracle.data()[row].subtree_size } as usize;
+            assert_eq!(first[id].0 as usize, row + 1 - size, "{source}");
+            assert_eq!(last[id].0 as usize, row, "{source}");
+            assert_eq!(after[id] as usize, next, "{source}");
+        }
+    }
+    assert!(stack.is_empty() && next == r.len, "{source}");
+}
+
 fn assert_buffers_equal(label: &str, source: &str, flat: &OwnedBuffer, oracle: &OwnedBuffer) {
+    assert_regions(source, flat, oracle);
     assert_eq!(
         flat.len(),
         oracle.len(),
@@ -406,7 +438,6 @@ fn hand_written_program_cases() -> Vec<(&'static str, SourceType, &'static str)>
     vec![
         // Empty, hashbang, directives, basic statements
         ("empty", mjs, ""),
-        ("identifier_leaves", mjs, r"const π = \u0061 => \u0061.\u0062; outer: for (;;) break outer;"),
         ("hashbang_and_directive", mjs, "#!/usr/bin/env node\n'use strict';\nconst x = 1;"),
         ("empty_and_debugger", script, "; ; debugger;"),
         ("labels_and_with", script, "outer: with (obj) { if (a) break outer; else continue; }"),
@@ -570,6 +601,14 @@ fn hand_written_expression_cases() -> Vec<(&'static str, SourceType, &'static st
         ("expr_err_incomplete", mjs, "1 + * 2"),
         ("expr_err_trailing", mjs, "1 + 2; 3"),
     ]
+}
+
+#[test]
+fn oracle_region_boundaries() {
+    check_program("decorators", "@dec(() => class { static {} }) @other(x => x) class C {}", SourceType::ts());
+    check_program("arrows", "const x = async (a = () => {}) => (b: number) => a(b);", SourceType::ts());
+    check_program("await", "await (() => { if (x) {} })(); export {};", SourceType::unambiguous());
+    check_program("identifiers", r"const π = \u0061 => \u0061.\u0062; outer: for (;;) break outer;", SourceType::mjs());
 }
 
 #[test]

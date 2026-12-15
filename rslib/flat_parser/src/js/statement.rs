@@ -324,6 +324,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             && self.eat(Kind::Colon)
         {
             self.flat.patch_tag(expr, Tag::LabelIdentifier);
+            self.flat.open_region(mark);
             let _body = self.parse_statement_list_item(StatementContext::Label);
             return self
                 .flat
@@ -335,7 +336,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.2 Block Statement
     pub(crate) fn parse_block(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         let _count = self.parse_normal_list(Kind::LCurly, Kind::RCurly, |p| {
             p.parse_statement_list_item(StatementContext::StatementList);
@@ -386,7 +387,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.6 If Statement
     fn parse_if_statement(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         self.bump_any(); // bump `if`
         let _test = self.parse_paren_expression();
@@ -404,7 +405,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.7.2 Do-While Statement
     fn parse_do_while_statement(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         self.bump_any(); // advance `do`
         let _body = self.parse_statement_list_item(StatementContext::Do);
@@ -418,7 +419,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.7.3 While Statement
     fn parse_while_statement(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         self.bump_any(); // bump `while`
         let _test = self.parse_paren_expression();
@@ -428,7 +429,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.7.4 For Statement
     fn parse_for_statement(&mut self) -> Node {
-        let for_mark = self.flat.mark();
+        let for_mark = self.flat.region_mark();
         let for_start = self.cur_start();
         self.bump_any(); // bump `for`
 
@@ -877,7 +878,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.11 With Statement
     fn parse_with_statement(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         self.bump_any(); // bump `with`
         let _object = self.parse_paren_expression();
@@ -887,7 +888,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.12 Switch Statement
     fn parse_switch_statement(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         self.bump_any(); // advance `switch`
         let _discriminant = self.parse_paren_expression();
@@ -916,7 +917,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     pub(crate) fn parse_switch_case(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         let has_test = match self.cur_kind() {
             Kind::Default => {
@@ -986,7 +987,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 14.15 Try Statement
     fn parse_try_statement(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         self.bump_any(); // bump `try`
 
@@ -1016,7 +1017,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     fn parse_catch_clause(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         self.bump_any(); // advance `catch`
         let has_param = if self.eat(Kind::LParen) {

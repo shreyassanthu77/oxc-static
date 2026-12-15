@@ -206,9 +206,34 @@ pub fn main(init: std.process.Init) !void {
 - Comments are in `ast.comments` in source order, diagnostics in `ast.diagnostics`, flat regex ASTs in `ast.regex` (plus standalone `Ast.Regex.parse` in [`src/lib/flat/regex.zig`](src/lib/flat/regex.zig)), and module records in `ast.module_record` (enabled by default for `Ast.parse`; pass `.module_record = false` to skip).
 - A failed `parseExpression` returns an empty tree—check `ast.tags.len != 0` before calling `ast.root()`.
 
+### Structural regions
+
+`Ast.parse` and `Ast.parseExpression` emit `ast.regions` by default. Pass `.regions = false` to save the 16 bytes per region. The four columns are in preorder: `first` and `last` bound the inclusive postorder AST subtree, `parent` identifies the enclosing region, and `after` is the first region past the subtree. `ast.tags[ast.regions.last[i].index()]` gives the region kind.
+
+Regions cover programs, functions and arrows, parameters, function bodies, classes and their bodies, static blocks, blocks, labels, conditionals, loops, `with`, switches and cases, `try` and `catch`. These are structural boundaries, not lexical scopes.
+
+`regionWalk()` visits contiguous runs of AST rows between boundaries without a stack or allocator. For example, to find calls outside function bodies:
+
+```zig
+var walk = ast.regionWalk();
+while (walk.next()) |event| switch (event) {
+    .enter => |id| {
+        const node = ast.regions.last[id.index()];
+        if (ast.tags[node.index()] == .function_body) walk.skip();
+    },
+    .nodes => |run| for (run.start..run.end) |i| {
+        if (ast.tags[i] == .call_expression)
+            std.debug.print("{s}\n", .{ast.span(Ast.types.Node.from(i)).text(source)});
+    },
+    .leave => {},
+};
+```
+
+`skip()` skips the region and its matching `leave` in O(1). With regions disabled, a nonempty tree yields one run. In C, set `options.regions = true` and read `result.buffer.regions`.
+
 ### Top-down traversal
 
-Use `Ast.parse` with [`Ast.Walk`](src/lib/flat/walk.zig) when you need enclosing context:
+Use `Ast.parse` with [`Ast.Walk`](src/lib/flat/walk.zig) when you need enter and leave events for every node:
 
 ```zig
 const source = "outside(); function f() { inside(); }";

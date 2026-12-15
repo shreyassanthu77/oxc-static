@@ -19,6 +19,7 @@ mod list;
 mod modifiers;
 mod module_record;
 mod regex_builder;
+mod regions;
 mod source;
 mod state;
 mod top_level_await;
@@ -147,6 +148,9 @@ pub struct ParseOptions {
 
     /// Collect static import/export entries in addition to tracking module syntax.
     pub module_record: bool,
+
+    /// Emit preorder structural regions alongside the postorder AST.
+    pub regions: bool,
 }
 
 impl Default for ParseOptions {
@@ -159,6 +163,7 @@ impl Default for ParseOptions {
             allow_v8_intrinsics: false,
             enable_ident_hashes: true,
             module_record: false,
+            regions: true,
         }
     }
 }
@@ -208,7 +213,12 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
         let Self { allocator, source_text, source_type, options, config } = self;
         let config_any: &dyn Any = &config;
         let Ok(source) = ValidSource::from_str(source_text, source_type, allocator) else {
-            return invalid_flat_parser_return(diagnostics::overlong_source(), source_type, allocator);
+            return invalid_flat_parser_return(
+                diagnostics::overlong_source(),
+                source_type,
+                allocator,
+                options.regions,
+            );
         };
 
         if config_any.is::<NoTokensParserConfig>() {
@@ -305,11 +315,12 @@ fn invalid_flat_parser_return<'a>(
     error: ParserDiagnostic<'_>,
     source_type: SourceType,
     allocator: &'a Allocator,
+    regions: bool,
 ) -> FlatParserReturn<'a> {
     let source_type =
         if source_type.is_unambiguous() { source_type.with_script(true) } else { source_type };
-    let mut flat = FlatBuilder::new(&[]);
-    let mark = flat.mark();
+    let mut flat = FlatBuilder::for_parser(&[], regions);
+    let mark = flat.region_mark();
     let mut data = ZERO;
     data.program.source_type = flat_builder::encode_source_type(source_type);
     let _ = flat
@@ -405,7 +416,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             prev_token_end: 0,
             state: ParserState::new(allocator),
             ctx: Self::default_context(source_type, options),
-            flat: FlatBuilder::new(source_text.as_bytes()),
+            flat: FlatBuilder::for_parser(source_text.as_bytes(), options.regions),
             module_record_builder: ModuleRecordBuilder::new(allocator, source_type),
             is_ts: source_type.is_typescript(),
         }
@@ -444,8 +455,8 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             }
 
             // Reset flat buffer to an empty Program node on fatal error.
-            parser.flat = FlatBuilder::new(&[]);
-            let mark = parser.flat.mark();
+            parser.flat = FlatBuilder::for_parser(&[], options.regions);
+            let mark = parser.flat.region_mark();
             let span = Span::new(0, 0);
             let mut data = ZERO;
             data.program.source_type = flat_builder::encode_source_type(parser.source_type);
@@ -571,7 +582,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
 
     #[expect(clippy::cast_possible_truncation)]
     fn parse_program(&mut self) -> Node {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         self.token = self.lexer.first_token();
 
         self.parse_hashbang();

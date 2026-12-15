@@ -50,9 +50,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if self.at(Kind::RParen) {
             self.bump_any(); // `)`
             if self.at(Kind::Arrow) {
-                let mut params_data = ZERO;
-                params_data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
-                self.flat_close(mark, Tag::FormalParameters, self.end_span(start), params_data);
+                self.close_simple_arrow_params(mark, self.end_span(start));
                 let arrow = self.parse_arrow_function_rest(
                     mark,
                     start,
@@ -63,9 +61,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 return (arrow, true);
             }
             if self.is_ts && self.at(Kind::Colon) {
-                let mut params_data = ZERO;
-                params_data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
-                self.flat_close(mark, Tag::FormalParameters, self.end_span(start), params_data);
+                self.close_simple_arrow_params(mark, self.end_span(start));
                 let return_type = self.parse_ts_return_type_annotation();
                 let arrow = self.parse_arrow_function_rest(
                     mark,
@@ -102,15 +98,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         0,
                     );
                     self.flat_close(param_mark, Tag::FormalParameter, ident_span, ZERO);
-                    let mut params_data = ZERO;
-                    params_data.formal_parameters.kind =
-                        crate::types::FormalParameterKind::ArrowFormalParameters;
-                    self.flat_close(
-                        mark,
-                        Tag::FormalParameters,
-                        self.end_span(start),
-                        params_data,
-                    );
+                    self.close_simple_arrow_params(mark, self.end_span(start));
                     let arrow = self.parse_arrow_function_rest(
                         mark,
                         start,
@@ -519,6 +507,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         Some((self.flat_close(mark, Tag::CallExpression, self.end_span(start), data), false))
     }
 
+    /// These fast paths only contain an identifier or no parameters. Once
+    /// committed, both regions start at the same row, with the arrow outermost.
+    fn close_simple_arrow_params(&mut self, mark: Mark, span: Span) {
+        self.flat.open_region(mark);
+        self.flat.open_region(mark);
+        let mut data = ZERO;
+        data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
+        self.flat_close(mark, Tag::FormalParameters, span, data);
+    }
+
     pub(crate) fn parse_simple_arrow_function_expression(
         &mut self,
         start: u32,
@@ -528,13 +526,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         allow_return_type_in_arrow_function: bool,
     ) -> Node {
         let mark = self.flat.mark();
-        let params_mark = self.flat.mark();
-        let param_mark = self.flat.mark();
         self.flat_push_text(Tag::BindingIdentifier, ident_span, ident_name.as_str(), 0);
-        self.flat_close(param_mark, Tag::FormalParameter, ident_span, ZERO);
-        let mut params_data = ZERO;
-        params_data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
-        self.flat_close(params_mark, Tag::FormalParameters, ident_span, params_data);
+        self.flat_close(mark, Tag::FormalParameter, ident_span, ZERO);
+        self.close_simple_arrow_params(mark, ident_span);
 
         self.parse_arrow_function_rest(
             mark,
@@ -557,9 +551,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let ident_span = self.flat.span(ident);
         self.flat.patch_tag(ident, Tag::BindingIdentifier);
         self.flat_close(mark, Tag::FormalParameter, ident_span, ZERO);
-        let mut params_data = ZERO;
-        params_data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
-        self.flat_close(mark, Tag::FormalParameters, ident_span, params_data);
+        self.close_simple_arrow_params(mark, ident_span);
 
         self.parse_arrow_function_rest(
             mark,
@@ -577,8 +569,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mark = self.flat.mark();
         let start = self.cur_start();
         self.bump_any(); // bump `async`
-        let params_mark = self.flat.mark();
-        let param_mark = self.flat.mark();
         let ident_kind = self.cur_kind();
         let ident = if ident_kind == Kind::Ident {
             self.parse_plain_binding_identifier()
@@ -597,10 +587,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if ident_kind == Kind::Await {
             self.error(diagnostics::identifier_async("await", ident_span));
         }
-        self.flat_close(param_mark, Tag::FormalParameter, ident_span, ZERO);
-        let mut params_data = ZERO;
-        params_data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
-        self.flat_close(params_mark, Tag::FormalParameters, ident_span, params_data);
+        self.flat_close(mark, Tag::FormalParameter, ident_span, ZERO);
+        self.close_simple_arrow_params(mark, ident_span);
 
         self.parse_arrow_function_rest(
             mark,
@@ -717,7 +705,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     fn parse_parenthesized_arrow_function_head(&mut self) -> ArrowFunctionHead {
-        let mark = self.flat.mark();
+        let mark = self.flat.region_mark();
         let start = self.cur_start();
         let r#async = self.eat(Kind::Async);
 

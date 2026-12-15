@@ -10,6 +10,7 @@ comptime {
 
 pub const types = @import("types.zig");
 pub const Walk = @import("walk.zig");
+pub const Regions = @import("regions.zig");
 pub const Regex = @import("regex.zig");
 
 tags: []const types.Tag,
@@ -20,6 +21,7 @@ end_bases: []const u32,
 end_bits: []const u64,
 bytes: []const u8,
 comments: []const types.Comment,
+regions: Regions,
 regex: Regex,
 diagnostics: []const types.Diagnostic,
 module_record: ?*const types.ModuleRecord,
@@ -52,6 +54,12 @@ pub fn deinit(self: *Ast) void {
 
 pub fn root(self: *const Ast) types.Node {
     return types.Node.from(self.tags.len - 1);
+}
+
+/// Visit structural boundaries and uninterrupted runs of postorder nodes.
+/// With regions disabled a nonempty AST yields a single run.
+pub fn regionWalk(self: *const Ast) Regions.Walk {
+    return .{ .regions = &self.regions, .len = self.tags.len };
 }
 
 pub fn end(self: *const Ast, n: types.Node) u32 {
@@ -162,6 +170,7 @@ fn init(allocator: std.mem.Allocator, raw: types.ParseResult) Ast {
         .end_bits = if (chunks == 0) &.{} else buffer.end_bits[0..chunks],
         .bytes = if (buffer.bytes_len == 0) &.{} else buffer.bytes[0..buffer.bytes_len],
         .comments = if (buffer.comments_len == 0) &.{} else buffer.comments[0..buffer.comments_len],
+        .regions = Regions.fromBuffer(buffer.regions),
         .regex = Regex.fromBuffer(raw.regex),
         .diagnostics = if (raw.diagnostics_len == 0) &.{} else raw.diagnostics_ptr.?[0..raw.diagnostics_len],
         .module_record = raw.module_record,

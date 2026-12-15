@@ -97,6 +97,7 @@ impl Builder<'_> {
             bytes_len,
             comments,
             comments_len,
+            regions: types::RegionBuffer::empty(),
         }
     }
 

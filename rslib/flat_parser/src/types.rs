@@ -45,6 +45,37 @@ impl OptNode {
     pub const NONE: Self = Self(4294967295);
 }
 
+/// Preorder index in the structural region columns, independent of AST node IDs.
+#[repr(transparent)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RegionId(pub u32);
+
+impl RegionId {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+#[repr(transparent)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OptRegionId(pub u32);
+
+impl OptRegionId {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    pub const NONE: Self = Self(4294967295);
+}
+
 /// Postorder index of a node in a flat regex buffer.
 #[repr(transparent)]
 #[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -104,6 +135,20 @@ pub struct Buffer {
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
     pub comments: NonNull<Comment>,
     pub comments_len: usize,
+    pub regions: RegionBuffer,
+}
+
+/// Preorder structural regions, owned by the same result as the AST.
+/// [first, last] is the inclusive postorder AST range; tags[last] is the kind.
+/// [i, after[i]) is the preorder region subtree. Roots have no parent.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegionBuffer {
+    pub first: NonNull<Node>,
+    pub last: NonNull<Node>,
+    pub parent: NonNull<OptRegionId>,
+    pub after: NonNull<u32>,
+    pub len: usize,
 }
 
 /// Parallel postorder arrays for parsed regular expression ASTs.
@@ -135,6 +180,8 @@ pub struct Options {
     /// Collect static import/export module records (keep the source alive until deinit).
     /// Ignored when parsing an expression.
     pub module_record: bool,
+    /// Emit the structural region index for programs and expressions.
+    pub regions: bool,
 }
 
 /// Release once with `oxc_flat_free`, including on error.
