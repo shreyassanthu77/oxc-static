@@ -485,9 +485,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     pub(crate) fn parse_ts_export_namespace(&mut self, start: u32) -> Node {
-        debug_assert!(self.at(Kind::As));
         let mark = self.flat.mark();
-        self.advance(Kind::As);
         self.expect(Kind::Namespace);
         let _id = self.parse_identifier_name();
         self.asi();
@@ -591,7 +589,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 self.report_and_drop_decorators(decorators_cp, decorators_end);
                 self.parse_ts_export_assignment_declaration(start)
             }
-            Kind::As if self.is_ts && self.lexer.peek_token().kind() == Kind::Namespace => {
+            Kind::As if self.is_ts && self.eat_if_next(|next| next.kind() == Kind::Namespace) => {
                 // `export as namespace ...`
                 self.report_and_drop_decorators(decorators_cp, decorators_end);
                 self.parse_ts_export_namespace(start)
@@ -607,17 +605,15 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
             Kind::Type if self.is_ts => {
                 let next_kind = self.lexer.peek_token().kind();
-
+                self.report_and_drop_decorators(decorators_cp, decorators_end);
                 match next_kind {
                     // `export type { ...`
                     Kind::LCurly => {
-                        self.report_and_drop_decorators(decorators_cp, decorators_end);
                         self.bump_any(); // bump `type`
                         self.parse_export_named_specifiers(start, ImportOrExportKind::Type)
                     }
                     // `export type * as ...`
                     Kind::Star => {
-                        self.report_and_drop_decorators(decorators_cp, decorators_end);
                         self.bump_any(); // bump `type`
                         self.parse_export_all_declaration(start, ImportOrExportKind::Type)
                     }
@@ -853,7 +849,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             // Used as an identifier (`export default async;`); nothing consumed, so fall through.
         }
 
-        let kind = self.cur_kind();
         // export default class C {}
         if kind == Kind::Class {
             return self.parse_class_declaration(decl_start, &Modifiers::empty(), decorators_mark);

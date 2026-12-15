@@ -282,6 +282,37 @@ fn check_program(label: &str, source: &str, source_type: SourceType) {
     assert_buffers_equal(label, source, &flat_buf, &oracle_buf);
 }
 
+fn check_program_preserve_parens_false(label: &str, source: &str, source_type: SourceType) {
+    let flat_alloc = Allocator::new();
+    let flat_ret = oxc_flat_parser::Parser::new(&flat_alloc, source, source_type)
+        .with_options(oxc_flat_parser::ParseOptions {
+            preserve_parens: false,
+            ..oxc_flat_parser::ParseOptions::default()
+        })
+        .parse();
+    let flat_buf = OwnedBuffer(flat_ret.buffer);
+
+    let oxc_alloc = Allocator::new();
+    let oxc_ret = oxc_parser::Parser::new(&oxc_alloc, source, source_type)
+        .with_options(oxc_parser::ParseOptions {
+            preserve_parens: false,
+            ..oxc_parser::ParseOptions::default()
+        })
+        .parse();
+    let oracle_buf = OwnedBuffer(unsafe { oxc_flat_from_program(&oxc_ret.program) });
+
+    assert_eq!(
+        flat_ret.panicked, oxc_ret.fatal_error,
+        "[{label}] panicked/fatal_error mismatch for source:\n{source}"
+    );
+    assert_eq!(
+        flat_ret.errors.len(),
+        oxc_ret.diagnostics.len(),
+        "[{label}] error_count mismatch for source:\n{source}"
+    );
+    assert_buffers_equal(label, source, &flat_buf, &oracle_buf);
+}
+
 fn check_expression(label: &str, source: &str, source_type: SourceType) {
     let flat_alloc = Allocator::new();
     let flat_res = oxc_flat_parser::Parser::new(&flat_alloc, source, source_type).parse_expression();
@@ -394,6 +425,10 @@ fn oracle_parity_programs() {
         ("ts_tuple_named_members", ts, "type T = [a: number, b?: string, ...c: boolean[]]; type U = [a: number, ...rest: string[]];"),
         ("ts_class_implements_newline", ts, "class C implements A\n<T> {} interface I extends A\n<T> {}"),
         ("ts_parenthesized_instantiation", ts, "const a = (foo<number>)?.<string>(); const b = foo<number>?.<string>(); const c = a?.b<c>\n[d];"),
+        ("ts_external_module_attributes", ts, "declare module 'pkg' with { type: 'json' } { export function f(): void; }"),
+        ("ts_external_module_attribute_errors", ts, "declare module 'pkg' with { readonly type: `json`; 'resolution-mode': 'require'; }"),
+        ("ts_getter_setter_signature_modifiers", ts, "interface I { readonly get x(): number; public set x(v: number); }"),
+        ("ts_keyword_type_qualified_escaped", ts, r"type A = \u006beyof.T; type B = \u0072eadonly.T; type C = \u0069nfer.T;"),
         // JSX escaped identifier
         ("jsx_escaped_identifier", jsx, r"const x = <\u0061 />;"),
         // 0.173? parenthesized assignment targets (preserve_parens false tested separately below)
@@ -416,6 +451,29 @@ fn oracle_parity_programs() {
 
     for &(label, source_type, source) in cases {
         check_program(label, source, source_type);
+    }
+}
+
+#[test]
+fn oracle_parity_preserve_parens_false() {
+    let script = SourceType::script();
+    let ts = SourceType::ts();
+
+    let cases: &[(&str, SourceType, &str)] = &[
+        ("paren_assignment_empty_object", script, "({}) = x;"),
+        ("paren_assignment_empty_array", script, "([]) = x;"),
+        ("paren_assignment_nested_array", script, "[([])] = x;"),
+        ("paren_assignment_nested_object", script, "({ a: ([]) } = x);"),
+        ("paren_assignment_nested_default", script, "({ a: ([] = y) } = x);"),
+        ("paren_assignment_identifier", script, "(a) = 1;"),
+        ("paren_assignment_member", script, "(a.b) = 1;"),
+        ("paren_assignment_property", script, "({ a: (b) } = x);"),
+        ("paren_assignment_rest", script, "[...([])] = x;"),
+        ("paren_ts_assignment", ts, "([a, (b)] = x);"),
+    ];
+
+    for &(label, source_type, source) in cases {
+        check_program_preserve_parens_false(label, source, source_type);
     }
 }
 

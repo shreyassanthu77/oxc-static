@@ -616,8 +616,81 @@ pub const Argument = extern struct {
 pub const ArrayAssignmentTarget = extern struct {
     span: Span,
     node_id: Id,
-    elements: Vec(OptUnion(AssignmentTargetMaybeDefault)),
+    elements: Vec(ArrayAssignmentTargetElement),
     rest: ?*const AssignmentTargetRest,
+};
+
+pub const ArrayAssignmentTargetElement = extern struct {
+    tag: Tag,
+    payload: Payload,
+
+    pub const Tag = enum(u8) {
+        elision = 65,
+        assignment_target_with_default = 16,
+        assignment_target_identifier = 0,
+        ts_as_expression = 1,
+        ts_satisfies_expression = 2,
+        ts_non_null_expression = 3,
+        ts_type_assertion = 4,
+        computed_member_expression = 48,
+        static_member_expression = 49,
+        private_field_expression = 50,
+        array_assignment_target = 8,
+        object_assignment_target = 9,
+        _,
+    };
+
+    pub const Payload = extern union {
+        elision: *const Elision,
+        assignment_target_with_default: *const AssignmentTargetWithDefault,
+        assignment_target_identifier: *const IdentifierReference,
+        ts_as_expression: *const TSAsExpression,
+        ts_satisfies_expression: *const TSSatisfiesExpression,
+        ts_non_null_expression: *const TSNonNullExpression,
+        ts_type_assertion: *const TSTypeAssertion,
+        computed_member_expression: *const ComputedMemberExpression,
+        static_member_expression: *const StaticMemberExpression,
+        private_field_expression: *const PrivateFieldExpression,
+        array_assignment_target: *const ArrayAssignmentTarget,
+        object_assignment_target: *const ObjectAssignmentTarget,
+    };
+
+    pub const Unpacked = union(enum) {
+        elision: *const Elision,
+        assignment_target_with_default: *const AssignmentTargetWithDefault,
+        assignment_target_identifier: *const IdentifierReference,
+        ts_as_expression: *const TSAsExpression,
+        ts_satisfies_expression: *const TSSatisfiesExpression,
+        ts_non_null_expression: *const TSNonNullExpression,
+        ts_type_assertion: *const TSTypeAssertion,
+        computed_member_expression: *const ComputedMemberExpression,
+        static_member_expression: *const StaticMemberExpression,
+        private_field_expression: *const PrivateFieldExpression,
+        array_assignment_target: *const ArrayAssignmentTarget,
+        object_assignment_target: *const ObjectAssignmentTarget,
+    };
+
+    pub fn unpack(self: *const @This()) Unpacked {
+        return self.unpackOpt() orelse unreachable;
+    }
+
+    pub fn unpackOpt(self: *const @This()) ?Unpacked {
+        return switch (self.tag) {
+            .elision => .{ .elision = self.payload.elision },
+            .assignment_target_with_default => .{ .assignment_target_with_default = self.payload.assignment_target_with_default },
+            .assignment_target_identifier => .{ .assignment_target_identifier = self.payload.assignment_target_identifier },
+            .ts_as_expression => .{ .ts_as_expression = self.payload.ts_as_expression },
+            .ts_satisfies_expression => .{ .ts_satisfies_expression = self.payload.ts_satisfies_expression },
+            .ts_non_null_expression => .{ .ts_non_null_expression = self.payload.ts_non_null_expression },
+            .ts_type_assertion => .{ .ts_type_assertion = self.payload.ts_type_assertion },
+            .computed_member_expression => .{ .computed_member_expression = self.payload.computed_member_expression },
+            .static_member_expression => .{ .static_member_expression = self.payload.static_member_expression },
+            .private_field_expression => .{ .private_field_expression = self.payload.private_field_expression },
+            .array_assignment_target => .{ .array_assignment_target = self.payload.array_assignment_target },
+            .object_assignment_target => .{ .object_assignment_target = self.payload.object_assignment_target },
+            _ => null,
+        };
+    }
 };
 
 pub const ArrayExpression = extern struct {
@@ -838,8 +911,53 @@ pub const ArrayExpressionElement = extern struct {
 pub const ArrayPattern = extern struct {
     span: Span,
     node_id: Id,
-    elements: Vec(OptUnion(BindingPattern)),
+    elements: Vec(ArrayPatternElement),
     rest: ?*const BindingRestElement,
+};
+
+pub const ArrayPatternElement = extern struct {
+    tag: Tag,
+    payload: Payload,
+
+    pub const Tag = enum(u8) {
+        elision = 65,
+        binding_identifier = 0,
+        object_pattern = 1,
+        array_pattern = 2,
+        assignment_pattern = 3,
+        _,
+    };
+
+    pub const Payload = extern union {
+        elision: *const Elision,
+        binding_identifier: *const BindingIdentifier,
+        object_pattern: *const ObjectPattern,
+        array_pattern: *const ArrayPattern,
+        assignment_pattern: *const AssignmentPattern,
+    };
+
+    pub const Unpacked = union(enum) {
+        elision: *const Elision,
+        binding_identifier: *const BindingIdentifier,
+        object_pattern: *const ObjectPattern,
+        array_pattern: *const ArrayPattern,
+        assignment_pattern: *const AssignmentPattern,
+    };
+
+    pub fn unpack(self: *const @This()) Unpacked {
+        return self.unpackOpt() orelse unreachable;
+    }
+
+    pub fn unpackOpt(self: *const @This()) ?Unpacked {
+        return switch (self.tag) {
+            .elision => .{ .elision = self.payload.elision },
+            .binding_identifier => .{ .binding_identifier = self.payload.binding_identifier },
+            .object_pattern => .{ .object_pattern = self.payload.object_pattern },
+            .array_pattern => .{ .array_pattern = self.payload.array_pattern },
+            .assignment_pattern => .{ .assignment_pattern = self.payload.assignment_pattern },
+            _ => null,
+        };
+    }
 };
 
 pub const ArrowFunctionBody = extern struct {
@@ -4761,6 +4879,7 @@ pub const TSExternalModuleDeclaration = extern struct {
     node_id: Id,
     scope_id: OptId,
     id: StringLiteral,
+    attributes: ?*const WithClause,
     body: ?*const TSModuleBlock,
     declare: bool,
 };

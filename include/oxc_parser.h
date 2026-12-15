@@ -202,9 +202,11 @@ typedef struct OxcAccessorProperty OxcAccessorProperty;
 typedef struct OxcAlternative OxcAlternative;
 typedef struct OxcArgument OxcArgument;
 typedef struct OxcArrayAssignmentTarget OxcArrayAssignmentTarget;
+typedef struct OxcArrayAssignmentTargetElement OxcArrayAssignmentTargetElement;
 typedef struct OxcArrayExpression OxcArrayExpression;
 typedef struct OxcArrayExpressionElement OxcArrayExpressionElement;
 typedef struct OxcArrayPattern OxcArrayPattern;
+typedef struct OxcArrayPatternElement OxcArrayPatternElement;
 typedef struct OxcArrowFunctionBody OxcArrowFunctionBody;
 typedef struct OxcArrowFunctionExpression OxcArrowFunctionExpression;
 typedef struct OxcAssignmentExpression OxcAssignmentExpression;
@@ -1070,8 +1072,40 @@ struct OxcArgument {
 struct OxcArrayAssignmentTarget {
     OxcSpan span;
     uint32_t node_id;
-    struct { const OxcAssignmentTargetMaybeDefault *ptr; uint32_t len; uint32_t cap; const void *alloc; } elements;
+    struct { const OxcArrayAssignmentTargetElement *ptr; uint32_t len; uint32_t cap; const void *alloc; } elements;
     const OxcAssignmentTargetRest * rest;
+};
+
+OXC_ENUM_BEGIN(OxcArrayAssignmentTargetElementTag, uint8_t) {
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_ELISION = 65,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_ASSIGNMENT_TARGET_WITH_DEFAULT = 16,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_ASSIGNMENT_TARGET_IDENTIFIER = 0,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_TS_AS_EXPRESSION = 1,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_TS_SATISFIES_EXPRESSION = 2,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_TS_NON_NULL_EXPRESSION = 3,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_TS_TYPE_ASSERTION = 4,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_COMPUTED_MEMBER_EXPRESSION = 48,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_STATIC_MEMBER_EXPRESSION = 49,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_PRIVATE_FIELD_EXPRESSION = 50,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_ARRAY_ASSIGNMENT_TARGET = 8,
+    OXC_ARRAY_ASSIGNMENT_TARGET_ELEMENT_OBJECT_ASSIGNMENT_TARGET = 9,
+} OXC_ENUM_END(OxcArrayAssignmentTargetElementTag);
+struct OxcArrayAssignmentTargetElement {
+    OxcArrayAssignmentTargetElementTag tag;
+    union {
+        const OxcElision * elision;
+        const OxcAssignmentTargetWithDefault * assignment_target_with_default;
+        const OxcIdentifierReference * assignment_target_identifier;
+        const OxcTSAsExpression * ts_as_expression;
+        const OxcTSSatisfiesExpression * ts_satisfies_expression;
+        const OxcTSNonNullExpression * ts_non_null_expression;
+        const OxcTSTypeAssertion * ts_type_assertion;
+        const OxcComputedMemberExpression * computed_member_expression;
+        const OxcStaticMemberExpression * static_member_expression;
+        const OxcPrivateFieldExpression * private_field_expression;
+        const OxcArrayAssignmentTarget * array_assignment_target;
+        const OxcObjectAssignmentTarget * object_assignment_target;
+    } payload;
 };
 
 struct OxcArrayExpression {
@@ -1183,8 +1217,26 @@ struct OxcArrayExpressionElement {
 struct OxcArrayPattern {
     OxcSpan span;
     uint32_t node_id;
-    struct { const OxcBindingPattern *ptr; uint32_t len; uint32_t cap; const void *alloc; } elements;
+    struct { const OxcArrayPatternElement *ptr; uint32_t len; uint32_t cap; const void *alloc; } elements;
     const OxcBindingRestElement * rest;
+};
+
+OXC_ENUM_BEGIN(OxcArrayPatternElementTag, uint8_t) {
+    OXC_ARRAY_PATTERN_ELEMENT_ELISION = 65,
+    OXC_ARRAY_PATTERN_ELEMENT_BINDING_IDENTIFIER = 0,
+    OXC_ARRAY_PATTERN_ELEMENT_OBJECT_PATTERN = 1,
+    OXC_ARRAY_PATTERN_ELEMENT_ARRAY_PATTERN = 2,
+    OXC_ARRAY_PATTERN_ELEMENT_ASSIGNMENT_PATTERN = 3,
+} OXC_ENUM_END(OxcArrayPatternElementTag);
+struct OxcArrayPatternElement {
+    OxcArrayPatternElementTag tag;
+    union {
+        const OxcElision * elision;
+        const OxcBindingIdentifier * binding_identifier;
+        const OxcObjectPattern * object_pattern;
+        const OxcArrayPattern * array_pattern;
+        const OxcAssignmentPattern * assignment_pattern;
+    } payload;
 };
 
 OXC_ENUM_BEGIN(OxcArrowFunctionBodyTag, uint8_t) {
@@ -3325,6 +3377,7 @@ struct OxcTSExternalModuleDeclaration {
     uint32_t node_id;
     uint32_t scope_id;
     OxcStringLiteral id;
+    const OxcWithClause * attributes;
     const OxcTSModuleBlock * body;
     bool declare;
 };
@@ -4158,6 +4211,7 @@ _Static_assert(offsetof(OxcArrayAssignmentTarget, span) == 0, "OxcArrayAssignmen
 _Static_assert(offsetof(OxcArrayAssignmentTarget, node_id) == 8, "OxcArrayAssignmentTarget.node_id offset mismatch");
 _Static_assert(offsetof(OxcArrayAssignmentTarget, elements) == 16, "OxcArrayAssignmentTarget.elements offset mismatch");
 _Static_assert(offsetof(OxcArrayAssignmentTarget, rest) == 40, "OxcArrayAssignmentTarget.rest offset mismatch");
+_Static_assert(sizeof(OxcArrayAssignmentTargetElement) == 16, "OxcArrayAssignmentTargetElement size mismatch");
 _Static_assert(sizeof(OxcArrayExpression) == 40, "OxcArrayExpression size mismatch");
 _Static_assert(offsetof(OxcArrayExpression, span) == 0, "OxcArrayExpression.span offset mismatch");
 _Static_assert(offsetof(OxcArrayExpression, node_id) == 8, "OxcArrayExpression.node_id offset mismatch");
@@ -4168,6 +4222,7 @@ _Static_assert(offsetof(OxcArrayPattern, span) == 0, "OxcArrayPattern.span offse
 _Static_assert(offsetof(OxcArrayPattern, node_id) == 8, "OxcArrayPattern.node_id offset mismatch");
 _Static_assert(offsetof(OxcArrayPattern, elements) == 16, "OxcArrayPattern.elements offset mismatch");
 _Static_assert(offsetof(OxcArrayPattern, rest) == 40, "OxcArrayPattern.rest offset mismatch");
+_Static_assert(sizeof(OxcArrayPatternElement) == 16, "OxcArrayPatternElement size mismatch");
 _Static_assert(sizeof(OxcArrowFunctionBody) == 16, "OxcArrowFunctionBody size mismatch");
 _Static_assert(sizeof(OxcArrowFunctionExpression) == 64, "OxcArrowFunctionExpression size mismatch");
 _Static_assert(offsetof(OxcArrowFunctionExpression, span) == 0, "OxcArrowFunctionExpression.span offset mismatch");
@@ -4952,13 +5007,14 @@ _Static_assert(sizeof(OxcTSExportAssignment) == 32, "OxcTSExportAssignment size 
 _Static_assert(offsetof(OxcTSExportAssignment, span) == 0, "OxcTSExportAssignment.span offset mismatch");
 _Static_assert(offsetof(OxcTSExportAssignment, node_id) == 8, "OxcTSExportAssignment.node_id offset mismatch");
 _Static_assert(offsetof(OxcTSExportAssignment, expression) == 16, "OxcTSExportAssignment.expression offset mismatch");
-_Static_assert(sizeof(OxcTSExternalModuleDeclaration) == 80, "OxcTSExternalModuleDeclaration size mismatch");
+_Static_assert(sizeof(OxcTSExternalModuleDeclaration) == 88, "OxcTSExternalModuleDeclaration size mismatch");
 _Static_assert(offsetof(OxcTSExternalModuleDeclaration, span) == 0, "OxcTSExternalModuleDeclaration.span offset mismatch");
 _Static_assert(offsetof(OxcTSExternalModuleDeclaration, node_id) == 8, "OxcTSExternalModuleDeclaration.node_id offset mismatch");
 _Static_assert(offsetof(OxcTSExternalModuleDeclaration, scope_id) == 12, "OxcTSExternalModuleDeclaration.scope_id offset mismatch");
 _Static_assert(offsetof(OxcTSExternalModuleDeclaration, id) == 16, "OxcTSExternalModuleDeclaration.id offset mismatch");
-_Static_assert(offsetof(OxcTSExternalModuleDeclaration, body) == 64, "OxcTSExternalModuleDeclaration.body offset mismatch");
-_Static_assert(offsetof(OxcTSExternalModuleDeclaration, declare) == 72, "OxcTSExternalModuleDeclaration.declare offset mismatch");
+_Static_assert(offsetof(OxcTSExternalModuleDeclaration, attributes) == 64, "OxcTSExternalModuleDeclaration.attributes offset mismatch");
+_Static_assert(offsetof(OxcTSExternalModuleDeclaration, body) == 72, "OxcTSExternalModuleDeclaration.body offset mismatch");
+_Static_assert(offsetof(OxcTSExternalModuleDeclaration, declare) == 80, "OxcTSExternalModuleDeclaration.declare offset mismatch");
 _Static_assert(sizeof(OxcTSExternalModuleReference) == 64, "OxcTSExternalModuleReference size mismatch");
 _Static_assert(offsetof(OxcTSExternalModuleReference, span) == 0, "OxcTSExternalModuleReference.span offset mismatch");
 _Static_assert(offsetof(OxcTSExternalModuleReference, node_id) == 8, "OxcTSExternalModuleReference.node_id offset mismatch");
@@ -5355,6 +5411,7 @@ _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayAssignmentTarget, spa
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayAssignmentTarget, node_id) == 8, "OxcArrayAssignmentTarget.node_id 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayAssignmentTarget, elements) == 12, "OxcArrayAssignmentTarget.elements 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayAssignmentTarget, rest) == 28, "OxcArrayAssignmentTarget.rest 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcArrayAssignmentTargetElement) == 8, "OxcArrayAssignmentTargetElement 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcArrayExpression) == 28, "OxcArrayExpression 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayExpression, span) == 0, "OxcArrayExpression.span 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayExpression, node_id) == 8, "OxcArrayExpression.node_id 32-bit offset mismatch");
@@ -5365,6 +5422,7 @@ _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayPattern, span) == 0, 
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayPattern, node_id) == 8, "OxcArrayPattern.node_id 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayPattern, elements) == 12, "OxcArrayPattern.elements 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrayPattern, rest) == 28, "OxcArrayPattern.rest 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcArrayPatternElement) == 8, "OxcArrayPatternElement 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcArrowFunctionBody) == 8, "OxcArrowFunctionBody 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcArrowFunctionExpression) == 40, "OxcArrowFunctionExpression 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcArrowFunctionExpression, span) == 0, "OxcArrowFunctionExpression.span 32-bit offset mismatch");
@@ -6149,13 +6207,14 @@ _Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcTSExportAssignment) == 20, "
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExportAssignment, span) == 0, "OxcTSExportAssignment.span 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExportAssignment, node_id) == 8, "OxcTSExportAssignment.node_id 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExportAssignment, expression) == 12, "OxcTSExportAssignment.expression 32-bit offset mismatch");
-_Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcTSExternalModuleDeclaration) == 56, "OxcTSExternalModuleDeclaration 32-bit size mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcTSExternalModuleDeclaration) == 60, "OxcTSExternalModuleDeclaration 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, span) == 0, "OxcTSExternalModuleDeclaration.span 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, node_id) == 8, "OxcTSExternalModuleDeclaration.node_id 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, scope_id) == 12, "OxcTSExternalModuleDeclaration.scope_id 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, id) == 16, "OxcTSExternalModuleDeclaration.id 32-bit offset mismatch");
-_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, body) == 48, "OxcTSExternalModuleDeclaration.body 32-bit offset mismatch");
-_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, declare) == 52, "OxcTSExternalModuleDeclaration.declare 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, attributes) == 48, "OxcTSExternalModuleDeclaration.attributes 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, body) == 52, "OxcTSExternalModuleDeclaration.body 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleDeclaration, declare) == 56, "OxcTSExternalModuleDeclaration.declare 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcTSExternalModuleReference) == 44, "OxcTSExternalModuleReference 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleReference, span) == 0, "OxcTSExternalModuleReference.span 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcTSExternalModuleReference, node_id) == 8, "OxcTSExternalModuleReference.node_id 32-bit offset mismatch");

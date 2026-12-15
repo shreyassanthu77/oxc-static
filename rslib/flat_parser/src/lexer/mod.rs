@@ -20,7 +20,9 @@ use oxc_str::JSStr;
 use crate::{
     config::LexerConfig as Config,
     diagnostics::{self, ParserDiagnostic},
+    source::ValidSource,
 };
+
 
 mod byte_handlers;
 mod comment;
@@ -48,7 +50,7 @@ pub use kind::Kind;
 pub use number::{parse_big_int, parse_float, parse_int};
 pub use token::Token;
 
-use source::{Source, SourcePosition};
+use source::{LexerSource, SourcePosition};
 use token::PendingToken;
 use trivia_builder::{TriviaBuilder, TriviaCheckpoint};
 
@@ -96,7 +98,7 @@ pub struct Lexer<'a, C: Config> {
     allocator: &'a Allocator,
 
     // Wrapper around source text. Must not be changed after initialization.
-    source: Source<'a>,
+    source: LexerSource<'a>,
 
     source_type: SourceType,
 
@@ -147,18 +149,15 @@ pub struct Lexer<'a, C: Config> {
 impl<'a, C: Config> Lexer<'a, C> {
     /// Create new `Lexer`.
     ///
-    /// `brand_origin` is for the `Lexer`'s `Source` (see `Source` docs).
-    pub(super) fn new(
-        allocator: &'a Allocator,
-        source_text: &'a str,
-        source_type: SourceType,
-        config: C,
-        brand_origin: BrandOrigin<'a>,
-    ) -> Self {
-        let source = Source::new(source_text, brand_origin);
+    /// `brand_origin` is for the `Lexer`'s `LexerSource` (see `LexerSource` docs).
+    pub(super) fn new(source: &ValidSource<'a>, config: C, brand_origin: BrandOrigin<'a>) -> Self {
+        let allocator = source.allocator();
+        let source_type = source.source_type();
+        let source_len = source.len();
+        let source = LexerSource::new(source, brand_origin);
 
         // If collecting tokens, allocate enough space so that the `Vec<Token>` will not have to grow during parsing.
-        // `source_text.len() + 1` is almost always a large overestimate of number of tokens, but it's impossible to
+        // `source.len() + 1` is almost always a large overestimate of number of tokens, but it's impossible to
         // have more than N + 1 tokens in a file which is N bytes long, so it'll never be an underestimate.
         //
         // + 1 is to account for the final `Eof` token. Without adding 1, the capacity could be too small for
@@ -169,7 +168,7 @@ impl<'a, C: Config> Lexer<'a, C> {
         //
         // However, we should choose a better heuristic based on real-world observation, and bring this usage down.
         let tokens = if config.tokens() {
-            ArenaVec::with_capacity_in(source_text.len() + 1, &allocator)
+            ArenaVec::with_capacity_in(source_len + 1, &allocator)
         } else {
             ArenaVec::new_in(&allocator)
         };
@@ -201,6 +200,10 @@ impl<'a, C: Config> Lexer<'a, C> {
     /// For tests and benchmarks only.
     /// The parser creates its `Lexer` with `ParserImpl::scope`, and `Lexer::new`.
     ///
+    /// # Panics
+    ///
+    /// Panics if `source` is too long, or is not valid UTF-8.
+    ///
     /// [`brands`]: oxc_data_structures::brands
     #[cfg(any(test, feature = "benchmarking"))]
     pub fn scope<R>(
@@ -210,9 +213,12 @@ impl<'a, C: Config> Lexer<'a, C> {
         config: C,
         f: impl for<'brand> FnOnce(Lexer<'brand, C>) -> R,
     ) -> R {
+        let source = ValidSource::from_str(source_text, source_type, allocator)
+            .expect("Source is invalid");
+
         BrandOrigin::scope_within(|brand_origin, _: BrandScope<'_, 'a>| {
-            // `allocator` and `source_text` are shortened from `'a` to `'brand` here
-            let lexer = Lexer::new(allocator, source_text, source_type, config, brand_origin);
+            // `source` is shortened from `'a` to `'brand` here
+            let lexer = Lexer::new(&source, config, brand_origin);
             f(lexer)
         })
     }
@@ -224,7 +230,7 @@ impl<'a, C: Config> Lexer<'a, C> {
         &self.errors
     }
 
-    /// Remaining string from `Source`
+    /// Remaining string from `LexerSource`
     pub fn remaining(&self) -> &'a str {
         self.source.remaining()
     }

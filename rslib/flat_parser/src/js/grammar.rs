@@ -23,6 +23,17 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
     }
 
+    /// The span to report if `node` is in `ParserState::parenthesized_targets`.
+    fn parenthesized_target_error_span(&self, node: Node) -> Option<Span> {
+        let targets = &self.state.parenthesized_targets;
+        if targets.is_empty() {
+            return None;
+        }
+        let start = self.flat.start(node);
+        let index = targets.binary_search_by_key(&start, |&(start, _)| start).ok()?;
+        Some(targets[index].1)
+    }
+
     /// Convert/validate an already-parsed expression `lhs` as an `AssignmentTarget`.
     ///
     /// For destructuring targets (`[...]`, `{...}`), rewinds to `lhs_checkpoint` and
@@ -189,9 +200,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     let comma_span = p.cur_token().span();
                     if !p.at(Kind::Comma) {
                         p.set_fatal_error(diagnostics::expect_closing_or_separator(
-                            Kind::RBrack.to_str(),
-                            Kind::Comma.to_str(),
-                            p.cur_kind().to_str(),
+                            Kind::RBrack,
+                            Kind::Comma,
+                            p.cur_kind(),
                             comma_span,
                             opening_span,
                         ));
@@ -262,9 +273,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     let comma_span = p.cur_token().span();
                     if !p.at(Kind::Comma) {
                         p.set_fatal_error(diagnostics::expect_closing_or_separator(
-                            Kind::RCurly.to_str(),
-                            Kind::Comma.to_str(),
-                            p.cur_kind().to_str(),
+                            Kind::RCurly,
+                            Kind::Comma,
+                            p.cur_kind(),
                             comma_span,
                             opening_span,
                         ));
@@ -356,6 +367,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let lhs_cp = matches!(kind, Kind::LParen | Kind::LBrack | Kind::LCurly)
             .then(|| self.checkpoint());
         let lhs = self.parse_binary_expression_or_higher(Precedence::Comma);
+        if let Some(span) = self.parenthesized_target_error_span(lhs) {
+            return self.fatal_error_node(diagnostics::invalid_assignment(span));
+        }
         let target = self.cover_assignment_target(lhs, lhs_cp);
         if self.cur_kind().is_assignment_operator() {
             let op = map_assignment_operator(self.cur_kind());
@@ -378,6 +392,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let arg_cp = matches!(arg_kind, Kind::LParen | Kind::LBrack | Kind::LCurly)
             .then(|| self.checkpoint());
         let argument = self.parse_assignment_expression_or_higher();
+        if let Some(span) = self.parenthesized_target_error_span(argument) {
+            return self.fatal_error_node(diagnostics::invalid_assignment(span));
+        }
         if self.fatal_error.is_none() {
             let inner = self.get_inner_expression(argument);
             let valid = match self.flat.tag(inner) {

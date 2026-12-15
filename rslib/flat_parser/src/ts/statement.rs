@@ -1,5 +1,6 @@
 use oxc_ast::ast::{
     FormalParameterKind, ImportOrExportKind, TSMethodSignatureKind, TSNamespaceDeclarationKind,
+    WithClauseKeyword,
 };
 use oxc_span::{FileExtension, SPAN, Span};
 
@@ -33,16 +34,27 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     /* ------------------- Enum ------------------ */
+    pub(crate) fn parse_ts_enum_statement(&mut self, stmt_ctx: StatementContext) -> Node {
+        let start = self.cur_start();
+        let decl = self.context_remove(Context::Await, |p| {
+            p.parse_ts_enum_declaration(start, &Modifiers::empty(), false)
+        });
+        if stmt_ctx.is_single_statement() {
+            self.error(diagnostics::declaration_single_statement(self.flat.span(decl)));
+        }
+        decl
+    }
+
     /// `https://www.typescriptlang.org/docs/handbook/enums.html`
     pub(crate) fn parse_ts_enum_declaration(
         &mut self,
         start: u32,
         modifiers: &Modifiers,
+        r#const: bool,
     ) -> Node {
         let mark = self.flat.mark();
         self.bump_any(); // bump `enum`
-        let id = self.parse_binding_identifier();
-        self.check_reserved_type_name(id, "Enum");
+        let _id = self.parse_ts_type_binding_identifier("Enum");
         let _body = self.parse_ts_enum_body();
         let span = self.end_span(start);
         self.verify_modifiers(
@@ -52,7 +64,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             diagnostics::modifier_cannot_be_used_here,
         );
         let mut data = ZERO;
-        data.ts_enum_declaration.is_const = modifiers.contains_const();
+        data.ts_enum_declaration.is_const = r#const;
         data.ts_enum_declaration.declare = modifiers.contains_declare();
         self.flat
             .close(mark, Tag::TsEnumDeclaration, span, data)
@@ -155,16 +167,30 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         )
     }
 
+    pub(crate) fn parse_ts_type_alias_statement(
+        &mut self,
+        stmt_ctx: StatementContext,
+    ) -> Node {
+        let start = self.cur_start();
+        if self.eat_if_next(|next| next.kind().is_binding_identifier() && !next.is_on_new_line()) {
+            let decl = self.context_remove(Context::Await, |p| {
+                p.parse_ts_type_alias_declaration(start, &Modifiers::empty())
+            });
+            if stmt_ctx.is_single_statement() {
+                self.error(diagnostics::declaration_single_statement(self.flat.span(decl)));
+            }
+            return decl;
+        }
+        self.parse_expression_or_labeled_statement()
+    }
+
     pub(crate) fn parse_ts_type_alias_declaration(
         &mut self,
         start: u32,
         modifiers: &Modifiers,
     ) -> Node {
         let mark = self.flat.mark();
-        self.expect(Kind::Type);
-
-        let id = self.parse_binding_identifier();
-        self.check_reserved_type_name(id, "Type alias");
+        let _id = self.parse_ts_type_binding_identifier("Type alias");
         let params = self.parse_ts_type_parameters_with_variance();
         // A `const` modifier is only valid on a type parameter of a function, method, or class
         // (TS1277), so reject it on a type alias, e.g. `type T<const U> = ...`.
@@ -220,27 +246,75 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /* ---------------------  Interface  ------------------------ */
 
+    /// Parse a type declaration's binding identifier and reject reserved built-in type names
+    /// (`any`, `string`, `number`, ...).
+    #[inline]
+    pub(crate) fn parse_ts_type_binding_identifier(
+        &mut self,
+        syntax_name: &'static str,
+    ) -> Node {
+        let kind = self.cur_kind();
+        if kind == Kind::Ident {
+            return self.parse_plain_binding_identifier();
+        }
+        self.parse_ts_type_binding_identifier_slow(kind, syntax_name)
+    }
+
+    #[cold]
+    fn parse_ts_type_binding_identifier_slow(
+        &mut self,
+        kind: Kind,
+        syntax_name: &'static str,
+    ) -> Node {
+        let id = self.parse_binding_identifier();
+        self.check_reserved_type_name(kind, self.flat.span(id), syntax_name);
+        id
+    }
+
     /// A type declaration's name may not be one of the reserved built-in type names
     /// (`any`, `string`, `number`, ...).
-    pub(crate) fn check_reserved_type_name(&mut self, id: Node, syntax_name: &'static str) {
-        let span = self.flat.span(id);
-        let name = span.source_text(self.source_text);
+    ///
+    /// `Kind::Void` is omitted because it is a reserved keyword and is already rejected
+    /// before reaching a valid binding identifier.
+    #[cold]
+    pub(crate) fn check_reserved_type_name(
+        &mut self,
+        kind: Kind,
+        span: Span,
+        syntax_name: &'static str,
+    ) {
         if matches!(
-            name,
-            "any"
-                | "unknown"
-                | "never"
-                | "number"
-                | "bigint"
-                | "boolean"
-                | "string"
-                | "symbol"
-                | "void"
-                | "object"
-                | "undefined"
+            kind,
+            Kind::Any
+                | Kind::Unknown
+                | Kind::Never
+                | Kind::Number
+                | Kind::BigInt
+                | Kind::Boolean
+                | Kind::String
+                | Kind::Symbol
+                | Kind::Object
+                | Kind::Undefined
         ) {
-            self.error(diagnostics::reserved_type_name(span, name, syntax_name));
+            self.error(diagnostics::reserved_type_name(span, kind.to_str(), syntax_name));
         }
+    }
+
+    pub(crate) fn parse_ts_interface_statement(
+        &mut self,
+        stmt_ctx: StatementContext,
+    ) -> Node {
+        let start = self.cur_start();
+        if self.eat_if_next(|next| next.kind().is_binding_identifier() && !next.is_on_new_line()) {
+            let decl = self.context_remove(Context::Await, |p| {
+                p.parse_ts_interface_declaration(start, &Modifiers::empty())
+            });
+            if stmt_ctx.is_single_statement() {
+                self.error(diagnostics::declaration_single_statement(self.flat.span(decl)));
+            }
+            return decl;
+        }
+        self.parse_expression_or_labeled_statement()
     }
 
     pub(crate) fn parse_ts_interface_declaration(
@@ -249,8 +323,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         modifiers: &Modifiers,
     ) -> Node {
         let mark = self.flat.mark();
-        let id = self.parse_binding_identifier();
-        self.check_reserved_type_name(id, "Interface");
+        let _id = self.parse_ts_type_binding_identifier("Interface");
         let type_parameters = self.parse_ts_type_parameters_with_variance();
         if let Some(type_parameters) = type_parameters {
             self.check_no_const_type_parameters(type_parameters);
@@ -423,13 +496,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let kind = self.cur_kind();
 
         if matches!(kind, Kind::LParen | Kind::LAngle) {
-            return self.parse_signature_member(CallOrConstructorSignature::Call);
+            return self.parse_signature_member(start, CallOrConstructorSignature::Call);
         }
 
         if kind == Kind::New
-            && matches!(self.lexer.peek_token().kind(), Kind::LParen | Kind::LAngle)
+            && self.eat_if_next(|next| matches!(next.kind(), Kind::LParen | Kind::LAngle))
         {
-            return self.parse_signature_member(CallOrConstructorSignature::Constructor);
+            return self.parse_signature_member(start, CallOrConstructorSignature::Constructor);
         }
 
         let modifiers = self.parse_modifiers(
@@ -447,6 +520,22 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             return self.parse_index_signature_declaration(start, &modifiers);
         }
 
+        if self.parse_contextual_modifier(Kind::Get) {
+            return self.parse_getter_setter_signature_member(
+                start,
+                TSMethodSignatureKind::Get,
+                &modifiers,
+            );
+        }
+
+        if self.parse_contextual_modifier(Kind::Set) {
+            return self.parse_getter_setter_signature_member(
+                start,
+                TSMethodSignatureKind::Set,
+                &modifiers,
+            );
+        }
+
         self.verify_modifiers(
             &modifiers,
             ModifierKinds::new([ModifierKind::Readonly]),
@@ -454,44 +543,41 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             diagnostics::cannot_appear_on_a_type_member,
         );
 
-        if self.parse_contextual_modifier(Kind::Get) {
-            return self.parse_getter_setter_signature_member(start, TSMethodSignatureKind::Get);
-        }
-
-        if self.parse_contextual_modifier(Kind::Set) {
-            return self.parse_getter_setter_signature_member(start, TSMethodSignatureKind::Set);
-        }
-
         self.parse_property_or_method_signature(start, &modifiers)
     }
 
     pub(crate) fn is_index_signature(&mut self) -> bool {
-        self.at(Kind::LBrack) && self.lookahead(Self::is_unambiguously_index_signature)
+        if !self.at(Kind::LBrack) {
+            return false;
+        }
+        let checkpoint = self.lexer.checkpoint();
+        let is_index = self.is_unambiguously_index_signature();
+        self.lexer.rewind(checkpoint);
+        is_index
     }
 
     fn is_unambiguously_index_signature(&mut self) -> bool {
-        self.bump_any();
-        if self.at(Kind::Dot3) {
+        let mut kind = self.lexer.next_token().kind();
+        if kind == Kind::Dot3 {
             return true;
         }
-        if self.cur_kind().is_modifier_kind() {
-            self.bump_any();
-            if self.cur_kind().is_binding_identifier() {
+        if kind.is_modifier_kind() {
+            kind = self.lexer.next_token().kind();
+            if kind.is_binding_identifier() {
                 return true;
             }
-        } else if !self.cur_kind().is_binding_identifier() {
+        } else if !kind.is_binding_identifier() {
             return false;
         } else {
-            self.bump_any();
+            kind = self.lexer.next_token().kind();
         }
-        if matches!(self.cur_kind(), Kind::Colon | Kind::Comma) {
+        if matches!(kind, Kind::Colon | Kind::Comma) {
             return true;
         }
-        if self.cur_kind() != Kind::Question {
+        if kind != Kind::Question {
             return false;
         }
-        self.bump_any();
-        matches!(self.cur_kind(), Kind::Colon | Kind::Comma | Kind::RBrack)
+        matches!(self.lexer.next_token().kind(), Kind::Colon | Kind::Comma | Kind::RBrack)
     }
 
     /* ----------------------- Namespace & Module ----------------------- */
@@ -523,6 +609,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 self.flat.span(id),
             ));
         }
+        if self.eat(Kind::With) {
+            let _attributes = self.parse_ts_module_declaration_attributes();
+        }
         let has_body = if self.at(Kind::LCurly) {
             // External module body (`declare module "x" {}`); `import`/`export` are allowed here.
             let _ = self.parse_ts_module_block(/* in_ts_namespace_body */ false);
@@ -543,6 +632,69 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.flat
             .close(mark, Tag::TsExternalModuleDeclaration, self.end_span(start), data)
             .expect("flat buffer fits")
+    }
+
+    fn parse_ts_module_declaration_attributes(&mut self) -> Node {
+        let mark = self.flat.mark();
+        let start = self.cur_start();
+        let _ = self.parse_normal_list(Kind::LCurly, Kind::RCurly, |p| {
+            let _ = p.parse_ts_module_declaration_attribute();
+        });
+        let mut data = ZERO;
+        data.with_clause.keyword = crate::convert::with_clause_keyword(WithClauseKeyword::With);
+        self.flat
+            .close(mark, Tag::WithClause, self.end_span(start), data)
+            .expect("flat buffer fits")
+    }
+
+    fn parse_ts_module_declaration_attribute(&mut self) -> Node {
+        let mark = self.flat.mark();
+        let start = self.cur_start();
+        if self.parse_contextual_modifier(Kind::Readonly) {
+            self.error(diagnostics::import_attribute_cannot_be_readonly(self.end_span(start)));
+        }
+        match self.cur_kind() {
+            Kind::Str => {
+                let key_span = self.cur_token().span();
+                let is_resolution_mode = self.cur_js_string() == "resolution-mode";
+                let _key = self.parse_known_literal_string();
+                if is_resolution_mode {
+                    self.error(diagnostics::invalid_ts_import_attribute_key(key_span));
+                }
+            }
+            kind if kind.is_identifier_name() => {
+                let _key = self.parse_identifier_name();
+            }
+            _ => return self.ts_unexpected(),
+        };
+        self.expect(Kind::Colon);
+        match self.cur_kind() {
+            Kind::Str => {
+                let _value = self.parse_known_literal_string();
+            }
+            Kind::NoSubstitutionTemplate | Kind::TemplateHead => {
+                let cp = self.flat.checkpoint(0);
+                let template = self.parse_template_literal(false);
+                let span = self.flat.span(template);
+                self.flat.rewind(cp);
+                self.error(diagnostics::ts_import_attribute_value_must_be_string_literal(span));
+                // Recover with a placeholder since attribute values can only be string literals.
+                let _value = self
+                    .flat
+                    .push_text(Tag::StringLiteral, span, "", 1)
+                    .expect("flat buffer fits");
+            }
+            _ => {
+                return self.ts_fatal_error(
+                    diagnostics::ts_import_attribute_value_must_be_string_literal(
+                        self.cur_token().span(),
+                    ),
+                );
+            }
+        }
+        let span = self.end_span(start);
+        self.parse_type_member_semicolon();
+        self.flat.close(mark, Tag::ImportAttribute, span, ZERO).expect("flat buffer fits")
     }
 
     /// Validate a statement that appears directly in an *internal* namespace body
@@ -731,8 +883,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
         match kind {
             Kind::Var | Kind::Let | Kind::Const => {
-                let kind = self.get_variable_declaration_kind();
+                let decl_kind = self.get_variable_declaration_kind();
                 self.bump_any();
+                if kind == Kind::Const && self.is_ts && self.at(Kind::Enum) {
+                    return self.parse_ts_enum_declaration(start, modifiers, true);
+                }
                 self.verify_modifiers(
                     modifiers,
                     ModifierKinds::new([ModifierKind::Declare]),
@@ -741,7 +896,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 );
                 self.parse_variable_declaration(
                     start,
-                    kind,
+                    decl_kind,
                     VariableDeclarationParent::Statement,
                     modifiers.contains_declare(),
                 )
@@ -806,8 +961,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 self.parse_ts_module_declaration(start, modifiers)
             }
             Kind::Global if self.is_ts => self.parse_ts_global_declaration(start, modifiers),
-            Kind::Type if self.is_ts => self.parse_ts_type_alias_declaration(start, modifiers),
-            Kind::Enum if self.is_ts => self.parse_ts_enum_declaration(start, modifiers),
+            Kind::Type if self.is_ts => {
+                self.bump_any();
+                self.parse_ts_type_alias_declaration(start, modifiers)
+            }
+            Kind::Enum if self.is_ts => self.parse_ts_enum_declaration(start, modifiers, false),
             Kind::Interface if self.is_ts => {
                 self.bump_any();
                 self.parse_ts_interface_declaration(start, modifiers)
@@ -856,7 +1014,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let _type_annotation = self.parse_ts_type();
         self.expect(Kind::RAngle);
         let lhs_start = self.cur_start();
-        let _expression = self.parse_simple_unary_expression(lhs_start);
+        let _expression = self.parse_unary_expression_or_higher(lhs_start);
         let span = self.end_span(start);
 
         if matches!(self.source_type.extension(), Some(FileExtension::Mts | FileExtension::Cts)) {
@@ -920,31 +1078,38 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Parse `TSModuleReference` for `import x = foo` or `import x = foo.bar`.
     ///
-    /// Unlike `parse_ts_type_name`, this does not allow `this` as the identifier.
+    /// Reports reserved words such as `this` or `true` in any part of the name, and parses them
+    /// as identifiers to recover.
     fn parse_ts_module_reference(&mut self, start: u32) -> Node {
-        // Check for invalid `this` keyword
-        if self.at(Kind::This) {
-            let this_span = self.cur_token().span();
-            self.error(diagnostics::identifier_reserved_word(this_span, "this"));
-            self.bump_any();
-            // Recover by creating an identifier
-            let this = this_span.source_text(self.source_text);
-            debug_assert_eq!(this, "this");
-            return self
+        let mark = self.flat.mark();
+        self.check_ts_module_reference_name();
+        if !self.cur_kind().is_identifier_name() {
+            return self.ts_unexpected();
+        }
+        let (span, name) = self.parse_identifier_kind(Kind::Ident);
+        let mut result = self
+            .flat
+            .push_text(Tag::IdentifierReference, span, name.as_str(), 0)
+            .expect("flat buffer fits");
+        while self.eat(Kind::Dot) {
+            self.check_ts_module_reference_name();
+            let _right = self.parse_identifier_name();
+            result = self
                 .flat
-                .push_text(Tag::IdentifierReference, this_span, this, 0)
+                .close(mark, Tag::TsQualifiedName, self.end_span(start), ZERO)
                 .expect("flat buffer fits");
         }
+        result
+    }
 
-        let mark = self.flat.mark();
-        let ident = self.parse_identifier_name();
-        self.flat.patch_tag(ident, Tag::IdentifierReference);
-
-        // Parse qualified name: foo.bar.baz
-        if self.at(Kind::Dot) {
-            self.parse_ts_qualified_type_name(mark, start, ident)
-        } else {
-            ident
+    fn check_ts_module_reference_name(&mut self) {
+        let kind = self.cur_kind();
+        // TypeScript accepts `await` and `yield` here.
+        if kind.is_reserved_keyword() && !matches!(kind, Kind::Await | Kind::Yield) {
+            self.error(diagnostics::identifier_reserved_word(
+                self.cur_token().span(),
+                kind.to_str(),
+            ));
         }
     }
 
@@ -961,58 +1126,46 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             .expect("flat buffer fits")
     }
 
+    /// Check if the parser is at the start of a TypeScript declaration.
     pub(crate) fn at_start_of_ts_declaration(&mut self) -> bool {
-        // Fast path: the single-keyword declaration forms are decided by `cur_kind` plus at most one
-        // peeked token, so resolve them here instead of paying for the full `lookahead` (checkpoint +
-        // speculative sub-parse + rewind). Each arm mirrors the matching arm of
-        // `at_start_of_ts_declaration_worker` exactly.
-        match self.cur_kind() {
-            // `var x`  `let x`  `const x`  `function f`  `class C`  `enum E`
-            Kind::Var | Kind::Let | Kind::Const | Kind::Function | Kind::Class | Kind::Enum => true,
-            // `interface I`  `type T = …`  (keyword + binding ident on the same line)
-            Kind::Interface | Kind::Type => {
-                let next = self.lexer.peek_token();
-                next.kind().is_binding_identifier() && !next.is_on_new_line()
+        let mut kind = self.cur_kind();
+        match kind {
+            Kind::Var | Kind::Let | Kind::Const | Kind::Function | Kind::Class | Kind::Enum => {
+                return true;
             }
-            // `module M`  `module "m"`  `namespace N`  (keyword + binding ident or string)
-            Kind::Module | Kind::Namespace => {
-                let next = self.lexer.peek_token();
-                !next.is_on_new_line()
-                    && (next.kind().is_binding_identifier() || next.kind() == Kind::Str)
-            }
-            // `global { … }`  `global export …`  (`global` + `{` / `export` / ident)
-            Kind::Global => {
-                matches!(self.lexer.peek_token().kind(), Kind::Ident | Kind::LCurly | Kind::Export)
-            }
-            // `import x`  `import "m"`  `import *`  `import {`  (`import` + string / `*` / `{` / ident)
-            Kind::Import => {
-                let next = self.lexer.peek_token().kind();
-                matches!(next, Kind::Str | Kind::Star | Kind::LCurly) || next.is_identifier()
-            }
-            // Multi-token modifier chains (`declare const x`, `abstract class C`, `export type T`,
-            // `async function f`, `static …`) and `export = …` / `export default …` need real
-            // lookahead, as do non-declaration tokens.
-            _ => self.lookahead(Self::at_start_of_ts_declaration_worker),
+            Kind::Interface
+            | Kind::Type
+            | Kind::Module
+            | Kind::Namespace
+            | Kind::Abstract
+            | Kind::Accessor
+            | Kind::Async
+            | Kind::Declare
+            | Kind::Private
+            | Kind::Protected
+            | Kind::Public
+            | Kind::Readonly
+            | Kind::Global
+            | Kind::Import
+            | Kind::Export
+            | Kind::Static => {}
+            _ => return false,
         }
-    }
 
-    /// Check if the parser is at a start of a ts declaration
-    fn at_start_of_ts_declaration_worker(&mut self) -> bool {
-        loop {
-            match self.cur_kind() {
+        let checkpoint = self.lexer.checkpoint();
+        let result = loop {
+            match kind {
                 Kind::Var | Kind::Let | Kind::Const | Kind::Function | Kind::Class | Kind::Enum => {
-                    return true;
+                    break true;
                 }
                 Kind::Interface | Kind::Type => {
-                    self.bump_any();
-                    return self.cur_kind().is_binding_identifier()
-                        && !self.cur_token().is_on_new_line();
+                    let next = self.lexer.next_token();
+                    break next.kind().is_binding_identifier() && !next.is_on_new_line();
                 }
                 Kind::Module | Kind::Namespace => {
-                    self.bump_any();
-                    return !self.cur_token().is_on_new_line()
-                        && (self.cur_kind().is_binding_identifier()
-                            || self.cur_kind() == Kind::Str);
+                    let next = self.lexer.next_token();
+                    break !next.is_on_new_line()
+                        && (next.kind().is_binding_identifier() || next.kind() == Kind::Str);
                 }
                 Kind::Abstract
                 | Kind::Accessor
@@ -1022,42 +1175,46 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 | Kind::Protected
                 | Kind::Public
                 | Kind::Readonly => {
-                    self.bump_any();
-                    if self.cur_token().is_on_new_line() {
-                        return false;
+                    let next = self.lexer.next_token();
+                    if next.is_on_new_line() {
+                        break false;
                     }
+                    kind = next.kind();
                 }
                 Kind::Global => {
-                    self.bump_any();
-                    return matches!(self.cur_kind(), Kind::Ident | Kind::LCurly | Kind::Export);
+                    break matches!(
+                        self.lexer.next_token().kind(),
+                        Kind::Ident | Kind::LCurly | Kind::Export
+                    );
                 }
                 Kind::Import => {
-                    self.bump_any();
-                    let kind = self.cur_kind();
-                    return matches!(kind, Kind::Str | Kind::Star | Kind::LCurly)
-                        || kind.is_identifier();
+                    let next = self.lexer.next_token().kind();
+                    break matches!(next, Kind::Str | Kind::Star | Kind::LCurly)
+                        || next.is_identifier();
                 }
                 Kind::Export => {
-                    self.bump_any();
-                    self.bump(Kind::Type); // optional `type` after `export`
+                    let mut next = self.lexer.next_token().kind();
+                    if next == Kind::Type {
+                        next = self.lexer.next_token().kind();
+                    }
                     // This allows constructs like
                     // `export *`, `export default`, `export {}`, `export = {}` along with all
                     // export [declaration]
                     if matches!(
-                        self.cur_kind(),
+                        next,
                         Kind::Eq | Kind::Star | Kind::Default | Kind::LCurly | Kind::At | Kind::As
                     ) {
-                        return true;
+                        break true;
                     }
-                    // falls through to check next token
+                    kind = next;
                 }
                 Kind::Static => {
-                    self.bump_any();
+                    kind = self.lexer.next_token().kind();
                 }
-                _ => {
-                    return false;
-                }
+                _ => break false,
             }
-        }
+        };
+        self.lexer.rewind(checkpoint);
+        result
     }
 }

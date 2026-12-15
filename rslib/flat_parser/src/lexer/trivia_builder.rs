@@ -191,7 +191,7 @@ impl<'a> TriviaBuilder<'a> {
         self.previous_token = checkpoint.previous_token;
         self.annotation_comments = checkpoint.annotation_comments;
         if self.annotation_comments.ends != [None; 2] {
-            // Comment count cannot exceed `u32::MAX` because of `MAX_LEN` check in `Source::new`
+            // Comment count cannot exceed `u32::MAX` because of `MAX_LEN` check in `ValidSource::new`
             #[expect(clippy::cast_possible_truncation)]
             let (len, checkpoint_len) =
                 (self.comments.len() as u32, checkpoint.comments_len as u32);
@@ -536,7 +536,7 @@ impl<'a> TriviaBuilder<'a> {
             _ => return,
         };
 
-        // Comment count cannot exceed `u32::MAX` because of `MAX_LEN` check in `Source::new`,
+        // Comment count cannot exceed `u32::MAX` because of `MAX_LEN` check in `ValidSource::new`,
         // so `index + 1` cannot overflow, and is never zero
         #[expect(clippy::cast_possible_truncation)]
         let index = index as u32;
