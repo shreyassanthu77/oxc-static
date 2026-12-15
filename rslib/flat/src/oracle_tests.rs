@@ -126,15 +126,12 @@ impl OwnedBuffer {
         }
     }
 
-    fn regexp_pattern(&self, i: usize) -> &[u8] {
+    fn regexp_pattern<'a>(&self, i: usize, source: &'a [u8]) -> &'a [u8] {
         let regex = unsafe { self.data()[i].reg_exp_literal };
-        let len = u32::from_le_bytes([regex.len[0], regex.len[1], regex.len[2], 0]) as usize;
-        let offset = regex.offset as usize;
-        if len == 0xff_ffff {
-            self.prefixed(offset - 4)
-        } else {
-            &self.bytes()[offset..offset + len]
-        }
+        let flags_len = regex.flags.into_bits().count_ones() as usize;
+        let start = self.starts()[i] as usize;
+        let end = self.end(i) as usize;
+        &source[start + 1..end - 1 - flags_len]
     }
 
     fn template_raw_cooked(&self, i: usize) -> (&[u8], Option<&[u8]>) {
@@ -205,8 +202,8 @@ fn assert_buffers_equal(label: &str, source: &str, flat: &OwnedBuffer, oracle: &
                 "[{label}] regexp flags mismatch at node {i} for source:\n{source}"
             );
             assert_eq!(
-                flat.regexp_pattern(i),
-                oracle.regexp_pattern(i),
+                flat.regexp_pattern(i, src),
+                oracle.regexp_pattern(i, src),
                 "[{label}] regexp pattern mismatch at node {i} for source:\n{source}"
             );
         } else if f_tag == Tag::NumericLiteral {
@@ -280,6 +277,7 @@ fn check_program_with_options(
         })
         .parse();
     let flat_buf = OwnedBuffer(flat_ret.buffer);
+    unsafe { crate::free_regex_buffer(flat_ret.regex) };
 
     let oxc_alloc = Allocator::new();
     let oxc_ret = oxc_parser::Parser::new(&oxc_alloc, source, source_type)
@@ -372,8 +370,9 @@ fn check_expression_with_options(
         .parse_expression();
 
     match (flat_res, oxc_res) {
-        (Ok(buf), Ok(expr)) => {
+        (Ok((buf, regex)), Ok(expr)) => {
             let flat_buf = OwnedBuffer(buf);
+            unsafe { crate::free_regex_buffer(regex) };
             let oracle_buf = OwnedBuffer(unsafe { oxc_flat_from_expression(&expr) });
             assert_buffers_equal(label, source, &flat_buf, &oracle_buf);
         }

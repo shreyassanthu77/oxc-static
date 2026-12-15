@@ -578,31 +578,36 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         // Invalid or duplicate flags produce lexer errors, which were rejected above.
         #[cfg(feature = "regular_expression")]
-        if self.options.parse_regular_expression {
-            self.validate_regex_pattern(pattern_start, pattern_text, flags_start, flags_text);
-        }
+        let pattern_root = if self.options.parse_regular_expression {
+            self.parse_regex_pattern(pattern_start, pattern_text, flags_start, flags_text)
+        } else {
+            crate::types::OptRegexNode::NONE
+        };
         #[cfg(not(feature = "regular_expression"))]
-        let _ = (flags_start, flags_text);
+        let pattern_root = {
+            let _ = (pattern_text, flags_start, flags_text);
+            crate::types::OptRegexNode::NONE
+        };
 
         if flags.contains(RegExpFlags::U | RegExpFlags::V) {
             self.error(diagnostics::reg_exp_flag_u_and_v(span));
         }
 
         self.flat
-            .push_regex(span, pattern_text, flags)
+            .push_regex(span, pattern_root, flags)
             .expect("flat buffer capacity exceeded")
     }
 
     #[cfg(feature = "regular_expression")]
-    fn validate_regex_pattern(
+    fn parse_regex_pattern(
         &mut self,
         pattern_span_offset: u32,
         pattern: &'a str,
         flags_span_offset: u32,
         flags: &'a str,
-    ) {
+    ) -> crate::types::OptRegexNode {
         use oxc_regular_expression::{LiteralParser, Options};
-        if let Err(diagnostic) = LiteralParser::new(
+        match LiteralParser::new(
             self.allocator,
             pattern,
             Some(flags),
@@ -610,7 +615,17 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         )
         .parse()
         {
-            self.error(diagnostic.into());
+            Ok(parsed) => {
+                let root = self
+                    .flat
+                    .push_regex_pattern(&parsed)
+                    .expect("flat regex buffer capacity exceeded");
+                crate::types::OptRegexNode(root.0)
+            }
+            Err(diagnostic) => {
+                self.error(diagnostic.into());
+                crate::types::OptRegexNode::NONE
+            }
         }
     }
 

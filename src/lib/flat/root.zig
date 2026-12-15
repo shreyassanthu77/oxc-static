@@ -10,6 +10,7 @@ comptime {
 
 pub const types = @import("types.zig");
 pub const Walk = @import("walk.zig");
+pub const Regex = @import("regex.zig");
 
 tags: []const types.Tag,
 data: []const types.Data,
@@ -19,6 +20,7 @@ end_bases: []const u32,
 end_bits: []const u64,
 bytes: []const u8,
 comments: []const types.Comment,
+regex: Regex,
 diagnostics: []const types.Diagnostic,
 module_record: ?*const types.ModuleRecord,
 panicked: bool,
@@ -92,11 +94,10 @@ pub fn decoded(self: *const Ast, n: types.Node, source: []const u8) ?[]const u8 
             return source[child.start + 1 .. child.end - 1];
         },
         .reg_exp_literal => {
-            const regex = self.data[i].reg_exp_literal;
-            const len = std.mem.readInt(u24, &regex.len, .little);
-            const offset: usize = regex.offset;
-            if (len == 0xffffff) return self.prefixed(offset - 4);
-            return self.bytes[offset..][0..len];
+            const s = self.span(n);
+            const flags_len: u32 = @popCount(@as(u8, @bitCast(self.data[i].reg_exp_literal.flags)));
+            if (s.end > source.len or s.end -| s.start < 2 + flags_len) return null;
+            return source[s.start + 1 .. s.end - 1 - flags_len];
         },
         .template_element => {
             const element = self.data[i].template_element;
@@ -112,6 +113,14 @@ pub fn templateRaw(self: *const Ast, n: types.Node) ?[]const u8 {
     const i = n.index();
     if (self.tags[i] != .template_element) return null;
     return self.prefixed(self.data[i].template_element.offset);
+}
+
+/// Postorder root of the parsed regex AST in `self.regex` for a `.reg_exp_literal` node,
+/// or null if `parse_regular_expression` was false, the pattern was invalid, or `n` is not a regex.
+pub fn regexRoot(self: *const Ast, n: types.Node) ?types.RegexNode {
+    const i = n.index();
+    if (self.tags[i] != .reg_exp_literal) return null;
+    return self.data[i].reg_exp_literal.pattern.unwrap();
 }
 
 pub fn subtreeSize(self: *const Ast, n: types.Node) u32 {
@@ -153,6 +162,7 @@ fn init(allocator: std.mem.Allocator, raw: types.ParseResult) Ast {
         .end_bits = if (chunks == 0) &.{} else buffer.end_bits[0..chunks],
         .bytes = if (buffer.bytes_len == 0) &.{} else buffer.bytes[0..buffer.bytes_len],
         .comments = if (buffer.comments_len == 0) &.{} else buffer.comments[0..buffer.comments_len],
+        .regex = Regex.fromBuffer(raw.regex),
         .diagnostics = if (raw.diagnostics_len == 0) &.{} else raw.diagnostics_ptr.?[0..raw.diagnostics_len],
         .module_record = raw.module_record,
         .panicked = raw.panicked,

@@ -9,8 +9,11 @@ use oxc_span::Span;
 
 use crate::{
     convert,
-    types::{self, Buffer, Data, Tag, Text, TextLen},
+    regex_builder::{RegexBuilder, RegexCheckpoint},
+    types::{self, Buffer, Data, OptRegexNode, RegexBuffer, Tag, Text, TextLen},
 };
+#[cfg(feature = "regular_expression")]
+use crate::types::RegexNode;
 pub use crate::types::Node;
 
 /// Maximum byte length representable in `TextLen` (31-bit unsigned integer).
@@ -34,6 +37,7 @@ pub struct FlatCheckpoint {
     last_end_bits: u64,
     bytes_len: u32,
     comments_len: u32,
+    regex: RegexCheckpoint,
 }
 
 impl FlatCheckpoint {
@@ -77,6 +81,7 @@ pub struct FlatBuilder<'a> {
     end_bases: Vec<u32>,
     end_bits: Vec<u64>,
     bytes: Vec<u8>,
+    regex: RegexBuilder,
     source: &'a [u8],
 }
 
@@ -91,6 +96,7 @@ impl<'a> FlatBuilder<'a> {
             end_bases: Vec::new(),
             end_bits: Vec::new(),
             bytes: Vec::new(),
+            regex: RegexBuilder::new(),
             source,
         }
     }
@@ -253,20 +259,22 @@ impl<'a> FlatBuilder<'a> {
     pub fn push_regex(
         &mut self,
         span: Span,
-        pattern: &str,
+        pattern: OptRegexNode,
         flags: RegExpFlags,
     ) -> Result<Node, BuildError> {
-        let pattern = pattern.as_bytes();
-        let len = u32::try_from(pattern.len()).map_err(|_| BuildError::BytesOverflow)?;
-        if len >= 0xff_ffff {
-            self.intern_bytes(&len.to_ne_bytes())?;
-        }
-        let offset = self.intern_bytes(pattern)?;
         let mut data = ZERO;
-        data.reg_exp_literal.offset = offset;
-        data.reg_exp_literal.len = len.min(0xff_ffff).to_le_bytes()[..3].try_into().unwrap();
+        data.reg_exp_literal.pattern = pattern;
         data.reg_exp_literal.flags = convert::regexp_flags(flags);
         self.leaf(Tag::RegExpLiteral, span, data)
+    }
+
+    /// Emit a parsed regular expression AST into the side [`RegexBuffer`].
+    #[cfg(feature = "regular_expression")]
+    pub fn push_regex_pattern(
+        &mut self,
+        pattern: &oxc_regular_expression::ast::Pattern<'_>,
+    ) -> Result<RegexNode, BuildError> {
+        self.regex.push_pattern(pattern)
     }
 
     /// Emit a zero-width `Tag::MissingElement` destructuring hole anchored at `offset`.
@@ -426,6 +434,7 @@ impl<'a> FlatBuilder<'a> {
             last_end_bits: self.end_bits.last().copied().unwrap_or(0),
             bytes_len: self.bytes.len() as u32,
             comments_len,
+            regex: self.regex.checkpoint(),
         }
     }
 
@@ -444,10 +453,11 @@ impl<'a> FlatBuilder<'a> {
             *last = cp.last_end_bits;
         }
         self.bytes.truncate(cp.bytes_len as usize);
+        self.regex.rewind(cp.regex);
     }
 
-    /// Freeze all parallel arrays and comments into an owned FFI [`Buffer`].
-    pub fn finish(self, comments: &[Comment]) -> Buffer {
+    /// Freeze all parallel arrays and comments into owned FFI buffers.
+    pub fn finish(self, comments: &[Comment]) -> (Buffer, RegexBuffer) {
         let root = if self.tags.is_empty() {
             Node(0)
         } else {
@@ -459,7 +469,7 @@ impl<'a> FlatBuilder<'a> {
         let (ends, ends_len) = freeze(self.ends);
         let (bytes, bytes_len) = freeze(self.bytes);
         let (comments, comments_len) = freeze(comments);
-        Buffer {
+        let buffer = Buffer {
             tags,
             len,
             data: freeze(self.data).0,
@@ -472,7 +482,8 @@ impl<'a> FlatBuilder<'a> {
             bytes_len,
             comments,
             comments_len,
-        }
+        };
+        (buffer, self.regex.finish())
     }
 
     fn push(

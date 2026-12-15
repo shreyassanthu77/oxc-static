@@ -317,14 +317,7 @@ impl Builder<'_> {
             StringLiteral(n) => data.string_literal = self.text(tag, n.span, n.value.as_bytes()),
             BigIntLiteral(n) => data.big_int_literal = self.store_text(n.value.as_str().as_bytes()),
             RegExpLiteral(n) => {
-                let pattern = n.regex.pattern.text.as_str().as_bytes();
-                let len = u32::try_from(pattern.len()).unwrap();
-                if len >= 0xff_ffff {
-                    self.bytes.extend_from_slice(&len.to_ne_bytes());
-                }
-                data.reg_exp_literal.offset = self.append_bytes(pattern);
-                data.reg_exp_literal.len =
-                    len.min(0xff_ffff).to_le_bytes()[..3].try_into().unwrap();
+                data.reg_exp_literal.pattern = types::OptRegexNode::NONE;
                 data.reg_exp_literal.flags = convert::regexp_flags(n.regex.flags);
             }
             JSXIdentifier(n) => {

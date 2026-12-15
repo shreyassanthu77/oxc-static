@@ -50,6 +50,43 @@ pub const OptNode = enum(u32) {
     const ffizz = .{ .c_macro = "OXC_FLAT_TAG", .c_case = .upper, .rust_case = .upper };
 };
 
+/// Postorder index of a node in a flat regex buffer.
+pub const RegexNode = enum(u32) {
+    _,
+
+    pub inline fn index(self: RegexNode) usize {
+        return @backingInt(self);
+    }
+
+    pub inline fn from(i: usize) RegexNode {
+        return @fromBackingInt(@as(u32, @intCast(i)));
+    }
+
+    pub inline fn opt(self: RegexNode) OptRegexNode {
+        return OptRegexNode.from(self);
+    }
+};
+
+/// Optional postorder regex node index, using `0xffff_ffff` as the absent sentinel.
+pub const OptRegexNode = enum(u32) {
+    none = 0xffff_ffff,
+    _,
+
+    pub inline fn from(n: ?RegexNode) OptRegexNode {
+        return if (n) |v| @fromBackingInt(@backingInt(v)) else .none;
+    }
+
+    pub inline fn unwrap(self: OptRegexNode) ?RegexNode {
+        return if (self == .none) null else @fromBackingInt(@backingInt(self));
+    }
+
+    pub inline fn isNone(self: OptRegexNode) bool {
+        return self == .none;
+    }
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_REGEX_NODE", .c_case = .upper, .rust_case = .upper };
+};
+
 /// Parallel arrays owned by the parse result.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
@@ -77,10 +114,24 @@ pub const Buffer = extern struct {
     comments_len: usize,
 };
 
+/// Parallel postorder arrays for parsed regular expression ASTs.
+/// Multiple regexes in one JS/TS file share one RegexBuffer; each RegExpLiteral
+/// stores the postorder root of its own Pattern subtree.
+pub const RegexBuffer = extern struct {
+    tags: [*]const RegexTag,
+    data: [*]const RegexData,
+    /// Byte spans into the original source (or pattern buffer for standalone parseRegex).
+    spans: [*]const Span,
+    len: usize,
+    /// Pool for group names, unicode property names/values, and quantifier bounds.
+    bytes: [*]const u8,
+    bytes_len: usize,
+};
+
 /// Options for parsing a program or expression.
 pub const Options = extern struct {
     source_type: SourceType = .mjs,
-    /// Validate regex patterns; only the pattern text and flags are retained.
+    /// Parse and validate regex patterns into `ParseResult.regex`.
     parse_regular_expression: bool = false,
     allow_return_outside_function: bool = false,
     preserve_parens: bool = true,
@@ -93,12 +144,21 @@ pub const Options = extern struct {
 /// Release once with `oxc_flat_free`, including on error.
 pub const ParseResult = extern struct {
     buffer: Buffer,
+    regex: RegexBuffer,
     allocator: ?*anyopaque,
     diagnostics_ptr: ?[*]const Diagnostic,
     diagnostics_len: usize,
     module_record: ?*const ModuleRecord,
     panicked: bool,
     is_flow_language: bool,
+};
+
+/// Release once with `oxc_flat_regex_free`, including on error.
+pub const RegexParseResult = extern struct {
+    buffer: RegexBuffer,
+    allocator: ?*anyopaque,
+    diagnostics_ptr: ?[*]const Diagnostic,
+    diagnostics_len: usize,
 };
 
 pub const Diagnostic = extern struct {
@@ -793,11 +853,11 @@ pub const RegExpFlags = packed struct(u8) {
     v: bool = false,
 };
 
-/// Pattern bytes begin at offset. Length is little-endian u24. For lengths
-/// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
+/// Pattern text is sliced from source using span and flags.
+/// When `parse_regular_expression` is enabled and valid, `pattern` is the
+/// postorder root of the regex AST in `ParseResult.regex`.
 pub const RegExpLiteral = extern struct {
-    offset: u32,
-    len: [3]u8,
+    pattern: OptRegexNode,
     flags: RegExpFlags,
 };
 
@@ -1457,6 +1517,204 @@ pub const JsDocType = extern struct {
     postfix: bool,
 };
 
+/// Always-leaf regex tags precede `pattern`. An interior tag can have zero children.
+pub const RegexTag = enum(u8) {
+    dot,
+    boundary_assertion,
+    character,
+    character_class_escape,
+    unicode_property_escape,
+    indexed_reference,
+    named_reference,
+    modifiers,
+    /// First interior regex tag.
+    pattern,
+    disjunction,
+    alternative,
+    quantifier,
+    look_around_assertion,
+    character_class,
+    character_class_range,
+    class_string_disjunction,
+    class_string,
+    capturing_group,
+    ignore_group,
+
+    pub inline fn isLeaf(self: RegexTag) bool {
+        return @backingInt(self) < @backingInt(RegexTag.pattern);
+    }
+
+    const ffizz = .{
+        .c_macro = "OXC_FLAT_REGEX_TAG",
+        .c_case = .upper,
+        .rust_case = .pascal,
+        .rust_try_from = true,
+    };
+};
+
+/// Eight bytes per regex node. The tag selects the identically named member.
+/// Leaves have implicit subtree size 1. For all interior tags the first four
+/// bytes are `subtree_size`, including the node itself. Unused bytes are zero.
+pub const RegexData = extern union {
+    /// Common prefix of every interior regex variant. Never read for a leaf.
+    subtree_size: u32,
+    dot: u8,
+    boundary_assertion: RegexBoundaryAssertion,
+    character: RegexCharacter,
+    character_class_escape: RegexCharacterClassEscape,
+    unicode_property_escape: RegexUnicodePropertyEscape,
+    indexed_reference: RegexIndexedReference,
+    named_reference: RegexText,
+    modifiers: RegexModifiers,
+    pattern: Interior,
+    disjunction: Interior,
+    alternative: Interior,
+    quantifier: RegexQuantifier,
+    look_around_assertion: RegexLookAroundAssertion,
+    character_class: RegexCharacterClass,
+    character_class_range: Interior,
+    class_string_disjunction: RegexClassString,
+    class_string: RegexClassString,
+    capturing_group: RegexCapturingGroup,
+    ignore_group: RegexIgnoreGroup,
+};
+
+pub const BoundaryAssertionKind = enum(u8) {
+    start = 0,
+    end = 1,
+    boundary = 2,
+    negative_boundary = 3,
+    start_buffer = 4,
+    end_buffer = 5,
+    end_buffer_optional_newline = 6,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_BOUNDARY_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const LookAroundAssertionKind = enum(u8) {
+    lookahead = 0,
+    negative_lookahead = 1,
+    lookbehind = 2,
+    negative_lookbehind = 3,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_LOOKAROUND_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const CharacterKind = enum(u8) {
+    control_letter = 0,
+    hexadecimal_escape = 1,
+    identifier = 2,
+    null = 3,
+    octal1 = 4,
+    octal2 = 5,
+    octal3 = 6,
+    single_escape = 7,
+    symbol = 8,
+    unicode_escape = 9,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_CHAR_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const CharacterClassEscapeKind = enum(u8) {
+    d = 0,
+    negative_d = 1,
+    s = 2,
+    negative_s = 3,
+    w = 4,
+    negative_w = 5,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const CharacterClassContentsKind = enum(u8) {
+    @"union" = 0,
+    intersection = 1,
+    subtraction = 2,
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND", .c_case = .upper, .rust_case = .pascal };
+};
+
+pub const RegexModifier = packed struct(u8) {
+    i: bool = false,
+    m: bool = false,
+    s: bool = false,
+    _: u5 = 0,
+};
+
+pub const RegexBoundaryAssertion = extern struct {
+    kind: BoundaryAssertionKind,
+};
+
+pub const RegexCharacter = extern struct {
+    value: u32,
+    kind: CharacterKind,
+};
+
+pub const RegexCharacterClassEscape = extern struct {
+    kind: CharacterClassEscapeKind,
+};
+
+/// At `bytes[offset]`: length-prefixed `name` (native u32 + bytes), followed by
+/// length-prefixed `value` when `has_value` is true.
+pub const RegexUnicodePropertyEscape = extern struct {
+    offset: u32,
+    negative: bool,
+    strings: bool,
+    has_value: bool,
+};
+
+pub const RegexIndexedReference = extern struct {
+    index: u32,
+};
+
+/// Slice `bytes[offset..offset + len]` in `RegexBuffer.bytes`.
+pub const RegexText = extern struct {
+    offset: u32,
+    len: u32,
+};
+
+pub const RegexModifiers = extern struct {
+    enabling: RegexModifier,
+    disabling: RegexModifier,
+};
+
+/// At `bytes[offset]`: 1-byte flags (bit 0 = greedy, bit 1 = has_max),
+/// followed by native-endian `min: u64`, and native-endian `max: u64` if has_max.
+pub const RegexQuantifier = extern struct {
+    subtree_size: u32,
+    offset: u32,
+};
+
+pub const RegexLookAroundAssertion = extern struct {
+    subtree_size: u32,
+    kind: LookAroundAssertionKind,
+};
+
+pub const RegexCharacterClass = extern struct {
+    subtree_size: u32,
+    kind: CharacterClassContentsKind,
+    negative: bool,
+    strings: bool,
+};
+
+pub const RegexClassString = extern struct {
+    subtree_size: u32,
+    strings: bool,
+};
+
+/// `name_offset == 0xffff_ffff` when unnamed; otherwise length-prefixed UTF-8
+/// at `RegexBuffer.bytes[name_offset]`.
+pub const RegexCapturingGroup = extern struct {
+    subtree_size: u32,
+    name_offset: u32,
+};
+
+/// When `has_modifiers` is true, first child is `.modifiers` and second is `.disjunction`.
+pub const RegexIgnoreGroup = extern struct {
+    subtree_size: u32,
+    has_modifiers: bool,
+};
+
 comptime {
     @setEvalBranchQuota(20_000);
     const tags = std.meta.fieldNames(Tag);
@@ -1473,6 +1731,21 @@ comptime {
         if (kind.isLeaf()) continue;
         if (@offsetOf(T, "subtree_size") != 0 or @FieldType(T, "subtree_size") != u32) {
             @compileError("invalid subtree size for " ++ tag);
+        }
+    }
+
+    const rtags = std.meta.fieldNames(RegexTag);
+    const rmembers = std.meta.fieldNames(RegexData)[1..];
+    if (rtags.len != 19 or rmembers.len != rtags.len) @compileError("expected one RegexData member per RegexTag");
+    if (@sizeOf(RegexData) != 8 or @sizeOf(RegexNode) != 4 or @sizeOf(OptRegexNode) != 4)
+        @compileError("unexpected flat regex ABI");
+    for (rtags, rmembers) |tag, member| {
+        if (!std.mem.eql(u8, tag, member)) @compileError("expected RegexData member " ++ tag);
+        const kind = @field(RegexTag, tag);
+        const T = @FieldType(RegexData, tag);
+        if (kind.isLeaf()) continue;
+        if (@offsetOf(T, "subtree_size") != 0 or @FieldType(T, "subtree_size") != u32) {
+            @compileError("invalid regex subtree size for " ++ tag);
         }
     }
 }
@@ -1520,6 +1793,13 @@ const ffizz = .{
     \\#define OXC_FLAT_ENUM_TS_TYPE_OP(name) OXC_FLAT_TAG(TS_TYPE_OP_##name)
     \\#define OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(name) OXC_FLAT_TAG(TS_METHOD_SIG_KIND_##name)
     \\#define OXC_FLAT_ENUM_TS_NAMESPACE_KIND(name) OXC_FLAT_TAG(TS_NAMESPACE_KIND_##name)
+    \\#define OXC_FLAT_REGEX_NODE(name) OXC_FLAT_TAG(REGEX_NODE_##name)
+    \\#define OXC_FLAT_REGEX_TAG(name) OXC_FLAT_TAG(REGEX_##name)
+    \\#define OXC_FLAT_ENUM_BOUNDARY_KIND(name) OXC_FLAT_TAG(BOUNDARY_KIND_##name)
+    \\#define OXC_FLAT_ENUM_LOOKAROUND_KIND(name) OXC_FLAT_TAG(LOOKAROUND_KIND_##name)
+    \\#define OXC_FLAT_ENUM_CHAR_KIND(name) OXC_FLAT_TAG(CHAR_KIND_##name)
+    \\#define OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(name) OXC_FLAT_TAG(CHAR_CLASS_ESCAPE_KIND_##name)
+    \\#define OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND(name) OXC_FLAT_TAG(CHAR_CLASS_CONTENTS_KIND_##name)
     ,
     .c_epilogue =
     \\#undef OXC_FLAT_ENUM_SEVERITY
@@ -1552,6 +1832,13 @@ const ffizz = .{
     \\#undef OXC_FLAT_ENUM_TS_TYPE_OP
     \\#undef OXC_FLAT_ENUM_TS_METHOD_SIG_KIND
     \\#undef OXC_FLAT_ENUM_TS_NAMESPACE_KIND
+    \\#undef OXC_FLAT_REGEX_NODE
+    \\#undef OXC_FLAT_REGEX_TAG
+    \\#undef OXC_FLAT_ENUM_BOUNDARY_KIND
+    \\#undef OXC_FLAT_ENUM_LOOKAROUND_KIND
+    \\#undef OXC_FLAT_ENUM_CHAR_KIND
+    \\#undef OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND
+    \\#undef OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND
     \\
     \\#ifdef __cplusplus
     \\extern "C" {
@@ -1565,6 +1852,8 @@ const ffizz = .{
     \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
     \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
     \\void oxc_flat_free(OXC_FLAT_TYPE(ParseResult) result);
+    \\OXC_FLAT_TYPE(RegexParseResult) oxc_flat_parse_regex(const uint8_t *pattern_ptr, size_t pattern_len, const uint8_t *flags_ptr, size_t flags_len);
+    \\void oxc_flat_regex_free(OXC_FLAT_TYPE(RegexParseResult) result);
     \\
     \\#ifdef __cplusplus
     \\}

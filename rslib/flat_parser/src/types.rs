@@ -45,6 +45,38 @@ impl OptNode {
     pub const NONE: Self = Self(4294967295);
 }
 
+/// Postorder index of a node in a flat regex buffer.
+#[repr(transparent)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RegexNode(pub u32);
+
+impl RegexNode {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// Optional postorder regex node index, using `0xffff_ffff` as the absent sentinel.
+#[repr(transparent)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OptRegexNode(pub u32);
+
+impl OptRegexNode {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    pub const NONE: Self = Self(4294967295);
+}
+
 /// Parallel arrays owned by the parse result.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
@@ -74,12 +106,28 @@ pub struct Buffer {
     pub comments_len: usize,
 }
 
+/// Parallel postorder arrays for parsed regular expression ASTs.
+/// Multiple regexes in one JS/TS file share one RegexBuffer; each RegExpLiteral
+/// stores the postorder root of its own Pattern subtree.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexBuffer {
+    pub tags: NonNull<RegexTag>,
+    pub data: NonNull<RegexData>,
+    /// Byte spans into the original source (or pattern buffer for standalone parseRegex).
+    pub spans: NonNull<Span>,
+    pub len: usize,
+    /// Pool for group names, unicode property names/values, and quantifier bounds.
+    pub bytes: NonNull<u8>,
+    pub bytes_len: usize,
+}
+
 /// Options for parsing a program or expression.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct Options {
     pub source_type: SourceType,
-    /// Validate regex patterns; only the pattern text and flags are retained.
+    /// Parse and validate regex patterns into `ParseResult.regex`.
     pub parse_regular_expression: bool,
     pub allow_return_outside_function: bool,
     pub preserve_parens: bool,
@@ -94,12 +142,23 @@ pub struct Options {
 #[derive(Copy, Clone)]
 pub struct ParseResult {
     pub buffer: Buffer,
+    pub regex: RegexBuffer,
     pub allocator: Option<NonNull<c_void>>,
     pub diagnostics_ptr: Option<NonNull<Diagnostic>>,
     pub diagnostics_len: usize,
     pub module_record: Option<NonNull<ModuleRecord>>,
     pub panicked: bool,
     pub is_flow_language: bool,
+}
+
+/// Release once with `oxc_flat_regex_free`, including on error.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexParseResult {
+    pub buffer: RegexBuffer,
+    pub allocator: Option<NonNull<c_void>>,
+    pub diagnostics_ptr: Option<NonNull<Diagnostic>>,
+    pub diagnostics_len: usize,
 }
 
 #[repr(C)]
@@ -1225,13 +1284,13 @@ impl RegExpFlags {
     }
 }
 
-/// Pattern bytes begin at offset. Length is little-endian u24. For lengths
-/// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
+/// Pattern text is sliced from source using span and flags.
+/// When `parse_regular_expression` is enabled and valid, `pattern` is the
+/// postorder root of the regex AST in `ParseResult.regex`.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct RegExpLiteral {
-    pub offset: u32,
-    pub len: [u8; 3],
+    pub pattern: OptRegexNode,
     pub flags: RegExpFlags,
 }
 
@@ -2496,5 +2555,319 @@ pub struct TsMappedType {
 pub struct JsDocType {
     pub subtree_size: u32,
     pub postfix: bool,
+}
+
+/// Always-leaf regex tags precede `pattern`. An interior tag can have zero children.
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum RegexTag {
+    Dot = 0,
+    BoundaryAssertion = 1,
+    Character = 2,
+    CharacterClassEscape = 3,
+    UnicodePropertyEscape = 4,
+    IndexedReference = 5,
+    NamedReference = 6,
+    Modifiers = 7,
+    /// First interior regex tag.
+    Pattern = 8,
+    Disjunction = 9,
+    Alternative = 10,
+    Quantifier = 11,
+    LookAroundAssertion = 12,
+    CharacterClass = 13,
+    CharacterClassRange = 14,
+    ClassStringDisjunction = 15,
+    ClassString = 16,
+    CapturingGroup = 17,
+    IgnoreGroup = 18,
+}
+
+impl core::convert::TryFrom<u8> for RegexTag {
+    type Error = u8;
+
+    #[inline]
+    fn try_from(value: u8) -> core::result::Result<Self, u8> {
+        match value {
+            0 => Ok(Self::Dot),
+            1 => Ok(Self::BoundaryAssertion),
+            2 => Ok(Self::Character),
+            3 => Ok(Self::CharacterClassEscape),
+            4 => Ok(Self::UnicodePropertyEscape),
+            5 => Ok(Self::IndexedReference),
+            6 => Ok(Self::NamedReference),
+            7 => Ok(Self::Modifiers),
+            8 => Ok(Self::Pattern),
+            9 => Ok(Self::Disjunction),
+            10 => Ok(Self::Alternative),
+            11 => Ok(Self::Quantifier),
+            12 => Ok(Self::LookAroundAssertion),
+            13 => Ok(Self::CharacterClass),
+            14 => Ok(Self::CharacterClassRange),
+            15 => Ok(Self::ClassStringDisjunction),
+            16 => Ok(Self::ClassString),
+            17 => Ok(Self::CapturingGroup),
+            18 => Ok(Self::IgnoreGroup),
+            _ => Err(value),
+        }
+    }
+}
+
+/// Eight bytes per regex node. The tag selects the identically named member.
+/// Leaves have implicit subtree size 1. For all interior tags the first four
+/// bytes are `subtree_size`, including the node itself. Unused bytes are zero.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union RegexData {
+    /// Common prefix of every interior regex variant. Never read for a leaf.
+    pub subtree_size: u32,
+    pub dot: u8,
+    pub boundary_assertion: RegexBoundaryAssertion,
+    pub character: RegexCharacter,
+    pub character_class_escape: RegexCharacterClassEscape,
+    pub unicode_property_escape: RegexUnicodePropertyEscape,
+    pub indexed_reference: RegexIndexedReference,
+    pub named_reference: RegexText,
+    pub modifiers: RegexModifiers,
+    pub pattern: Interior,
+    pub disjunction: Interior,
+    pub alternative: Interior,
+    pub quantifier: RegexQuantifier,
+    pub look_around_assertion: RegexLookAroundAssertion,
+    pub character_class: RegexCharacterClass,
+    pub character_class_range: Interior,
+    pub class_string_disjunction: RegexClassString,
+    pub class_string: RegexClassString,
+    pub capturing_group: RegexCapturingGroup,
+    pub ignore_group: RegexIgnoreGroup,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum BoundaryAssertionKind {
+    Start = 0,
+    End = 1,
+    Boundary = 2,
+    NegativeBoundary = 3,
+    StartBuffer = 4,
+    EndBuffer = 5,
+    EndBufferOptionalNewline = 6,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum LookAroundAssertionKind {
+    Lookahead = 0,
+    NegativeLookahead = 1,
+    Lookbehind = 2,
+    NegativeLookbehind = 3,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CharacterKind {
+    ControlLetter = 0,
+    HexadecimalEscape = 1,
+    Identifier = 2,
+    Null = 3,
+    Octal1 = 4,
+    Octal2 = 5,
+    Octal3 = 6,
+    SingleEscape = 7,
+    Symbol = 8,
+    UnicodeEscape = 9,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CharacterClassEscapeKind {
+    D = 0,
+    NegativeD = 1,
+    S = 2,
+    NegativeS = 3,
+    W = 4,
+    NegativeW = 5,
+}
+
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CharacterClassContentsKind {
+    Union = 0,
+    Intersection = 1,
+    Subtraction = 2,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct RegexModifier {
+    pub bits: u8,
+}
+
+impl RegexModifier {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn i(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_i(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_i(mut self, value: bool) -> Self {
+        self.set_i(value);
+        self
+    }
+
+    #[inline]
+    pub const fn m(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_m(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_m(mut self, value: bool) -> Self {
+        self.set_m(value);
+        self
+    }
+
+    #[inline]
+    pub const fn s(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_s(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_s(mut self, value: bool) -> Self {
+        self.set_s(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexBoundaryAssertion {
+    pub kind: BoundaryAssertionKind,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexCharacter {
+    pub value: u32,
+    pub kind: CharacterKind,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexCharacterClassEscape {
+    pub kind: CharacterClassEscapeKind,
+}
+
+/// At `bytes[offset]`: length-prefixed `name` (native u32 + bytes), followed by
+/// length-prefixed `value` when `has_value` is true.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexUnicodePropertyEscape {
+    pub offset: u32,
+    pub negative: bool,
+    pub strings: bool,
+    pub has_value: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexIndexedReference {
+    pub index: u32,
+}
+
+/// Slice `bytes[offset..offset + len]` in `RegexBuffer.bytes`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexText {
+    pub offset: u32,
+    pub len: u32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexModifiers {
+    pub enabling: RegexModifier,
+    pub disabling: RegexModifier,
+}
+
+/// At `bytes[offset]`: 1-byte flags (bit 0 = greedy, bit 1 = has_max),
+/// followed by native-endian `min: u64`, and native-endian `max: u64` if has_max.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexQuantifier {
+    pub subtree_size: u32,
+    pub offset: u32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexLookAroundAssertion {
+    pub subtree_size: u32,
+    pub kind: LookAroundAssertionKind,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexCharacterClass {
+    pub subtree_size: u32,
+    pub kind: CharacterClassContentsKind,
+    pub negative: bool,
+    pub strings: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexClassString {
+    pub subtree_size: u32,
+    pub strings: bool,
+}
+
+/// `name_offset == 0xffff_ffff` when unnamed; otherwise length-prefixed UTF-8
+/// at `RegexBuffer.bytes[name_offset]`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexCapturingGroup {
+    pub subtree_size: u32,
+    pub name_offset: u32,
+}
+
+/// When `has_modifiers` is true, first child is `.modifiers` and second is `.disjunction`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct RegexIgnoreGroup {
+    pub subtree_size: u32,
+    pub has_modifiers: bool,
 }
 

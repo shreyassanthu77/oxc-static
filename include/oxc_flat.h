@@ -45,6 +45,13 @@
 #define OXC_FLAT_ENUM_TS_TYPE_OP(name) OXC_FLAT_TAG(TS_TYPE_OP_##name)
 #define OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(name) OXC_FLAT_TAG(TS_METHOD_SIG_KIND_##name)
 #define OXC_FLAT_ENUM_TS_NAMESPACE_KIND(name) OXC_FLAT_TAG(TS_NAMESPACE_KIND_##name)
+#define OXC_FLAT_REGEX_NODE(name) OXC_FLAT_TAG(REGEX_NODE_##name)
+#define OXC_FLAT_REGEX_TAG(name) OXC_FLAT_TAG(REGEX_##name)
+#define OXC_FLAT_ENUM_BOUNDARY_KIND(name) OXC_FLAT_TAG(BOUNDARY_KIND_##name)
+#define OXC_FLAT_ENUM_LOOKAROUND_KIND(name) OXC_FLAT_TAG(LOOKAROUND_KIND_##name)
+#define OXC_FLAT_ENUM_CHAR_KIND(name) OXC_FLAT_TAG(CHAR_KIND_##name)
+#define OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(name) OXC_FLAT_TAG(CHAR_CLASS_ESCAPE_KIND_##name)
+#define OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND(name) OXC_FLAT_TAG(CHAR_CLASS_CONTENTS_KIND_##name)
 
 #if (defined(__cplusplus) && __cplusplus >= 201103L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
 #define _FFIZZ_ENUM_FWD(name, backing) enum name : backing; typedef enum name name
@@ -66,9 +73,14 @@ typedef struct OXC_FLAT_TYPE(Span) OXC_FLAT_TYPE(Span);
 /// Postorder index of a node in a flat syntax tree buffer.
 typedef uint32_t OXC_FLAT_TYPE(Node);
 _FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(OptNode), uint32_t);
+/// Postorder index of a node in a flat regex buffer.
+typedef uint32_t OXC_FLAT_TYPE(RegexNode);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(OptRegexNode), uint32_t);
 typedef struct OXC_FLAT_TYPE(Buffer) OXC_FLAT_TYPE(Buffer);
+typedef struct OXC_FLAT_TYPE(RegexBuffer) OXC_FLAT_TYPE(RegexBuffer);
 typedef struct OXC_FLAT_TYPE(Options) OXC_FLAT_TYPE(Options);
 typedef struct OXC_FLAT_TYPE(ParseResult) OXC_FLAT_TYPE(ParseResult);
+typedef struct OXC_FLAT_TYPE(RegexParseResult) OXC_FLAT_TYPE(RegexParseResult);
 typedef struct OXC_FLAT_TYPE(Diagnostic) OXC_FLAT_TYPE(Diagnostic);
 _FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(Severity), uint8_t);
 typedef struct OXC_FLAT_TYPE(LabeledSpan) OXC_FLAT_TYPE(LabeledSpan);
@@ -189,6 +201,27 @@ typedef struct OXC_FLAT_TYPE(TsFunctionType) OXC_FLAT_TYPE(TsFunctionType);
 typedef struct OXC_FLAT_TYPE(TsConstructorType) OXC_FLAT_TYPE(TsConstructorType);
 typedef struct OXC_FLAT_TYPE(TsMappedType) OXC_FLAT_TYPE(TsMappedType);
 typedef struct OXC_FLAT_TYPE(JsDocType) OXC_FLAT_TYPE(JsDocType);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(RegexTag), uint8_t);
+typedef union OXC_FLAT_TYPE(RegexData) OXC_FLAT_TYPE(RegexData);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(BoundaryAssertionKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(LookAroundAssertionKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(CharacterKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(CharacterClassEscapeKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(CharacterClassContentsKind), uint8_t);
+typedef struct OXC_FLAT_TYPE(RegexModifier) OXC_FLAT_TYPE(RegexModifier);
+typedef struct OXC_FLAT_TYPE(RegexBoundaryAssertion) OXC_FLAT_TYPE(RegexBoundaryAssertion);
+typedef struct OXC_FLAT_TYPE(RegexCharacter) OXC_FLAT_TYPE(RegexCharacter);
+typedef struct OXC_FLAT_TYPE(RegexCharacterClassEscape) OXC_FLAT_TYPE(RegexCharacterClassEscape);
+typedef struct OXC_FLAT_TYPE(RegexUnicodePropertyEscape) OXC_FLAT_TYPE(RegexUnicodePropertyEscape);
+typedef struct OXC_FLAT_TYPE(RegexIndexedReference) OXC_FLAT_TYPE(RegexIndexedReference);
+typedef struct OXC_FLAT_TYPE(RegexText) OXC_FLAT_TYPE(RegexText);
+typedef struct OXC_FLAT_TYPE(RegexModifiers) OXC_FLAT_TYPE(RegexModifiers);
+typedef struct OXC_FLAT_TYPE(RegexQuantifier) OXC_FLAT_TYPE(RegexQuantifier);
+typedef struct OXC_FLAT_TYPE(RegexLookAroundAssertion) OXC_FLAT_TYPE(RegexLookAroundAssertion);
+typedef struct OXC_FLAT_TYPE(RegexCharacterClass) OXC_FLAT_TYPE(RegexCharacterClass);
+typedef struct OXC_FLAT_TYPE(RegexClassString) OXC_FLAT_TYPE(RegexClassString);
+typedef struct OXC_FLAT_TYPE(RegexCapturingGroup) OXC_FLAT_TYPE(RegexCapturingGroup);
+typedef struct OXC_FLAT_TYPE(RegexIgnoreGroup) OXC_FLAT_TYPE(RegexIgnoreGroup);
 
 
 /// Byte span `[start, end)` into the original UTF-8 source.
@@ -200,6 +233,11 @@ struct OXC_FLAT_TYPE(Span) {
 /// Optional postorder node index, using `0xffff_ffff` as the absent sentinel.
 _FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(OptNode), uint32_t) {
     OXC_FLAT_TAG(NONE) = 4294967295,
+};
+
+/// Optional postorder regex node index, using `0xffff_ffff` as the absent sentinel.
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(OptRegexNode), uint32_t) {
+    OXC_FLAT_REGEX_NODE(NONE) = 4294967295,
 };
 
 /// Parallel arrays owned by the parse result.
@@ -227,6 +265,20 @@ struct OXC_FLAT_TYPE(Buffer) {
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
     const OXC_FLAT_TYPE(Comment) *comments;
     uintptr_t comments_len;
+};
+
+/// Parallel postorder arrays for parsed regular expression ASTs.
+/// Multiple regexes in one JS/TS file share one RegexBuffer; each RegExpLiteral
+/// stores the postorder root of its own Pattern subtree.
+struct OXC_FLAT_TYPE(RegexBuffer) {
+    const OXC_FLAT_TYPE(RegexTag) *tags;
+    const OXC_FLAT_TYPE(RegexData) *data;
+    /// Byte spans into the original source (or pattern buffer for standalone parseRegex).
+    const OXC_FLAT_TYPE(Span) *spans;
+    uintptr_t len;
+    /// Pool for group names, unicode property names/values, and quantifier bounds.
+    const uint8_t *bytes;
+    uintptr_t bytes_len;
 };
 
 _FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(Language), uint8_t) {
@@ -259,7 +311,7 @@ struct OXC_FLAT_TYPE(SourceType) {
 /// Options for parsing a program or expression.
 struct OXC_FLAT_TYPE(Options) {
     OXC_FLAT_TYPE(SourceType) source_type;
-    /// Validate regex patterns; only the pattern text and flags are retained.
+    /// Parse and validate regex patterns into `ParseResult.regex`.
     bool parse_regular_expression;
     bool allow_return_outside_function;
     bool preserve_parens;
@@ -272,12 +324,21 @@ struct OXC_FLAT_TYPE(Options) {
 /// Release once with `oxc_flat_free`, including on error.
 struct OXC_FLAT_TYPE(ParseResult) {
     OXC_FLAT_TYPE(Buffer) buffer;
+    OXC_FLAT_TYPE(RegexBuffer) regex;
     void *allocator;
     const OXC_FLAT_TYPE(Diagnostic) *diagnostics_ptr;
     uintptr_t diagnostics_len;
     const OXC_FLAT_TYPE(ModuleRecord) *module_record;
     bool panicked;
     bool is_flow_language;
+};
+
+/// Release once with `oxc_flat_regex_free`, including on error.
+struct OXC_FLAT_TYPE(RegexParseResult) {
+    OXC_FLAT_TYPE(RegexBuffer) buffer;
+    void *allocator;
+    const OXC_FLAT_TYPE(Diagnostic) *diagnostics_ptr;
+    uintptr_t diagnostics_len;
 };
 
 struct OXC_FLAT_TYPE(Str) {
@@ -730,11 +791,11 @@ struct OXC_FLAT_TYPE(RegExpFlags) {
 _FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) size");
 _FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) alignment");
 
-/// Pattern bytes begin at offset. Length is little-endian u24. For lengths
-/// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
+/// Pattern text is sliced from source using span and flags.
+/// When `parse_regular_expression` is enabled and valid, `pattern` is the
+/// postorder root of the regex AST in `ParseResult.regex`.
 struct OXC_FLAT_TYPE(RegExpLiteral) {
-    uint32_t offset;
-    uint8_t len[3];
+    OXC_FLAT_TYPE(OptRegexNode) pattern;
     OXC_FLAT_TYPE(RegExpFlags) flags;
 };
 
@@ -1594,6 +1655,194 @@ union OXC_FLAT_TYPE(Data) {
     OXC_FLAT_TYPE(Interior) class_heritage;
 };
 
+/// Always-leaf regex tags precede `pattern`. An interior tag can have zero children.
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(RegexTag), uint8_t) {
+    OXC_FLAT_REGEX_TAG(DOT) = 0,
+    OXC_FLAT_REGEX_TAG(BOUNDARY_ASSERTION) = 1,
+    OXC_FLAT_REGEX_TAG(CHARACTER) = 2,
+    OXC_FLAT_REGEX_TAG(CHARACTER_CLASS_ESCAPE) = 3,
+    OXC_FLAT_REGEX_TAG(UNICODE_PROPERTY_ESCAPE) = 4,
+    OXC_FLAT_REGEX_TAG(INDEXED_REFERENCE) = 5,
+    OXC_FLAT_REGEX_TAG(NAMED_REFERENCE) = 6,
+    OXC_FLAT_REGEX_TAG(MODIFIERS) = 7,
+    /// First interior regex tag.
+    OXC_FLAT_REGEX_TAG(PATTERN) = 8,
+    OXC_FLAT_REGEX_TAG(DISJUNCTION) = 9,
+    OXC_FLAT_REGEX_TAG(ALTERNATIVE) = 10,
+    OXC_FLAT_REGEX_TAG(QUANTIFIER) = 11,
+    OXC_FLAT_REGEX_TAG(LOOK_AROUND_ASSERTION) = 12,
+    OXC_FLAT_REGEX_TAG(CHARACTER_CLASS) = 13,
+    OXC_FLAT_REGEX_TAG(CHARACTER_CLASS_RANGE) = 14,
+    OXC_FLAT_REGEX_TAG(CLASS_STRING_DISJUNCTION) = 15,
+    OXC_FLAT_REGEX_TAG(CLASS_STRING) = 16,
+    OXC_FLAT_REGEX_TAG(CAPTURING_GROUP) = 17,
+    OXC_FLAT_REGEX_TAG(IGNORE_GROUP) = 18,
+};
+
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(BoundaryAssertionKind), uint8_t) {
+    OXC_FLAT_ENUM_BOUNDARY_KIND(START) = 0,
+    OXC_FLAT_ENUM_BOUNDARY_KIND(END) = 1,
+    OXC_FLAT_ENUM_BOUNDARY_KIND(BOUNDARY) = 2,
+    OXC_FLAT_ENUM_BOUNDARY_KIND(NEGATIVE_BOUNDARY) = 3,
+    OXC_FLAT_ENUM_BOUNDARY_KIND(START_BUFFER) = 4,
+    OXC_FLAT_ENUM_BOUNDARY_KIND(END_BUFFER) = 5,
+    OXC_FLAT_ENUM_BOUNDARY_KIND(END_BUFFER_OPTIONAL_NEWLINE) = 6,
+};
+
+struct OXC_FLAT_TYPE(RegexBoundaryAssertion) {
+    OXC_FLAT_TYPE(BoundaryAssertionKind) kind;
+};
+
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(CharacterKind), uint8_t) {
+    OXC_FLAT_ENUM_CHAR_KIND(CONTROL_LETTER) = 0,
+    OXC_FLAT_ENUM_CHAR_KIND(HEXADECIMAL_ESCAPE) = 1,
+    OXC_FLAT_ENUM_CHAR_KIND(IDENTIFIER) = 2,
+    OXC_FLAT_ENUM_CHAR_KIND(NULL) = 3,
+    OXC_FLAT_ENUM_CHAR_KIND(OCTAL1) = 4,
+    OXC_FLAT_ENUM_CHAR_KIND(OCTAL2) = 5,
+    OXC_FLAT_ENUM_CHAR_KIND(OCTAL3) = 6,
+    OXC_FLAT_ENUM_CHAR_KIND(SINGLE_ESCAPE) = 7,
+    OXC_FLAT_ENUM_CHAR_KIND(SYMBOL) = 8,
+    OXC_FLAT_ENUM_CHAR_KIND(UNICODE_ESCAPE) = 9,
+};
+
+struct OXC_FLAT_TYPE(RegexCharacter) {
+    uint32_t value;
+    OXC_FLAT_TYPE(CharacterKind) kind;
+};
+
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(CharacterClassEscapeKind), uint8_t) {
+    OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(D) = 0,
+    OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(NEGATIVE_D) = 1,
+    OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(S) = 2,
+    OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(NEGATIVE_S) = 3,
+    OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(W) = 4,
+    OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND(NEGATIVE_W) = 5,
+};
+
+struct OXC_FLAT_TYPE(RegexCharacterClassEscape) {
+    OXC_FLAT_TYPE(CharacterClassEscapeKind) kind;
+};
+
+/// At `bytes[offset]`: length-prefixed `name` (native u32 + bytes), followed by
+/// length-prefixed `value` when `has_value` is true.
+struct OXC_FLAT_TYPE(RegexUnicodePropertyEscape) {
+    uint32_t offset;
+    bool negative;
+    bool strings;
+    bool has_value;
+};
+
+struct OXC_FLAT_TYPE(RegexIndexedReference) {
+    uint32_t index;
+};
+
+/// Slice `bytes[offset..offset + len]` in `RegexBuffer.bytes`.
+struct OXC_FLAT_TYPE(RegexText) {
+    uint32_t offset;
+    uint32_t len;
+};
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+struct OXC_FLAT_TYPE(RegexModifier) {
+    uint8_t _ffizz_padding_0 : 5;
+    uint8_t s : 1;
+    uint8_t m : 1;
+    uint8_t i : 1;
+};
+#else
+struct OXC_FLAT_TYPE(RegexModifier) {
+    uint8_t i : 1;
+    uint8_t m : 1;
+    uint8_t s : 1;
+    uint8_t _ffizz_padding_0 : 5;
+};
+#endif
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(RegexModifier)) == 1, "OXC_FLAT_TYPE(RegexModifier) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(RegexModifier)) == 1, "OXC_FLAT_TYPE(RegexModifier) alignment");
+
+struct OXC_FLAT_TYPE(RegexModifiers) {
+    OXC_FLAT_TYPE(RegexModifier) enabling;
+    OXC_FLAT_TYPE(RegexModifier) disabling;
+};
+
+/// At `bytes[offset]`: 1-byte flags (bit 0 = greedy, bit 1 = has_max),
+/// followed by native-endian `min: u64`, and native-endian `max: u64` if has_max.
+struct OXC_FLAT_TYPE(RegexQuantifier) {
+    uint32_t subtree_size;
+    uint32_t offset;
+};
+
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(LookAroundAssertionKind), uint8_t) {
+    OXC_FLAT_ENUM_LOOKAROUND_KIND(LOOKAHEAD) = 0,
+    OXC_FLAT_ENUM_LOOKAROUND_KIND(NEGATIVE_LOOKAHEAD) = 1,
+    OXC_FLAT_ENUM_LOOKAROUND_KIND(LOOKBEHIND) = 2,
+    OXC_FLAT_ENUM_LOOKAROUND_KIND(NEGATIVE_LOOKBEHIND) = 3,
+};
+
+struct OXC_FLAT_TYPE(RegexLookAroundAssertion) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(LookAroundAssertionKind) kind;
+};
+
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(CharacterClassContentsKind), uint8_t) {
+    OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND(UNION) = 0,
+    OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND(INTERSECTION) = 1,
+    OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND(SUBTRACTION) = 2,
+};
+
+struct OXC_FLAT_TYPE(RegexCharacterClass) {
+    uint32_t subtree_size;
+    OXC_FLAT_TYPE(CharacterClassContentsKind) kind;
+    bool negative;
+    bool strings;
+};
+
+struct OXC_FLAT_TYPE(RegexClassString) {
+    uint32_t subtree_size;
+    bool strings;
+};
+
+/// `name_offset == 0xffff_ffff` when unnamed; otherwise length-prefixed UTF-8
+/// at `RegexBuffer.bytes[name_offset]`.
+struct OXC_FLAT_TYPE(RegexCapturingGroup) {
+    uint32_t subtree_size;
+    uint32_t name_offset;
+};
+
+/// When `has_modifiers` is true, first child is `.modifiers` and second is `.disjunction`.
+struct OXC_FLAT_TYPE(RegexIgnoreGroup) {
+    uint32_t subtree_size;
+    bool has_modifiers;
+};
+
+/// Eight bytes per regex node. The tag selects the identically named member.
+/// Leaves have implicit subtree size 1. For all interior tags the first four
+/// bytes are `subtree_size`, including the node itself. Unused bytes are zero.
+union OXC_FLAT_TYPE(RegexData) {
+    /// Common prefix of every interior regex variant. Never read for a leaf.
+    uint32_t subtree_size;
+    uint8_t dot;
+    OXC_FLAT_TYPE(RegexBoundaryAssertion) boundary_assertion;
+    OXC_FLAT_TYPE(RegexCharacter) character;
+    OXC_FLAT_TYPE(RegexCharacterClassEscape) character_class_escape;
+    OXC_FLAT_TYPE(RegexUnicodePropertyEscape) unicode_property_escape;
+    OXC_FLAT_TYPE(RegexIndexedReference) indexed_reference;
+    OXC_FLAT_TYPE(RegexText) named_reference;
+    OXC_FLAT_TYPE(RegexModifiers) modifiers;
+    OXC_FLAT_TYPE(Interior) pattern;
+    OXC_FLAT_TYPE(Interior) disjunction;
+    OXC_FLAT_TYPE(Interior) alternative;
+    OXC_FLAT_TYPE(RegexQuantifier) quantifier;
+    OXC_FLAT_TYPE(RegexLookAroundAssertion) look_around_assertion;
+    OXC_FLAT_TYPE(RegexCharacterClass) character_class;
+    OXC_FLAT_TYPE(Interior) character_class_range;
+    OXC_FLAT_TYPE(RegexClassString) class_string_disjunction;
+    OXC_FLAT_TYPE(RegexClassString) class_string;
+    OXC_FLAT_TYPE(RegexCapturingGroup) capturing_group;
+    OXC_FLAT_TYPE(RegexIgnoreGroup) ignore_group;
+};
+
 #undef _FFIZZ_ENUM_FWD
 #undef _FFIZZ_ENUM_BEGIN
 #undef _FFIZZ_STATIC_ASSERT
@@ -1629,6 +1878,13 @@ union OXC_FLAT_TYPE(Data) {
 #undef OXC_FLAT_ENUM_TS_TYPE_OP
 #undef OXC_FLAT_ENUM_TS_METHOD_SIG_KIND
 #undef OXC_FLAT_ENUM_TS_NAMESPACE_KIND
+#undef OXC_FLAT_REGEX_NODE
+#undef OXC_FLAT_REGEX_TAG
+#undef OXC_FLAT_ENUM_BOUNDARY_KIND
+#undef OXC_FLAT_ENUM_LOOKAROUND_KIND
+#undef OXC_FLAT_ENUM_CHAR_KIND
+#undef OXC_FLAT_ENUM_CHAR_CLASS_ESCAPE_KIND
+#undef OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND
 
 #ifdef __cplusplus
 extern "C" {
@@ -1642,6 +1898,8 @@ extern void *oxc_realloc(void *ptr, size_t old_size, size_t align, size_t new_si
 OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
 OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
 void oxc_flat_free(OXC_FLAT_TYPE(ParseResult) result);
+OXC_FLAT_TYPE(RegexParseResult) oxc_flat_parse_regex(const uint8_t *pattern_ptr, size_t pattern_len, const uint8_t *flags_ptr, size_t flags_len);
+void oxc_flat_regex_free(OXC_FLAT_TYPE(RegexParseResult) result);
 
 #ifdef __cplusplus
 }

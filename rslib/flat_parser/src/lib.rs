@@ -18,6 +18,7 @@ pub mod flat_builder;
 mod list;
 mod modifiers;
 mod module_record;
+mod regex_builder;
 mod source;
 mod state;
 mod top_level_await;
@@ -42,7 +43,8 @@ use oxc_syntax::module_record::ModuleRecord;
 pub use crate::{
     flat_builder::{BuildError, FlatBuilder, FlatCheckpoint, Mark, Node, ZERO},
     lexer::{Kind, Token},
-    types::{Buffer, Data, Tag},
+    regex_builder::empty_regex_buffer,
+    types::{Buffer, Data, RegexBuffer, Tag},
 };
 use crate::{
     config::{NoTokensParserConfig, ParserConfig, RuntimeParserConfig, TokensParserConfig},
@@ -51,6 +53,7 @@ use crate::{
     error_handler::FatalError,
     lexer::Lexer,
     module_record::ModuleRecordBuilder,
+    regex_builder::RegexBuilder,
     source::ValidSource,
     state::ParserState,
 };
@@ -82,6 +85,9 @@ pub struct FlatParserReturn<'a> {
     ///
     /// On fatal error, contains an empty `Program` node.
     pub buffer: Buffer,
+
+    /// Owned flat regex AST buffer in postorder (empty when `parse_regular_expression` is false).
+    pub regex: RegexBuffer,
 
     /// Import/export records borrowing the source and parser arena.
     pub module_record: ModuleRecord<'a>,
@@ -232,11 +238,11 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
         }
     }
 
-    /// Parse a single expression directly into a flat [`Buffer`].
+    /// Parse a single expression directly into a flat [`Buffer`] and [`RegexBuffer`].
     ///
     /// # Errors
     /// If the source code being parsed has syntax errors.
-    pub fn parse_expression(self) -> Result<Buffer, Diagnostics> {
+    pub fn parse_expression(self) -> Result<(Buffer, RegexBuffer), Diagnostics> {
         let Self { allocator, source_text, source_type, options, config } = self;
         let source = ValidSource::from_str(source_text, source_type, allocator)
             .map_err(ParserDiagnostic::into_diagnostic)?;
@@ -244,13 +250,19 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
 
         if config_any.is::<NoTokensParserConfig>() {
             #[inline(never)]
-            fn parse(source: ValidSource<'_>, options: ParseOptions) -> Result<Buffer, Diagnostics> {
+            fn parse(
+                source: ValidSource<'_>,
+                options: ParseOptions,
+            ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
                 ParserImpl::parse_expression(source, options, NoTokensParserConfig)
             }
             parse(source, options)
         } else if config_any.is::<TokensParserConfig>() {
             #[inline(never)]
-            fn parse(source: ValidSource<'_>, options: ParseOptions) -> Result<Buffer, Diagnostics> {
+            fn parse(
+                source: ValidSource<'_>,
+                options: ParseOptions,
+            ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
                 ParserImpl::parse_expression(source, options, TokensParserConfig)
             }
             parse(source, options)
@@ -260,7 +272,7 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
                 source: ValidSource<'_>,
                 options: ParseOptions,
                 config: RuntimeParserConfig,
-            ) -> Result<Buffer, Diagnostics> {
+            ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
                 ParserImpl::parse_expression(source, options, config)
             }
             parse(source, options, config)
@@ -268,6 +280,22 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
             ParserImpl::parse_expression(source, options, config)
         }
     }
+}
+
+/// Parse a standalone regular expression pattern and flags directly into a flat [`RegexBuffer`].
+#[cfg(feature = "regular_expression")]
+pub fn parse_regex(
+    allocator: &Allocator,
+    pattern: &str,
+    flags: Option<&str>,
+) -> Result<RegexBuffer, oxc_diagnostics::OxcDiagnostic> {
+    use oxc_regular_expression::{LiteralParser, Options};
+    let parsed = LiteralParser::new(allocator, pattern, flags, Options::default())
+        .parse()
+        .map_err(Into::<oxc_diagnostics::OxcDiagnostic>::into)?;
+    let mut builder = RegexBuilder::new();
+    let _ = builder.push_pattern(&parsed).expect("flat regex buffer capacity exceeded");
+    Ok(builder.finish())
 }
 
 /// Create the return value for a source which failed validation (see [`ValidSource`]).
@@ -287,8 +315,10 @@ fn invalid_flat_parser_return<'a>(
     let _ = flat
         .close(mark, Tag::Program, Span::new(0, 0), data)
         .expect("empty program fits in flat buffer");
+    let (buffer, regex) = flat.finish(&[]);
     FlatParserReturn {
-        buffer: flat.finish(&[]),
+        buffer,
+        regex,
         module_record: ModuleRecord::new(allocator),
         errors: error.into_diagnostic().into(),
         irregular_whitespaces: Box::default(),
@@ -474,10 +504,11 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             parser.flat.patch_data(program_node, data);
         }
 
-        let buffer = parser.flat.finish(&parser.lexer.trivia_builder.comments);
+        let (buffer, regex) = parser.flat.finish(&parser.lexer.trivia_builder.comments);
 
         FlatParserReturn {
             buffer,
+            regex,
             module_record,
             errors,
             irregular_whitespaces,
@@ -491,8 +522,8 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         source: ValidSource<'a>,
         options: ParseOptions,
         config: C,
-    ) -> Result<Buffer, Diagnostics> {
-        struct ExpressionParserReturn(Result<Buffer, Diagnostics>);
+    ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
+        struct ExpressionParserReturn(Result<(Buffer, RegexBuffer), Diagnostics>);
 
         // SAFETY: `ExpressionParserReturn` has no lifetime parameters and does
         // not contain any branded types.
@@ -512,7 +543,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         options: ParseOptions,
         config: C,
         brand_origin: BrandOrigin<'a>,
-    ) -> Result<Buffer, Diagnostics> {
+    ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
         let mut parser = Self::new(source, options, config, brand_origin);
 
         // Initialize by moving onto the first token

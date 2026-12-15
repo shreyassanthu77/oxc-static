@@ -428,3 +428,161 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
     try testing.expectEqual(.program, bad.tags[root.index()]);
     try testing.expectEqual(Ast.types.Span{ .start = 0, .end = 0 }, bad.span(root));
 }
+
+test "embedded flat regex ASTs (B1): groups, quantifiers, classes, modifiers, and opt-in" {
+    const source =
+        \\const r1 = /^(?<word>[a-z]+)\k<word>(?i-m:foo|bar)\1(?=\d{2,5}?)$/gi;
+        \\const r2 = /[\p{Script=Latin}--\q{ab|cd}]/v;
+    ;
+
+    // Opt-in: when disabled, regex buffer is empty and regexRoot is null.
+    var off = Ast.parse(testing.allocator, source, .{});
+    defer off.deinit();
+    try testing.expectEqual(0, off.regex.tags.len);
+    for (off.tags, 0..) |tag, i| {
+        if (tag == .reg_exp_literal) {
+            try testing.expect(off.regexRoot(Ast.types.Node.from(i)) == null);
+        }
+    }
+
+    // Enabled: both regexes share `ast.regex`, each RegExpLiteral points to its own Pattern root.
+    var ast = Ast.parse(testing.allocator, source, .{ .parse_regular_expression = true });
+    defer ast.deinit();
+    try testing.expectEqual(0, ast.diagnostics.len);
+    try testing.expect(ast.regex.tags.len > 0);
+    // JS AST node count is identical whether regex ASTs are enabled or not.
+    try testing.expectEqual(off.tags.len, ast.tags.len);
+
+    var roots: [2]Ast.types.RegexNode = undefined;
+    var root_count: usize = 0;
+    for (ast.tags, 0..) |tag, i| {
+        if (tag == .reg_exp_literal) {
+            roots[root_count] = ast.regexRoot(Ast.types.Node.from(i)).?;
+            try testing.expectEqual(.pattern, ast.regex.tags[roots[root_count].index()]);
+            root_count += 1;
+        }
+    }
+    try testing.expectEqual(2, root_count);
+
+    // Walk r1 and inspect payloads.
+    var saw_named_group = false;
+    var saw_named_ref = false;
+    var saw_indexed_ref = false;
+    var saw_modifiers = false;
+    var saw_lookahead = false;
+    var saw_lazy_quant = false;
+    var saw_boundary_start = false;
+    var w: Ast.Regex.Walk = .empty;
+    defer w.deinit(testing.allocator);
+    try w.start(testing.allocator, &ast.regex, roots[0]);
+    while (try w.next(testing.allocator)) |ev| {
+        if (ev != .enter) continue;
+        const rn = ev.enter;
+        switch (ast.regex.tags[rn.index()]) {
+            .boundary_assertion => {
+                if (ast.regex.data[rn.index()].boundary_assertion.kind == .start) {
+                    saw_boundary_start = true;
+                    try testing.expectEqualStrings("^", ast.regex.span(rn).text(source));
+                }
+            },
+            .capturing_group => {
+                if (ast.regex.capturingGroupName(rn)) |name| {
+                    saw_named_group = true;
+                    try testing.expectEqualStrings("word", name);
+                }
+            },
+            .named_reference => {
+                saw_named_ref = true;
+                try testing.expectEqualStrings("word", ast.regex.namedReference(rn).?);
+            },
+            .indexed_reference => {
+                saw_indexed_ref = true;
+                try testing.expectEqual(1, ast.regex.data[rn.index()].indexed_reference.index);
+            },
+            .modifiers => {
+                saw_modifiers = true;
+                const mods = ast.regex.data[rn.index()].modifiers;
+                try testing.expect(mods.enabling.i);
+                try testing.expect(!mods.enabling.m);
+                try testing.expect(mods.disabling.m);
+            },
+            .look_around_assertion => {
+                saw_lookahead = true;
+                try testing.expectEqual(.lookahead, ast.regex.data[rn.index()].look_around_assertion.kind);
+            },
+            .quantifier => {
+                const q = ast.regex.quantifier(rn).?;
+                if (!q.greedy) {
+                    saw_lazy_quant = true;
+                    try testing.expectEqual(2, q.min);
+                    try testing.expectEqual(@as(?u64, 5), q.max);
+                }
+            },
+            else => {},
+        }
+    }
+    try testing.expect(saw_boundary_start);
+    try testing.expect(saw_named_group);
+    try testing.expect(saw_named_ref);
+    try testing.expect(saw_indexed_ref);
+    try testing.expect(saw_modifiers);
+    try testing.expect(saw_lookahead);
+    try testing.expect(saw_lazy_quant);
+
+    // Walk r2 (/v flag: subtraction character class, unicode property, class string disjunction).
+    var saw_subtraction = false;
+    var saw_unicode_prop = false;
+    var saw_string_disj = false;
+    try w.start(testing.allocator, &ast.regex, roots[1]);
+    while (try w.next(testing.allocator)) |ev| {
+        if (ev != .enter) continue;
+        const rn = ev.enter;
+        switch (ast.regex.tags[rn.index()]) {
+            .character_class => {
+                const cc = ast.regex.data[rn.index()].character_class;
+                if (cc.kind == .subtraction) saw_subtraction = true;
+            },
+            .unicode_property_escape => {
+                saw_unicode_prop = true;
+                const u = ast.regex.unicodePropertyEscape(rn).?;
+                try testing.expectEqualStrings("Script", u.name);
+                try testing.expectEqualStrings("Latin", u.value.?);
+                try testing.expect(!u.negative);
+            },
+            .class_string_disjunction => saw_string_disj = true,
+            else => {},
+        }
+    }
+    try testing.expect(saw_subtraction);
+    try testing.expect(saw_unicode_prop);
+    try testing.expect(saw_string_disj);
+}
+
+test "standalone Regex.parse (B2): valid AST, large quantifier bounds, and diagnostics" {
+    const pattern = "(foo|bar){1,5000000000}";
+    var re = Ast.Regex.parse(testing.allocator, pattern, "gi");
+    defer re.deinit();
+    try testing.expectEqual(0, re.diagnostics.len);
+    const root = re.root().?;
+    try testing.expectEqual(.pattern, re.regex.tags[root.index()]);
+    try testing.expectEqualStrings(pattern, re.regex.span(root).text(pattern));
+
+    // Verify large u64 quantifier max round-trips cleanly.
+    var saw_quant = false;
+    for (re.regex.tags, 0..) |tag, i| {
+        if (tag == .quantifier) {
+            saw_quant = true;
+            const q = re.regex.quantifier(Ast.types.RegexNode.from(i)).?;
+            try testing.expectEqual(1, q.min);
+            try testing.expectEqual(@as(?u64, 5000000000), q.max);
+            try testing.expect(q.greedy);
+        }
+    }
+    try testing.expect(saw_quant);
+
+    // Invalid regex produces diagnostics, null root, and zero leaks.
+    var bad = Ast.Regex.parse(testing.allocator, "(unclosed", "u");
+    defer bad.deinit();
+    try testing.expect(bad.root() == null);
+    try testing.expectEqual(1, bad.diagnostics.len);
+}

@@ -4,8 +4,11 @@ use std::ptr::NonNull;
 
 use oxc_allocator::{Allocator, Vec as ArenaVec};
 use oxc_diagnostics::{Diagnostics, Severity};
-use oxc_flat_parser::{ParseOptions, Parser, convert::decode_source_type};
+use oxc_flat_parser::{
+    ParseOptions, Parser, convert::decode_source_type, empty_regex_buffer, parse_regex,
+};
 pub use oxc_flat_parser::types::{self, Buffer, Data, ParseResult, Tag};
+use types::{RegexBuffer, RegexParseResult};
 use oxc_span::Span;
 use oxc_syntax::module_record::{
     ExportExportName, ExportImportName, ExportLocalName, ImportImportName, ModuleRecord, NameSpan,
@@ -64,10 +67,10 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
             module_record: options.module_record && !expression,
         });
     let mut module_record = None;
-    let (buffer, errors, panicked, is_flow_language) = if expression {
+    let (buffer, regex, errors, panicked, is_flow_language) = if expression {
         match parser.parse_expression() {
-            Ok(buffer) => (buffer, Default::default(), false, false),
-            Err(errors) => (empty_buffer(), errors, true, false),
+            Ok((buffer, regex)) => (buffer, regex, Default::default(), false, false),
+            Err(errors) => (empty_buffer(), empty_regex_buffer(), errors, true, false),
         }
     } else {
         let ret = parser.parse();
@@ -81,7 +84,7 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
                 NonNull::from(record)
             });
         }
-        (ret.buffer, ret.errors, ret.panicked, ret.is_flow_language)
+        (ret.buffer, ret.regex, ret.errors, ret.panicked, ret.is_flow_language)
     };
     let (diagnostics_ptr, diagnostics_len) = if errors.is_empty() {
         (None, 0)
@@ -91,12 +94,67 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
     };
     ParseResult {
         buffer,
+        regex,
         panicked,
         diagnostics_ptr,
         allocator: owner.map(|arena| NonNull::from(Box::leak(arena)).cast()),
         diagnostics_len,
         module_record,
         is_flow_language,
+    }
+}
+
+/// Parse a standalone regular expression pattern and flags into a flat [`RegexBuffer`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oxc_flat_parse_regex(
+    pattern_ptr: *const u8,
+    pattern_len: usize,
+    flags_ptr: *const u8,
+    flags_len: usize,
+) -> RegexParseResult {
+    let pattern = if pattern_len == 0 {
+        ""
+    } else {
+        unsafe {
+            std::str::from_utf8_unchecked(std::slice::from_raw_parts(pattern_ptr, pattern_len))
+        }
+    };
+    let flags = if flags_len == 0 {
+        ""
+    } else {
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(flags_ptr, flags_len)) }
+    };
+    let scratch = Allocator::new();
+    match parse_regex(&scratch, pattern, Some(flags)) {
+        Ok(buffer) => RegexParseResult {
+            buffer,
+            allocator: None,
+            diagnostics_ptr: None,
+            diagnostics_len: 0,
+        },
+        Err(err) => {
+            let mut diagnostics = Diagnostics::new();
+            diagnostics.push(err);
+            let arena = Box::new(Allocator::new());
+            let (diagnostics_ptr, diagnostics_len) = flatten_diagnostics(&arena, &diagnostics);
+            RegexParseResult {
+                buffer: empty_regex_buffer(),
+                allocator: Some(NonNull::from(Box::leak(arena)).cast()),
+                diagnostics_ptr,
+                diagnostics_len,
+            }
+        }
+    }
+}
+
+/// Release a [`RegexParseResult`] returned by [`oxc_flat_parse_regex`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oxc_flat_regex_free(result: RegexParseResult) {
+    unsafe {
+        free_regex_buffer(result.buffer);
+        if let Some(arena) = result.allocator {
+            drop(Box::from_raw(arena.cast::<Allocator>().as_ptr()));
+        }
     }
 }
 
@@ -370,9 +428,19 @@ fn copy_export_entry(
 pub unsafe extern "C" fn oxc_flat_free(result: ParseResult) {
     unsafe {
         free_buffer(result.buffer);
+        free_regex_buffer(result.regex);
         if let Some(arena) = result.allocator {
             drop(Box::from_raw(arena.cast::<Allocator>().as_ptr()));
         }
+    }
+}
+
+pub(crate) unsafe fn free_regex_buffer(buffer: RegexBuffer) {
+    unsafe {
+        free_slice(buffer.tags, buffer.len);
+        free_slice(buffer.data, buffer.len);
+        free_slice(buffer.spans, buffer.len);
+        free_slice(buffer.bytes, buffer.bytes_len);
     }
 }
 
