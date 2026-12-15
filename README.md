@@ -230,7 +230,7 @@ for (size_t i = 0; i < sem.symbols_len; ++i) {
 }
 ```
 
-### Flat parser (C23 or C++17)
+### Flat parser (C11 or C++17)
 
 Extract `oxc_flat-<target>.tar.gz`. This standalone example prints the source of each call, innermost first:
 
@@ -247,7 +247,7 @@ int main(void) {
         OXC_FLAT_LANGUAGE_VARIANT_STANDARD,
         255 /* no file extension supplied */
     };
-    OxcFlatOptions options = {};
+    OxcFlatOptions options = {0};
     options.source_type = type;
     OxcFlatParseResult result = oxc_flat_parse((const uint8_t *)src, sizeof(src) - 1, &options);
     const OxcFlatBuffer *buf = &result.buffer;
@@ -266,11 +266,8 @@ int main(void) {
 ```
 
 ```sh
-cc -std=c23 flat.c liboxc_flat.a -o flat
-# C++17 with Zig or Clang:
-zig c++ -std=c++17 flat.cpp liboxc_flat.a -o flat
-# GCC needs the C++ spellings for the header's layout checks:
-g++ -std=c++17 -D_Static_assert=static_assert -D_Alignof=alignof flat.cpp liboxc_flat.a -o flat
+cc -std=c11 flat.c liboxc_flat.a -o flat
+c++ -std=c++17 flat.cpp liboxc_flat.a -o flat
 ```
 
 To parse a single expression, call `oxc_parse_expression` and check `result.ok`, or call `oxc_flat_parse_expression` and check `result.buffer.len != 0` before reading the root.

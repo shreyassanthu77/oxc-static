@@ -132,9 +132,10 @@ The oracle test suite compares `oxc_flat_parser` directly against upstream `oxc_
    zig cc -target x86-windows-msvc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc.c -o /tmp/opencode/check_oxc_win32.o
 
    printf '#include "include/oxc_flat.h"\n' > /tmp/opencode/check_oxc_flat.c
+   cc -std=c11 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_c11.o
    zig cc -std=c23 -Wall -Wextra -Werror -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_c23.o
-   zig c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_cpp17.o
-   zig cc -std=c23 -DOXC_FLAT_DEFAULT_ALLOCATOR -Wall -Wextra -Werror -Wredundant-decls -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_alloc_c23.o
+   c++ -std=c++17 -Wall -Wextra -Werror -I. -x c++ -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_cpp17.o
+   zig cc -std=c11 -DOXC_FLAT_DEFAULT_ALLOCATOR -Wall -Wextra -Werror -Wredundant-decls -I. -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_alloc_c11.o
    zig c++ -std=c++17 -DOXC_FLAT_DEFAULT_ALLOCATOR -Wall -Wextra -Werror -Wredundant-decls -I. -x c++ -c /tmp/opencode/check_oxc_flat.c -o /tmp/opencode/check_oxc_flat_alloc_cpp17.o
    ```
 

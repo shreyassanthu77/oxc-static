@@ -46,43 +46,49 @@
 #define OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(name) OXC_FLAT_TAG(TS_METHOD_SIG_KIND_##name)
 #define OXC_FLAT_ENUM_TS_NAMESPACE_KIND(name) OXC_FLAT_TAG(TS_NAMESPACE_KIND_##name)
 
+#if (defined(__cplusplus) && __cplusplus >= 201103L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#define _FFIZZ_ENUM_FWD(name, backing) enum name : backing; typedef enum name name
+#define _FFIZZ_ENUM_BEGIN(name, backing) enum name : backing
+#else
+#define _FFIZZ_ENUM_FWD(name, backing) typedef backing name
+#define _FFIZZ_ENUM_BEGIN(name, backing) enum
+#endif
+
+#ifdef __cplusplus
+#define _FFIZZ_STATIC_ASSERT static_assert
+#define _FFIZZ_ALIGNOF alignof
+#else
+#define _FFIZZ_STATIC_ASSERT _Static_assert
+#define _FFIZZ_ALIGNOF _Alignof
+#endif
+
 typedef struct OXC_FLAT_TYPE(Span) OXC_FLAT_TYPE(Span);
 /// Postorder index of a node in a flat syntax tree buffer.
 typedef uint32_t OXC_FLAT_TYPE(Node);
-enum OXC_FLAT_TYPE(OptNode) : uint32_t;
-typedef enum OXC_FLAT_TYPE(OptNode) OXC_FLAT_TYPE(OptNode);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(OptNode), uint32_t);
 typedef struct OXC_FLAT_TYPE(Buffer) OXC_FLAT_TYPE(Buffer);
 typedef struct OXC_FLAT_TYPE(Options) OXC_FLAT_TYPE(Options);
 typedef struct OXC_FLAT_TYPE(ParseResult) OXC_FLAT_TYPE(ParseResult);
 typedef struct OXC_FLAT_TYPE(Diagnostic) OXC_FLAT_TYPE(Diagnostic);
-enum OXC_FLAT_TYPE(Severity) : uint8_t;
-typedef enum OXC_FLAT_TYPE(Severity) OXC_FLAT_TYPE(Severity);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(Severity), uint8_t);
 typedef struct OXC_FLAT_TYPE(LabeledSpan) OXC_FLAT_TYPE(LabeledSpan);
 typedef struct OXC_FLAT_TYPE(ModuleRecord) OXC_FLAT_TYPE(ModuleRecord);
 typedef struct OXC_FLAT_TYPE(DynamicImport) OXC_FLAT_TYPE(DynamicImport);
 typedef struct OXC_FLAT_TYPE(ImportEntry) OXC_FLAT_TYPE(ImportEntry);
 typedef struct OXC_FLAT_TYPE(ExportEntry) OXC_FLAT_TYPE(ExportEntry);
-enum OXC_FLAT_TYPE(ImportNameTag) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ImportNameTag) OXC_FLAT_TYPE(ImportNameTag);
-enum OXC_FLAT_TYPE(ExportImportNameTag) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ExportImportNameTag) OXC_FLAT_TYPE(ExportImportNameTag);
-enum OXC_FLAT_TYPE(ExportNameTag) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ExportNameTag) OXC_FLAT_TYPE(ExportNameTag);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ImportNameTag), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ExportImportNameTag), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ExportNameTag), uint8_t);
 typedef union OXC_FLAT_TYPE(NamePayload) OXC_FLAT_TYPE(NamePayload);
 typedef struct OXC_FLAT_TYPE(NameSpan) OXC_FLAT_TYPE(NameSpan);
 typedef struct OXC_FLAT_TYPE(Str) OXC_FLAT_TYPE(Str);
 typedef struct OXC_FLAT_TYPE(Comment) OXC_FLAT_TYPE(Comment);
-enum OXC_FLAT_TYPE(CommentPlacement) : uint8_t;
-typedef enum OXC_FLAT_TYPE(CommentPlacement) OXC_FLAT_TYPE(CommentPlacement);
-enum OXC_FLAT_TYPE(CommentKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(CommentKind) OXC_FLAT_TYPE(CommentKind);
-enum OXC_FLAT_TYPE(CommentPosition) : uint8_t;
-typedef enum OXC_FLAT_TYPE(CommentPosition) OXC_FLAT_TYPE(CommentPosition);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(CommentPlacement), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(CommentKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(CommentPosition), uint8_t);
 typedef struct OXC_FLAT_TYPE(CommentNewlines) OXC_FLAT_TYPE(CommentNewlines);
-enum OXC_FLAT_TYPE(CommentContent) : uint8_t;
-typedef enum OXC_FLAT_TYPE(CommentContent) OXC_FLAT_TYPE(CommentContent);
-enum OXC_FLAT_TYPE(Tag) : uint8_t;
-typedef enum OXC_FLAT_TYPE(Tag) OXC_FLAT_TYPE(Tag);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(CommentContent), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(Tag), uint8_t);
 typedef union OXC_FLAT_TYPE(Data) OXC_FLAT_TYPE(Data);
 typedef struct OXC_FLAT_TYPE(Leaf) OXC_FLAT_TYPE(Leaf);
 typedef struct OXC_FLAT_TYPE(BooleanLiteral) OXC_FLAT_TYPE(BooleanLiteral);
@@ -91,57 +97,32 @@ typedef struct OXC_FLAT_TYPE(TextLen) OXC_FLAT_TYPE(TextLen);
 typedef struct OXC_FLAT_TYPE(RegExpFlags) OXC_FLAT_TYPE(RegExpFlags);
 typedef struct OXC_FLAT_TYPE(RegExpLiteral) OXC_FLAT_TYPE(RegExpLiteral);
 typedef struct OXC_FLAT_TYPE(TemplateElement) OXC_FLAT_TYPE(TemplateElement);
-enum OXC_FLAT_TYPE(Language) : uint8_t;
-typedef enum OXC_FLAT_TYPE(Language) OXC_FLAT_TYPE(Language);
-enum OXC_FLAT_TYPE(ModuleKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ModuleKind) OXC_FLAT_TYPE(ModuleKind);
-enum OXC_FLAT_TYPE(LanguageVariant) : uint8_t;
-typedef enum OXC_FLAT_TYPE(LanguageVariant) OXC_FLAT_TYPE(LanguageVariant);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(Language), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ModuleKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(LanguageVariant), uint8_t);
 typedef struct OXC_FLAT_TYPE(SourceType) OXC_FLAT_TYPE(SourceType);
-enum OXC_FLAT_TYPE(ObjectMethodKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ObjectMethodKind) OXC_FLAT_TYPE(ObjectMethodKind);
-enum OXC_FLAT_TYPE(UpdateOperator) : uint8_t;
-typedef enum OXC_FLAT_TYPE(UpdateOperator) OXC_FLAT_TYPE(UpdateOperator);
-enum OXC_FLAT_TYPE(UnaryOperator) : uint8_t;
-typedef enum OXC_FLAT_TYPE(UnaryOperator) OXC_FLAT_TYPE(UnaryOperator);
-enum OXC_FLAT_TYPE(LogicalOperator) : uint8_t;
-typedef enum OXC_FLAT_TYPE(LogicalOperator) OXC_FLAT_TYPE(LogicalOperator);
-enum OXC_FLAT_TYPE(BinaryOperator) : uint8_t;
-typedef enum OXC_FLAT_TYPE(BinaryOperator) OXC_FLAT_TYPE(BinaryOperator);
-enum OXC_FLAT_TYPE(AssignmentOperator) : uint8_t;
-typedef enum OXC_FLAT_TYPE(AssignmentOperator) OXC_FLAT_TYPE(AssignmentOperator);
-enum OXC_FLAT_TYPE(VariableDeclarationKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(VariableDeclarationKind) OXC_FLAT_TYPE(VariableDeclarationKind);
-enum OXC_FLAT_TYPE(FunctionType) : uint8_t;
-typedef enum OXC_FLAT_TYPE(FunctionType) OXC_FLAT_TYPE(FunctionType);
-enum OXC_FLAT_TYPE(FormalParameterKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(FormalParameterKind) OXC_FLAT_TYPE(FormalParameterKind);
-enum OXC_FLAT_TYPE(ClassType) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ClassType) OXC_FLAT_TYPE(ClassType);
-enum OXC_FLAT_TYPE(MethodDefinitionKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(MethodDefinitionKind) OXC_FLAT_TYPE(MethodDefinitionKind);
-enum OXC_FLAT_TYPE(MethodDefinitionType) : uint8_t;
-typedef enum OXC_FLAT_TYPE(MethodDefinitionType) OXC_FLAT_TYPE(MethodDefinitionType);
-enum OXC_FLAT_TYPE(PropertyDefinitionType) : uint8_t;
-typedef enum OXC_FLAT_TYPE(PropertyDefinitionType) OXC_FLAT_TYPE(PropertyDefinitionType);
-enum OXC_FLAT_TYPE(AccessorPropertyType) : uint8_t;
-typedef enum OXC_FLAT_TYPE(AccessorPropertyType) OXC_FLAT_TYPE(AccessorPropertyType);
-enum OXC_FLAT_TYPE(ImportOrExportKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ImportOrExportKind) OXC_FLAT_TYPE(ImportOrExportKind);
-enum OXC_FLAT_TYPE(WithClauseKeyword) : uint8_t;
-typedef enum OXC_FLAT_TYPE(WithClauseKeyword) OXC_FLAT_TYPE(WithClauseKeyword);
-enum OXC_FLAT_TYPE(TSTypeOperatorOperator) : uint8_t;
-typedef enum OXC_FLAT_TYPE(TSTypeOperatorOperator) OXC_FLAT_TYPE(TSTypeOperatorOperator);
-enum OXC_FLAT_TYPE(TSMethodSignatureKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(TSMethodSignatureKind) OXC_FLAT_TYPE(TSMethodSignatureKind);
-enum OXC_FLAT_TYPE(TSNamespaceDeclarationKind) : uint8_t;
-typedef enum OXC_FLAT_TYPE(TSNamespaceDeclarationKind) OXC_FLAT_TYPE(TSNamespaceDeclarationKind);
-enum OXC_FLAT_TYPE(Accessibility) : uint8_t;
-typedef enum OXC_FLAT_TYPE(Accessibility) OXC_FLAT_TYPE(Accessibility);
-enum OXC_FLAT_TYPE(ImportPhase) : uint8_t;
-typedef enum OXC_FLAT_TYPE(ImportPhase) OXC_FLAT_TYPE(ImportPhase);
-enum OXC_FLAT_TYPE(MappedModifier) : uint8_t;
-typedef enum OXC_FLAT_TYPE(MappedModifier) OXC_FLAT_TYPE(MappedModifier);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ObjectMethodKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(UpdateOperator), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(UnaryOperator), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(LogicalOperator), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(BinaryOperator), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(AssignmentOperator), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(VariableDeclarationKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(FunctionType), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(FormalParameterKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ClassType), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(MethodDefinitionKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(MethodDefinitionType), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(PropertyDefinitionType), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(AccessorPropertyType), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ImportOrExportKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(WithClauseKeyword), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(TSTypeOperatorOperator), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(TSMethodSignatureKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(TSNamespaceDeclarationKind), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(Accessibility), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(ImportPhase), uint8_t);
+_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(MappedModifier), uint8_t);
 typedef struct OXC_FLAT_TYPE(GlobalKeyword) OXC_FLAT_TYPE(GlobalKeyword);
 typedef struct OXC_FLAT_TYPE(FunctionFlags) OXC_FLAT_TYPE(FunctionFlags);
 typedef struct OXC_FLAT_TYPE(MethodFlags) OXC_FLAT_TYPE(MethodFlags);
@@ -217,7 +198,7 @@ struct OXC_FLAT_TYPE(Span) {
 };
 
 /// Optional postorder node index, using `0xffff_ffff` as the absent sentinel.
-enum OXC_FLAT_TYPE(OptNode) : uint32_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(OptNode), uint32_t) {
     OXC_FLAT_TAG(NONE) = 4294967295,
 };
 
@@ -248,20 +229,20 @@ struct OXC_FLAT_TYPE(Buffer) {
     uintptr_t comments_len;
 };
 
-enum OXC_FLAT_TYPE(Language) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(Language), uint8_t) {
     OXC_FLAT_ENUM_LANGUAGE(JAVA_SCRIPT) = 0,
     OXC_FLAT_ENUM_LANGUAGE(TYPE_SCRIPT) = 1,
     OXC_FLAT_ENUM_LANGUAGE(TYPE_SCRIPT_DEFINITION) = 2,
 };
 
-enum OXC_FLAT_TYPE(ModuleKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ModuleKind), uint8_t) {
     OXC_FLAT_ENUM_MODULE_KIND(SCRIPT) = 0,
     OXC_FLAT_ENUM_MODULE_KIND(MODULE) = 1,
     OXC_FLAT_ENUM_MODULE_KIND(UNAMBIGUOUS) = 2,
     OXC_FLAT_ENUM_MODULE_KIND(COMMON_JS) = 3,
 };
 
-enum OXC_FLAT_TYPE(LanguageVariant) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(LanguageVariant), uint8_t) {
     OXC_FLAT_ENUM_LANGUAGE_VARIANT(STANDARD) = 0,
     OXC_FLAT_ENUM_LANGUAGE_VARIANT(JSX) = 1,
 };
@@ -304,7 +285,7 @@ struct OXC_FLAT_TYPE(Str) {
     uintptr_t len;
 };
 
-enum OXC_FLAT_TYPE(Severity) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(Severity), uint8_t) {
     OXC_FLAT_ENUM_SEVERITY(WARNING) = 0,
     OXC_FLAT_ENUM_SEVERITY(ERROR) = 1,
     OXC_FLAT_ENUM_SEVERITY(ADVICE) = 2,
@@ -350,7 +331,7 @@ struct OXC_FLAT_TYPE(NameSpan) {
     OXC_FLAT_TYPE(Str) name;
 };
 
-enum OXC_FLAT_TYPE(ImportNameTag) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ImportNameTag), uint8_t) {
     OXC_FLAT_ENUM_IMPORT_NAME(NAME) = 0,
     OXC_FLAT_ENUM_IMPORT_NAME(NAMESPACE_OBJECT) = 1,
     OXC_FLAT_ENUM_IMPORT_NAME(DEFAULT) = 2,
@@ -373,7 +354,7 @@ struct OXC_FLAT_TYPE(ImportEntry) {
     bool is_type;
 };
 
-enum OXC_FLAT_TYPE(ExportImportNameTag) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ExportImportNameTag), uint8_t) {
     OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(NAME) = 0,
     OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(ALL) = 1,
     OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(ALL_BUT_DEFAULT) = 2,
@@ -381,7 +362,7 @@ enum OXC_FLAT_TYPE(ExportImportNameTag) : uint8_t {
     OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(SOURCE) = 4,
 };
 
-enum OXC_FLAT_TYPE(ExportNameTag) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ExportNameTag), uint8_t) {
     OXC_FLAT_ENUM_EXPORT_NAME(NAME) = 0,
     OXC_FLAT_ENUM_EXPORT_NAME(DEFAULT) = 1,
     OXC_FLAT_ENUM_EXPORT_NAME(NULL) = 2,
@@ -401,13 +382,13 @@ struct OXC_FLAT_TYPE(ExportEntry) {
     bool is_type;
 };
 
-enum OXC_FLAT_TYPE(CommentPlacement) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(CommentPlacement), uint8_t) {
     OXC_FLAT_ENUM_COMMENT_PLACEMENT(LEADING) = 0,
     OXC_FLAT_ENUM_COMMENT_PLACEMENT(TRAILING) = 1,
     OXC_FLAT_ENUM_COMMENT_PLACEMENT(DANGLING) = 2,
 };
 
-enum OXC_FLAT_TYPE(CommentKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(CommentKind), uint8_t) {
     OXC_FLAT_ENUM_COMMENT_KIND(LINE) = 0,
     OXC_FLAT_ENUM_COMMENT_KIND(SINGLE_LINE_BLOCK) = 1,
     OXC_FLAT_ENUM_COMMENT_KIND(MULTI_LINE_BLOCK) = 2,
@@ -415,7 +396,7 @@ enum OXC_FLAT_TYPE(CommentKind) : uint8_t {
     OXC_FLAT_ENUM_COMMENT_KIND(HTML_CLOSE) = 3,
 };
 
-enum OXC_FLAT_TYPE(CommentPosition) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(CommentPosition), uint8_t) {
     OXC_FLAT_ENUM_COMMENT_POSITION(LEADING) = 0,
     OXC_FLAT_ENUM_COMMENT_POSITION(TRAILING) = 1,
 };
@@ -433,10 +414,10 @@ struct OXC_FLAT_TYPE(CommentNewlines) {
     uint8_t _ffizz_padding_0 : 6;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(CommentNewlines)) == 1, "OXC_FLAT_TYPE(CommentNewlines) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(CommentNewlines)) == 1, "OXC_FLAT_TYPE(CommentNewlines) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(CommentNewlines)) == 1, "OXC_FLAT_TYPE(CommentNewlines) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(CommentNewlines)) == 1, "OXC_FLAT_TYPE(CommentNewlines) alignment");
 
-enum OXC_FLAT_TYPE(CommentContent) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(CommentContent), uint8_t) {
     OXC_FLAT_ENUM_COMMENT_CONTENT(NONE) = 0,
     OXC_FLAT_ENUM_COMMENT_CONTENT(LEGAL) = 1,
     OXC_FLAT_ENUM_COMMENT_CONTENT(JSDOC) = 2,
@@ -473,7 +454,7 @@ struct OXC_FLAT_TYPE(Comment) {
 /// - From `identifier_name` up to but excluding `template_element`: use
 ///   data[i].text.offset only if data[i].text.len.in_bytes is false.
 /// For every other node use the compressed end stream described on Buffer.
-enum OXC_FLAT_TYPE(Tag) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(Tag), uint8_t) {
     OXC_FLAT_TAG(THIS_EXPRESSION) = 0,
     /// The comma token for a hole in an array expression.
     OXC_FLAT_TAG(ELISION) = 1,
@@ -694,8 +675,8 @@ struct OXC_FLAT_TYPE(TextLen) {
     uint32_t in_bytes : 1;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(TextLen)) == 4, "OXC_FLAT_TYPE(TextLen) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(TextLen)) == 4, "OXC_FLAT_TYPE(TextLen) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(TextLen)) == 4, "OXC_FLAT_TYPE(TextLen) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(TextLen)) == 4, "OXC_FLAT_TYPE(TextLen) alignment");
 
 /// When len.in_bytes, read bytes[offset..offset+len.len].
 /// Otherwise offset holds the original token
@@ -746,8 +727,8 @@ struct OXC_FLAT_TYPE(RegExpFlags) {
     uint8_t v : 1;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) alignment");
 
 /// Pattern bytes begin at offset. Length is little-endian u24. For lengths
 /// >= 0xffffff, len is all ones and a native u32 precedes the pattern.
@@ -771,7 +752,7 @@ struct OXC_FLAT_TYPE(Shorthand) {
     bool shorthand;
 };
 
-enum OXC_FLAT_TYPE(ObjectMethodKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ObjectMethodKind), uint8_t) {
     OXC_FLAT_ENUM_OBJECT_METHOD_KIND(METHOD) = 0,
     OXC_FLAT_ENUM_OBJECT_METHOD_KIND(GET) = 1,
     OXC_FLAT_ENUM_OBJECT_METHOD_KIND(SET) = 2,
@@ -803,7 +784,7 @@ struct OXC_FLAT_TYPE(NewExpression) {
     bool pure;
 };
 
-enum OXC_FLAT_TYPE(UpdateOperator) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(UpdateOperator), uint8_t) {
     OXC_FLAT_ENUM_UPDATE_OP(INCREMENT) = 0,
     OXC_FLAT_ENUM_UPDATE_OP(DECREMENT) = 1,
 };
@@ -818,7 +799,7 @@ struct OXC_FLAT_TYPE(UpdateExpression) {
     bool prefix;
 };
 
-enum OXC_FLAT_TYPE(UnaryOperator) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(UnaryOperator), uint8_t) {
     OXC_FLAT_ENUM_UNARY_OP(UNARY_PLUS) = 0,
     OXC_FLAT_ENUM_UNARY_OP(UNARY_NEGATION) = 1,
     OXC_FLAT_ENUM_UNARY_OP(LOGICAL_NOT) = 2,
@@ -837,7 +818,7 @@ struct OXC_FLAT_TYPE(UnaryExpression) {
 #endif
 };
 
-enum OXC_FLAT_TYPE(BinaryOperator) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(BinaryOperator), uint8_t) {
     OXC_FLAT_ENUM_BINARY_OP(EQUALITY) = 0,
     OXC_FLAT_ENUM_BINARY_OP(INEQUALITY) = 1,
     OXC_FLAT_ENUM_BINARY_OP(STRICT_EQUALITY) = 2,
@@ -871,7 +852,7 @@ struct OXC_FLAT_TYPE(BinaryExpression) {
 #endif
 };
 
-enum OXC_FLAT_TYPE(LogicalOperator) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(LogicalOperator), uint8_t) {
     OXC_FLAT_ENUM_LOGICAL_OP(OR) = 0,
     OXC_FLAT_ENUM_LOGICAL_OP(AND) = 1,
     OXC_FLAT_ENUM_LOGICAL_OP(COALESCE) = 2,
@@ -886,7 +867,7 @@ struct OXC_FLAT_TYPE(LogicalExpression) {
 #endif
 };
 
-enum OXC_FLAT_TYPE(AssignmentOperator) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(AssignmentOperator), uint8_t) {
     OXC_FLAT_ENUM_ASSIGN_OP(ASSIGN) = 0,
     OXC_FLAT_ENUM_ASSIGN_OP(ADDITION) = 1,
     OXC_FLAT_ENUM_ASSIGN_OP(SUBTRACTION) = 2,
@@ -924,7 +905,7 @@ struct OXC_FLAT_TYPE(AssignmentTargetPropertyIdentifier) {
     bool has_init;
 };
 
-enum OXC_FLAT_TYPE(VariableDeclarationKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(VariableDeclarationKind), uint8_t) {
     OXC_FLAT_ENUM_VAR_DECL_KIND(VAR) = 0,
     OXC_FLAT_ENUM_VAR_DECL_KIND(LET) = 1,
     OXC_FLAT_ENUM_VAR_DECL_KIND(CONST) = 2,
@@ -991,7 +972,7 @@ struct OXC_FLAT_TYPE(TypeAnnotation) {
     bool has_type_annotation;
 };
 
-enum OXC_FLAT_TYPE(FunctionType) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(FunctionType), uint8_t) {
     OXC_FLAT_ENUM_FUNCTION_TYPE(FUNCTION_DECLARATION) = 0,
     OXC_FLAT_ENUM_FUNCTION_TYPE(FUNCTION_EXPRESSION) = 1,
     OXC_FLAT_ENUM_FUNCTION_TYPE(TS_DECLARE_FUNCTION) = 2,
@@ -1017,8 +998,8 @@ struct OXC_FLAT_TYPE(FunctionFlags) {
     uint8_t _ffizz_padding_0 : 3;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(FunctionFlags)) == 1, "OXC_FLAT_TYPE(FunctionFlags) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(FunctionFlags)) == 1, "OXC_FLAT_TYPE(FunctionFlags) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(FunctionFlags)) == 1, "OXC_FLAT_TYPE(FunctionFlags) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(FunctionFlags)) == 1, "OXC_FLAT_TYPE(FunctionFlags) alignment");
 
 struct OXC_FLAT_TYPE(Function) {
     uint32_t subtree_size;
@@ -1026,7 +1007,7 @@ struct OXC_FLAT_TYPE(Function) {
     OXC_FLAT_TYPE(FunctionFlags) flags;
 };
 
-enum OXC_FLAT_TYPE(FormalParameterKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(FormalParameterKind), uint8_t) {
     OXC_FLAT_ENUM_FORMAL_PARAM_KIND(FORMAL_PARAMETER) = 0,
     OXC_FLAT_ENUM_FORMAL_PARAM_KIND(UNIQUE_FORMAL_PARAMETERS) = 1,
     OXC_FLAT_ENUM_FORMAL_PARAM_KIND(ARROW_FORMAL_PARAMETERS) = 2,
@@ -1038,7 +1019,7 @@ struct OXC_FLAT_TYPE(FormalParameters) {
     OXC_FLAT_TYPE(FormalParameterKind) kind;
 };
 
-enum OXC_FLAT_TYPE(Accessibility) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(Accessibility), uint8_t) {
     OXC_FLAT_TAG(NO_ACCESS) = 0,
     OXC_FLAT_TAG(PRIVATE) = 1,
     OXC_FLAT_TAG(PROTECTED) = 2,
@@ -1065,7 +1046,7 @@ struct OXC_FLAT_TYPE(YieldExpression) {
     bool delegate;
 };
 
-enum OXC_FLAT_TYPE(ClassType) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ClassType), uint8_t) {
     OXC_FLAT_ENUM_CLASS_TYPE(CLASS_DECLARATION) = 0,
     OXC_FLAT_ENUM_CLASS_TYPE(CLASS_EXPRESSION) = 1,
 };
@@ -1077,14 +1058,14 @@ struct OXC_FLAT_TYPE(Class) {
     bool is_abstract;
 };
 
-enum OXC_FLAT_TYPE(MethodDefinitionKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(MethodDefinitionKind), uint8_t) {
     OXC_FLAT_ENUM_METHOD_DEF_KIND(CONSTRUCTOR) = 0,
     OXC_FLAT_ENUM_METHOD_DEF_KIND(METHOD) = 1,
     OXC_FLAT_ENUM_METHOD_DEF_KIND(GET) = 2,
     OXC_FLAT_ENUM_METHOD_DEF_KIND(SET) = 3,
 };
 
-enum OXC_FLAT_TYPE(MethodDefinitionType) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(MethodDefinitionType), uint8_t) {
     OXC_FLAT_ENUM_METHOD_DEF_TYPE(METHOD_DEFINITION) = 0,
     OXC_FLAT_ENUM_METHOD_DEF_TYPE(TS_ABSTRACT_METHOD_DEFINITION) = 1,
 };
@@ -1104,8 +1085,8 @@ struct OXC_FLAT_TYPE(MethodFlags) {
     uint8_t _ffizz_padding_0 : 5;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(MethodFlags)) == 1, "OXC_FLAT_TYPE(MethodFlags) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(MethodFlags)) == 1, "OXC_FLAT_TYPE(MethodFlags) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(MethodFlags)) == 1, "OXC_FLAT_TYPE(MethodFlags) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(MethodFlags)) == 1, "OXC_FLAT_TYPE(MethodFlags) alignment");
 
 struct OXC_FLAT_TYPE(MethodDefinition) {
     uint32_t subtree_size;
@@ -1115,7 +1096,7 @@ struct OXC_FLAT_TYPE(MethodDefinition) {
     OXC_FLAT_TYPE(MethodFlags) flags;
 };
 
-enum OXC_FLAT_TYPE(PropertyDefinitionType) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(PropertyDefinitionType), uint8_t) {
     OXC_FLAT_ENUM_PROP_DEF_TYPE(PROPERTY_DEFINITION) = 0,
     OXC_FLAT_ENUM_PROP_DEF_TYPE(TS_ABSTRACT_PROPERTY_DEFINITION) = 1,
 };
@@ -1141,8 +1122,8 @@ struct OXC_FLAT_TYPE(PropertyFlags) {
     uint8_t _ffizz_padding_0 : 2;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(PropertyFlags)) == 1, "OXC_FLAT_TYPE(PropertyFlags) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(PropertyFlags)) == 1, "OXC_FLAT_TYPE(PropertyFlags) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(PropertyFlags)) == 1, "OXC_FLAT_TYPE(PropertyFlags) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(PropertyFlags)) == 1, "OXC_FLAT_TYPE(PropertyFlags) alignment");
 
 struct OXC_FLAT_TYPE(PropertyDefinition) {
     uint32_t subtree_size;
@@ -1151,7 +1132,7 @@ struct OXC_FLAT_TYPE(PropertyDefinition) {
     OXC_FLAT_TYPE(PropertyFlags) flags;
 };
 
-enum OXC_FLAT_TYPE(AccessorPropertyType) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(AccessorPropertyType), uint8_t) {
     OXC_FLAT_ENUM_ACCESSOR_PROP_TYPE(ACCESSOR_PROPERTY) = 0,
     OXC_FLAT_ENUM_ACCESSOR_PROP_TYPE(TS_ABSTRACT_ACCESSOR_PROPERTY) = 1,
 };
@@ -1171,8 +1152,8 @@ struct OXC_FLAT_TYPE(AccessorFlags) {
     uint8_t _ffizz_padding_0 : 5;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(AccessorFlags)) == 1, "OXC_FLAT_TYPE(AccessorFlags) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(AccessorFlags)) == 1, "OXC_FLAT_TYPE(AccessorFlags) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(AccessorFlags)) == 1, "OXC_FLAT_TYPE(AccessorFlags) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(AccessorFlags)) == 1, "OXC_FLAT_TYPE(AccessorFlags) alignment");
 
 struct OXC_FLAT_TYPE(AccessorProperty) {
     uint32_t subtree_size;
@@ -1181,7 +1162,7 @@ struct OXC_FLAT_TYPE(AccessorProperty) {
     OXC_FLAT_TYPE(AccessorFlags) flags;
 };
 
-enum OXC_FLAT_TYPE(ImportPhase) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ImportPhase), uint8_t) {
     OXC_FLAT_TAG(NO_PHASE) = 0,
     OXC_FLAT_TAG(SOURCE) = 1,
     OXC_FLAT_TAG(DEFER) = 2,
@@ -1193,7 +1174,7 @@ struct OXC_FLAT_TYPE(ImportExpression) {
     bool has_options;
 };
 
-enum OXC_FLAT_TYPE(ImportOrExportKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(ImportOrExportKind), uint8_t) {
     OXC_FLAT_ENUM_IMPORT_EXPORT_KIND(VALUE) = 0,
     OXC_FLAT_ENUM_IMPORT_EXPORT_KIND(TYPE) = 1,
 };
@@ -1211,7 +1192,7 @@ struct OXC_FLAT_TYPE(ModuleSpecifier) {
     OXC_FLAT_TYPE(ImportOrExportKind) kind;
 };
 
-enum OXC_FLAT_TYPE(WithClauseKeyword) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(WithClauseKeyword), uint8_t) {
     OXC_FLAT_ENUM_WITH_CLAUSE_KEYWORD(WITH) = 0,
     OXC_FLAT_ENUM_WITH_CLAUSE_KEYWORD(ASSERT) = 1,
 };
@@ -1242,7 +1223,7 @@ struct OXC_FLAT_TYPE(TsEnumMember) {
     bool has_initializer;
 };
 
-enum OXC_FLAT_TYPE(TSTypeOperatorOperator) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(TSTypeOperatorOperator), uint8_t) {
     OXC_FLAT_ENUM_TS_TYPE_OP(KEYOF) = 0,
     OXC_FLAT_ENUM_TS_TYPE_OP(UNIQUE) = 1,
     OXC_FLAT_ENUM_TS_TYPE_OP(READONLY) = 2,
@@ -1281,8 +1262,8 @@ struct OXC_FLAT_TYPE(TypeParameterFlags) {
     uint8_t _ffizz_padding_0 : 3;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(TypeParameterFlags)) == 1, "OXC_FLAT_TYPE(TypeParameterFlags) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(TypeParameterFlags)) == 1, "OXC_FLAT_TYPE(TypeParameterFlags) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(TypeParameterFlags)) == 1, "OXC_FLAT_TYPE(TypeParameterFlags) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(TypeParameterFlags)) == 1, "OXC_FLAT_TYPE(TypeParameterFlags) alignment");
 
 struct OXC_FLAT_TYPE(TsTypeParameter) {
     uint32_t subtree_size;
@@ -1312,7 +1293,7 @@ struct OXC_FLAT_TYPE(Signature) {
     bool has_return_type;
 };
 
-enum OXC_FLAT_TYPE(TSMethodSignatureKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(TSMethodSignatureKind), uint8_t) {
     OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(METHOD) = 0,
     OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(GET) = 1,
     OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(SET) = 2,
@@ -1335,7 +1316,7 @@ struct OXC_FLAT_TYPE(TsExternalModuleDeclaration) {
     bool declare;
 };
 
-enum OXC_FLAT_TYPE(TSNamespaceDeclarationKind) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(TSNamespaceDeclarationKind), uint8_t) {
     OXC_FLAT_ENUM_TS_NAMESPACE_KIND(MODULE) = 0,
     OXC_FLAT_ENUM_TS_NAMESPACE_KIND(NAMESPACE) = 1,
 };
@@ -1358,8 +1339,8 @@ struct OXC_FLAT_TYPE(GlobalKeyword) {
     uint32_t declare : 1;
 };
 #endif
-_Static_assert(sizeof(struct OXC_FLAT_TYPE(GlobalKeyword)) == 4, "OXC_FLAT_TYPE(GlobalKeyword) size");
-_Static_assert(_Alignof(struct OXC_FLAT_TYPE(GlobalKeyword)) == 4, "OXC_FLAT_TYPE(GlobalKeyword) alignment");
+_FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(GlobalKeyword)) == 4, "OXC_FLAT_TYPE(GlobalKeyword) size");
+_FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(GlobalKeyword)) == 4, "OXC_FLAT_TYPE(GlobalKeyword) alignment");
 
 struct OXC_FLAT_TYPE(TsGlobalDeclaration) {
     uint32_t subtree_size;
@@ -1381,7 +1362,7 @@ struct OXC_FLAT_TYPE(TsConstructorType) {
     bool is_abstract;
 };
 
-enum OXC_FLAT_TYPE(MappedModifier) : uint8_t {
+_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(MappedModifier), uint8_t) {
     OXC_FLAT_TAG(UNMODIFIED) = 0,
     OXC_FLAT_TAG(PLAIN) = 1,
     OXC_FLAT_TAG(PLUS) = 2,
@@ -1612,6 +1593,11 @@ union OXC_FLAT_TYPE(Data) {
     OXC_FLAT_TYPE(Interior) computed_key;
     OXC_FLAT_TYPE(Interior) class_heritage;
 };
+
+#undef _FFIZZ_ENUM_FWD
+#undef _FFIZZ_ENUM_BEGIN
+#undef _FFIZZ_STATIC_ASSERT
+#undef _FFIZZ_ALIGNOF
 
 #undef OXC_FLAT_ENUM_SEVERITY
 #undef OXC_FLAT_ENUM_IMPORT_NAME
