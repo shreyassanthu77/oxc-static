@@ -135,6 +135,16 @@ pub fn build(b: *std.Build) !void {
         });
         flat_mod.addObjectFile(archive);
 
+        const editor_mod = b.addModule("oxc_flat_editor", .{
+            .root_source_file = b.path("src/lib/flat_editor/root.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = false,
+            .imports = &.{
+                .{ .name = "oxc_flat", .module = flat_mod },
+            },
+        });
+
         const flat_tests = b.addTest(.{
             .root_module = b.createModule(.{
                 .root_source_file = b.path("src/lib/flat/tests.zig"),
@@ -147,6 +157,20 @@ pub fn build(b: *std.Build) !void {
         });
         test_step.dependOn(&b.addRunArtifact(flat_tests).step);
         check_step.dependOn(&flat_tests.step);
+
+        const editor_tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/lib/flat_editor/tests.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "oxc_flat", .module = flat_mod },
+                    .{ .name = "oxc_flat_editor", .module = editor_mod },
+                },
+            }),
+        });
+        test_step.dependOn(&b.addRunArtifact(editor_tests).step);
+        check_step.dependOn(&editor_tests.step);
 
         if (b.dep_prefix.len == 0) {
             @import("build/bench-memory.zig").addStep(b, target, oxc_mod, flat_mod);

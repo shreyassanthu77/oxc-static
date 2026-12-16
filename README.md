@@ -11,6 +11,7 @@ No Rust toolchain, libc, `libm`, or I/O required. Ships for [11 targets](#suppor
 | `oxc` | `liboxc_parser.a` | Upstream Oxc parser. Arena-allocated pointer AST, diagnostics, module records, optional regex AST. |
 | `oxc_semantic` | `liboxc_semantic.a` | Upstream Oxc semantic analysis (scopes, symbols, references). Layers on `oxc`. |
 | `oxc_flat` | `liboxc_flat.a` | Forked parser emitting a flat postorder SoA AST directly. Lower memory usage, dense `u32` node indices, diagnostics, module records, flat regex AST. |
+| `oxc_flat_editor` | Zig only | Replace subtrees in an `oxc_flat` AST, including during traversal. |
 
 Both parsers produce a full syntax tree with diagnostics and module records. Pick `oxc` if you want named struct fields (`expr.left`) or `oxc_semantic`; pick `oxc_flat` if you want [lower memory usage](#memory-benchmarks) and flat arrays you can index directly.
 
@@ -31,6 +32,7 @@ const dep = b.dependency("oxc_static", .{ .target = target, .optimize = optimize
 exe.root_module.addImport("oxc", dep.module("oxc"));
 // exe.root_module.addImport("oxc_semantic", dep.module("oxc_semantic")); // add to oxc
 // exe.root_module.addImport("oxc_flat", dep.module("oxc_flat"));         // standalone
+// exe.root_module.addImport("oxc_flat_editor", dep.module("oxc_flat_editor"));
 ```
 
 Pass `.local = true` to `b.dependency` to build from a local checkout instead of prebuilt archives.
@@ -256,6 +258,29 @@ while (try walk.next()) |event| switch (event) {
 ```
 
 Calling `walk.skip()` on `.enter` skips the subtree and its `.leave` event in O(1). Call `walk.reset(...)` to reuse the walker's stack across trees.
+
+### Editing a flat AST (Zig)
+
+[`oxc_flat_editor`](src/lib/flat_editor/root.zig) takes ownership of an `Ast` and lets you replace disjoint subtrees with parsed snippets, copied subtrees, or directly built nodes. For example, replace `b * c` with `f(x)`:
+
+```zig
+const Ast = @import("oxc_flat");
+const Editor = @import("oxc_flat_editor");
+const source = "a + b * c";
+var ast = Ast.parseExpression(gpa, source, .{});
+defer ast.deinit();
+
+var editor = Editor.take(&ast);
+defer editor.deinit();
+const repl = try editor.parseExpression("f(x)", .{});
+try editor.replace(.from(3), repl);
+var result = try editor.finish();
+defer result.deinit();
+```
+
+Stage reusable replacements with `parseExpression`, `parseStatement`, `parse`, `copySubtree` (clone from the edited tree), `copySubtreeFrom` (import from another `Ast.View`), or zero-FFI builders (`leaf`, `booleanLiteral`, `numericLiteral`, `text`, `regExpLiteral`, `begin`/`end`). Until `finish()`, use `try editor.walk(gpa)` to traverse the edited tree and call `try walk.replaceCurrent(subtree, .visit)` (or `.skip`) on original `.enter` events.
+
+`finish()` returns a regular `oxc_flat` AST. Compatible token-length leaf edits happen in place; other replacements require compaction. Original and `copySubtree()` nodes keep their original spans; parsed, built, and imported nodes use synthetic `(0, 0)` spans with text and regex patterns stored in `ast.bytes` so `decoded(node, source)` works with the original `source`. Comments and diagnostics still describe the original source, and edits invalidate the module record.
 
 ### C and C++
 
