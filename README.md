@@ -354,7 +354,7 @@ The `-linux` archives contain bare ELF objects. x86/x86-64 builds enable SSE4.1 
 **Peak** is maximum live bytes allocated during parsing; **Retained** is what remains after parsing finishes (including the regular parser's arena and module record). Savings show the percentage reduction from regular to flat.
 
 <!-- BEGIN memory benchmark -->
-`v0.163.0-patch2` · `x86_64-linux` · All sizes in KiB
+`v0.163.0-patch3` · `x86_64-linux` · All sizes in KiB
 
 | Input | Source | Regular peak | Flat peak | Peak savings | Regular retained | Flat retained | Retained savings |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
