@@ -1,6 +1,6 @@
 //! Direct postorder builder for the flat syntax tree ABI (`crate::types::Buffer`).
 //!
-//! All encoding invariants match `rslib/flat/src/lib.rs` and `rslib/flat/src/types.rs`.
+//! The ABI is defined in `src/lib/flat/types.zig`.
 
 use std::{fmt, ptr::NonNull};
 
@@ -10,7 +10,6 @@ use oxc_span::Span;
 use crate::{
     convert,
     regex_builder::{RegexBuilder, RegexCheckpoint},
-    regions::{RegionBuilder, RegionCheckpoint},
     types::{self, Buffer, Data, OptRegexNode, RegexBuffer, Tag, Text, TextLen},
 };
 #[cfg(feature = "regular_expression")]
@@ -39,7 +38,6 @@ pub struct FlatCheckpoint {
     bytes_len: u32,
     comments_len: u32,
     regex: RegexCheckpoint,
-    regions: Option<RegionCheckpoint>,
 }
 
 impl FlatCheckpoint {
@@ -84,17 +82,12 @@ pub struct FlatBuilder<'a> {
     end_bits: Vec<u64>,
     bytes: Vec<u8>,
     regex: RegexBuilder,
-    regions: Option<RegionBuilder>,
     source: &'a [u8],
 }
 
 impl<'a> FlatBuilder<'a> {
     /// Create a new empty builder referencing `source` for plain-text elision checks.
     pub fn new(source: &'a [u8]) -> Self {
-        Self::for_parser(source, false)
-    }
-
-    pub(crate) fn for_parser(source: &'a [u8], regions: bool) -> Self {
         // Start on the same power-of-two growth curve as Vec. Bound speculative
         // storage to ~512 KiB even for a huge comment, string, or invalid input.
         let rows = (source.len() / 10).clamp(8, 1 << 15).next_power_of_two();
@@ -108,9 +101,19 @@ impl<'a> FlatBuilder<'a> {
             end_bits: Vec::with_capacity(chunks),
             bytes: Vec::new(),
             regex: RegexBuilder::new(),
-            regions: regions.then(|| RegionBuilder::new(rows)),
             source,
         }
+    }
+
+    /// Flat equivalent of `Program::dummy` for invalid sources and fatal errors.
+    pub(crate) fn dummy_program(source_type: oxc_span::SourceType) -> (Self, Node) {
+        let mut flat = Self::new(&[]);
+        let mut data = ZERO;
+        data.program.source_type = encode_source_type(source_type);
+        let program = flat
+            .close(flat.mark(), Tag::Program, Span::new(0, 0), data)
+            .expect("empty program fits in flat buffer");
+        (flat, program)
     }
 
     /// Record the current node index before emitting an interior node's children.
@@ -118,27 +121,6 @@ impl<'a> FlatBuilder<'a> {
     pub fn mark(&self) -> Mark {
         debug_assert!(self.tags.len() <= u32::MAX as usize);
         Mark(self.tags.len() as u32)
-    }
-
-    /// Start a structural subtree. `close` will finish its region.
-    #[inline]
-    pub(crate) fn region_mark(&mut self) -> Mark {
-        let mark = self.mark();
-        self.open_region(mark);
-        mark
-    }
-
-    #[inline]
-    pub(crate) fn open_region(&mut self, mark: Mark) {
-        if let Some(regions) = &mut self.regions {
-            regions.open(Node(mark.0));
-        }
-    }
-
-    pub(crate) fn open_class_region(&mut self, decorators: Mark) {
-        if let Some(regions) = &mut self.regions {
-            regions.open_class(Node(decorators.0));
-        }
     }
 
     /// Number of nodes currently emitted.
@@ -175,9 +157,6 @@ impl<'a> FlatBuilder<'a> {
             "close() called with leaf tag {tag:?}"
         );
         debug_assert!((mark.0 as usize) <= self.tags.len());
-        if tag.is_region() && let Some(regions) = &mut self.regions {
-            regions.close(Node(self.tags.len() as u32));
-        }
         self.push(mark.0 as usize, span, tag, data)
     }
 
@@ -483,7 +462,6 @@ impl<'a> FlatBuilder<'a> {
             bytes_len: self.bytes.len() as u32,
             comments_len,
             regex: self.regex.checkpoint(),
-            regions: self.regions.as_ref().map(RegionBuilder::checkpoint),
         }
     }
 
@@ -503,9 +481,6 @@ impl<'a> FlatBuilder<'a> {
         }
         self.bytes.truncate(cp.bytes_len as usize);
         self.regex.rewind(cp.regex);
-        if let (Some(regions), Some(checkpoint)) = (&mut self.regions, cp.regions) {
-            regions.rewind(checkpoint);
-        }
     }
 
     /// Freeze all parallel arrays and comments into owned FFI buffers.
@@ -534,7 +509,6 @@ impl<'a> FlatBuilder<'a> {
             bytes_len,
             comments,
             comments_len,
-            regions: self.regions.map_or_else(types::RegionBuffer::empty, RegionBuilder::finish),
         };
         (buffer, self.regex.finish())
     }
@@ -617,7 +591,7 @@ const fn tag_category(tag: Tag) -> u8 {
     }
 }
 
-pub(crate) fn freeze<T>(items: Vec<T>) -> (NonNull<T>, usize) {
+fn freeze<T>(items: Vec<T>) -> (NonNull<T>, usize) {
     let slice = Box::leak(items.into_boxed_slice());
     (NonNull::from(&mut *slice).cast(), slice.len())
 }

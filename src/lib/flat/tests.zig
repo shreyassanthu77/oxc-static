@@ -284,77 +284,6 @@ test "Ast structure: postorder layout, subtreeSize and childrenReverse" {
     try testing.expect(children.next() == null);
 }
 
-test "regions: preorder navigation and stackless postorder runs" {
-    var ast = Ast.parse(testing.allocator, "function f() { if (x) {} } f();", .{});
-    defer ast.deinit();
-    const v = ast.view();
-    const r = v.regions;
-    const Id = Ast.types.RegionId;
-    const expected = [_]Ast.types.Tag{ .program, .function, .formal_parameters, .function_body, .if_statement, .block_statement };
-    try testing.expectEqual(expected.len, r.first.len);
-    try testing.expectEqualSlices(u32, &.{ 6, 6, 3, 6, 6, 6 }, r.after);
-    try testing.expectEqual(Id.from(2), r.firstChild(Id.from(1)).?);
-    try testing.expectEqual(Id.from(3), r.nextSibling(Id.from(2)).?);
-    try testing.expect(r.firstChild(Id.from(2)) == null);
-    try testing.expect(r.nextSibling(Id.from(3)) == null);
-
-    var walk = v.regionWalk();
-    var current: ?Id = null;
-    var entered: usize = 0;
-    var row: usize = 0;
-    while (walk.next()) |event| switch (event) {
-        .enter => |id| {
-            try testing.expectEqual(entered, id.index());
-            try testing.expectEqual(expected[entered], v.tags[r.last[entered].index()]);
-            try testing.expectEqual(current, r.parent[entered].unwrap());
-            try testing.expectEqual(row, r.first[entered].index());
-            current = id;
-            entered += 1;
-        },
-        .nodes => |run| {
-            try testing.expectEqual(row, run.start);
-            try testing.expect(run.end > row);
-            row = run.end;
-        },
-        .leave => |id| {
-            try testing.expectEqual(id, current.?);
-            try testing.expectEqual(row, r.last[id.index()].index() + 1);
-            current = r.parent[id.index()].unwrap();
-        },
-    };
-    try testing.expect(current == null);
-    try testing.expectEqual(v.tags.len, row);
-    try testing.expectEqual(expected.len, entered);
-}
-
-test "regions: skip an expression subtree, including nested arrows, and visit trailing rows" {
-    const source = "use(x => () => x, y => y)";
-    var ast = Ast.parseExpression(testing.allocator, source, .{});
-    defer ast.deinit();
-    const v = ast.view();
-    const r = v.regions;
-    var walk = v.regionWalk();
-    try testing.expectEqual(1, walk.next().?.nodes.end);
-    const first = walk.next().?.enter;
-    try testing.expect(r.parent[first.index()].unwrap() == null);
-    walk.skip();
-    const second = walk.next().?.enter;
-    try testing.expectEqual(r.nextSibling(first).?, second);
-    try testing.expectEqualStrings("y => y", v.span(r.last[second.index()]).text(source));
-    walk.skip();
-    try testing.expectEqual(v.root().index(), walk.next().?.nodes.start);
-    try testing.expect(walk.next() == null);
-
-    var plain = Ast.parseExpression(testing.allocator, source, .{ .regions = false });
-    defer plain.deinit();
-    const pv = plain.view();
-    try testing.expectEqual(0, pv.regions.first.len);
-    try testing.expectEqualSlices(Ast.types.Tag, v.tags, pv.tags);
-    var all = pv.regionWalk();
-    try testing.expectEqual(v.tags.len, all.next().?.nodes.end);
-    try testing.expect(all.next() == null);
-}
-
 test "Walk: enter/leave pairing, skip and reusable start across ASTs" {
     const src1 = "a + b * c";
     var ast1 = Ast.parseExpression(testing.allocator, src1, .{});
@@ -681,12 +610,10 @@ test "Ast columns are natively mutable, view() is immutable, and deinit leaves e
     try testing.expectEqualStrings(source, v.span(v.root()).text(source));
     var children = v.childrenReverse(v.root());
     try testing.expect(children.next() != null);
-    var rw = v.regionWalk();
-    try testing.expectEqual(.program, v.tags[v.regions.last[rw.next().?.enter.index()].index()]);
+    try testing.expectEqual(.program, v.tags[v.root().index()]);
 
     // deinit resets to Ast.empty and can be called unconditionally.
     ast.deinit();
     try testing.expectEqual(0, ast.tags.len);
-    try testing.expectEqual(0, ast.regions.first.len);
     ast.deinit();
 }

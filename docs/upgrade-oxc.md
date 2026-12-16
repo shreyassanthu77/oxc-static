@@ -83,6 +83,7 @@ If upstream added, renamed, or changed AST nodes, enum variants, or node metadat
 1. Update `src/lib/flat/types.zig`.
    - Keep `ffizz` 32-bit-safe layout constraints in mind: `Data` must stay 8 bytes wide with no pointer/`usize` fields; use `extern struct` and explicit integer-backed enums; follow Zig 0.17 conventions (`@backingInt` / `@fromBackingInt`, see `AGENTS.md`).
    - Preserve the `Tag` ordering invariants documented in `src/lib/flat/types.zig` (token-length leaves -> `Text` leaves -> compressed-end leaves -> interior nodes starting at `program`).
+   - Bump `OXC_FLAT_ABI_VERSION` in the C preamble for incompatible ABI changes, including changes to tag values. `build.zig` checks this version before linking a prebuilt flat archive.
 2. Regenerate Rust and C flat ABI bindings:
    ```sh
    zig build flat-types

@@ -70,7 +70,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     pub(crate) fn parse_function_body(&mut self) -> Node {
-        let mark = self.flat.region_mark();
+        let mark = self.flat.mark();
         let start = self.cur_start();
         let opening_span = self.cur_token().span();
         self.expect(Kind::LCurly);
@@ -118,7 +118,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         } else {
             None
         };
-        let params_mark = self.flat.region_mark();
+        let params_mark = self.flat.mark();
         let (_count, _rest) = self.parse_formal_parameters_list(func_kind, opening_span);
         self.expect(Kind::RParen);
 
@@ -155,7 +155,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         } else {
             None
         };
-        let params_mark = self.flat.region_mark();
+        let params_mark = self.flat.mark();
         let (_count, _rest) = self.parse_formal_parameters_list(func_kind, opening_span);
         self.expect(Kind::RParen);
 
@@ -468,7 +468,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         modifiers: &Modifiers,
     ) -> Node {
         let mark = id.map_or_else(|| self.flat.mark(), |id| Mark(self.flat.subtree_start(id)));
-        self.flat.open_region(mark);
         let ctx = self.ctx;
         // `new.target` is allowed in a function's parameters and body (but not arrow
         // functions, which are parsed via `parse_function_body` directly). Neither is at

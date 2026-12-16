@@ -121,9 +121,9 @@ pub fn regExpLiteral(self: *Editor, pattern: []const u8, flags: Ast.types.RegExp
 
 /// Begin building an interior node; emit its children in visitor order, then
 /// call `end(mark, data)`.
-pub fn begin(self: *Editor, tag: Ast.types.Tag) !Mark {
+pub fn begin(self: *Editor, tag: Ast.types.Tag) Mark {
     std.debug.assert(self.state.tree != null);
-    return self.state.staging.begin(self.state.tree.?.allocator, tag);
+    return self.state.staging.begin(tag);
 }
 
 /// Finish an interior node started by `begin`. `data.subtree_size` is filled in

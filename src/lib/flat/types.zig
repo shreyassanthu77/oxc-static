@@ -50,30 +50,6 @@ pub const OptNode = enum(u32) {
     const ffizz = .{ .c_macro = "OXC_FLAT_TAG", .c_case = .upper, .rust_case = .upper };
 };
 
-/// Preorder index in the structural region columns, independent of AST node IDs.
-pub const RegionId = enum(u32) {
-    _,
-
-    pub inline fn index(self: RegionId) usize {
-        return @backingInt(self);
-    }
-
-    pub inline fn from(i: usize) RegionId {
-        return @fromBackingInt(@as(u32, @intCast(i)));
-    }
-};
-
-pub const OptRegionId = enum(u32) {
-    none = 0xffff_ffff,
-    _,
-
-    pub inline fn unwrap(self: OptRegionId) ?RegionId {
-        return if (self == .none) null else @fromBackingInt(@backingInt(self));
-    }
-
-    const ffizz = .{ .c_macro = "OXC_FLAT_REGION_ID", .c_case = .upper, .rust_case = .upper };
-};
-
 /// Postorder index of a node in a flat regex buffer.
 pub const RegexNode = enum(u32) {
     _,
@@ -136,18 +112,6 @@ pub const Buffer = extern struct {
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
     comments: [*]Comment,
     comments_len: usize,
-    regions: RegionBuffer,
-};
-
-/// Preorder structural regions, owned by the same result as the AST.
-/// [first, last] is the inclusive postorder AST range; tags[last] is the kind.
-/// [i, after[i]) is the preorder region subtree. Roots have no parent.
-pub const RegionBuffer = extern struct {
-    first: [*]Node,
-    last: [*]Node,
-    parent: [*]OptRegionId,
-    after: [*]u32,
-    len: usize,
 };
 
 /// Parallel postorder arrays for parsed regular expression ASTs.
@@ -175,8 +139,6 @@ pub const Options = extern struct {
     /// Collect static import/export module records (keep the source alive until deinit).
     /// Ignored when parsing an expression.
     module_record: bool = true,
-    /// Emit the structural region index for programs and expressions.
-    regions: bool = true,
 };
 
 /// Release once with `oxc_flat_free`, including on error.
@@ -638,34 +600,6 @@ pub const Tag = enum(u8) {
 
     pub inline fn isText(self: Tag) bool {
         return !self.hasTokenLen() and @backingInt(self) < @backingInt(Tag.template_element);
-    }
-
-    pub inline fn isRegion(self: Tag) bool {
-        return switch (self) {
-            .program,
-            .block_statement,
-            .if_statement,
-            .do_while_statement,
-            .while_statement,
-            .for_statement,
-            .for_in_statement,
-            .for_of_statement,
-            .with_statement,
-            .switch_statement,
-            .switch_case,
-            .labeled_statement,
-            .try_statement,
-            .catch_clause,
-            .function,
-            .formal_parameters,
-            .function_body,
-            .arrow_function_expression,
-            .class,
-            .class_body,
-            .static_block,
-            => true,
-            else => false,
-        };
     }
 
     const ffizz = .{
@@ -1822,7 +1756,10 @@ comptime {
 const ffizz = .{
     .c_type_macro = "OXC_FLAT_TYPE",
     .c_macro_defaults = false,
+    // Bump OXC_FLAT_ABI_VERSION for incompatible changes to the flat ABI.
     .c_preamble =
+    \\#define OXC_FLAT_ABI_VERSION 1
+    \\
     \\/* Override either macro before including this header to choose your own
     \\ * type and enumerator names. The exported function symbols stay the same. */
     \\#ifndef OXC_FLAT_TYPE
@@ -1862,7 +1799,6 @@ const ffizz = .{
     \\#define OXC_FLAT_ENUM_TS_TYPE_OP(name) OXC_FLAT_TAG(TS_TYPE_OP_##name)
     \\#define OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(name) OXC_FLAT_TAG(TS_METHOD_SIG_KIND_##name)
     \\#define OXC_FLAT_ENUM_TS_NAMESPACE_KIND(name) OXC_FLAT_TAG(TS_NAMESPACE_KIND_##name)
-    \\#define OXC_FLAT_REGION_ID(name) OXC_FLAT_TAG(REGION_ID_##name)
     \\#define OXC_FLAT_REGEX_NODE(name) OXC_FLAT_TAG(REGEX_NODE_##name)
     \\#define OXC_FLAT_REGEX_TAG(name) OXC_FLAT_TAG(REGEX_##name)
     \\#define OXC_FLAT_ENUM_BOUNDARY_KIND(name) OXC_FLAT_TAG(BOUNDARY_KIND_##name)
@@ -1902,7 +1838,6 @@ const ffizz = .{
     \\#undef OXC_FLAT_ENUM_TS_TYPE_OP
     \\#undef OXC_FLAT_ENUM_TS_METHOD_SIG_KIND
     \\#undef OXC_FLAT_ENUM_TS_NAMESPACE_KIND
-    \\#undef OXC_FLAT_REGION_ID
     \\#undef OXC_FLAT_REGEX_NODE
     \\#undef OXC_FLAT_REGEX_TAG
     \\#undef OXC_FLAT_ENUM_BOUNDARY_KIND
@@ -1987,7 +1922,6 @@ const ffizz = .{
     \\    options.preserve_parens = true;
     \\    options.allow_v8_intrinsics = false;
     \\    options.module_record = true;
-    \\    options.regions = true;
     \\    return options;
     \\}
     \\

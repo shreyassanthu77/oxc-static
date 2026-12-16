@@ -65,7 +65,6 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
             allow_v8_intrinsics: options.allow_v8_intrinsics,
             enable_ident_hashes: false,
             module_record: options.module_record && !expression,
-            regions: options.regions,
         });
     let mut module_record = None;
     let (buffer, regex, errors, panicked, is_flow_language) = if expression {
@@ -456,11 +455,6 @@ unsafe fn free_buffer(buffer: Buffer) {
         free_slice(buffer.end_bits, chunks);
         free_slice(buffer.bytes, buffer.bytes_len);
         free_slice(buffer.comments, buffer.comments_len);
-        let regions = buffer.regions;
-        free_slice(regions.first, regions.len);
-        free_slice(regions.last, regions.len);
-        free_slice(regions.parent, regions.len);
-        free_slice(regions.after, regions.len);
     }
 }
 
@@ -478,7 +472,6 @@ fn empty_buffer() -> Buffer {
         bytes_len: 0,
         comments: freeze(Vec::new()).0,
         comments_len: 0,
-        regions: types::RegionBuffer::empty(),
     }
 }
 

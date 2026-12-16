@@ -76,7 +76,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         decorators_mark: Mark,
     ) -> Node {
         let pre_class_end = self.flat.len() as u32;
-        self.flat.open_class_region(decorators_mark);
         self.expect(Kind::Class);
 
         // Move span start to decorator position if this is a class expression.
@@ -254,7 +253,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     fn parse_class_body(&mut self) -> Node {
-        let mark = self.flat.region_mark();
+        let mark = self.flat.mark();
         let start = self.cur_start();
         self.context_remove(Context::Decorator, |p| {
             p.parse_normal_list_breakable(Kind::LCurly, Kind::RCurly, |p| {
@@ -493,7 +492,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     /// `ClassStaticBlockStatementList` :
     ///    `StatementList`[~Yield, +Await, ~Return]
     fn parse_class_static_block(&mut self, start: u32) -> Node {
-        let mark = self.flat.region_mark();
+        let mark = self.flat.mark();
         self.bump_any(); // bump `static`
         self.context(
             Context::In | Context::Await | Context::NewTarget,

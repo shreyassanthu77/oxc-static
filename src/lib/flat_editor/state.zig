@@ -2,7 +2,7 @@
 //!
 //! A redirected original subtree `[start, end)` fills `tags[start..end]` with
 //! `marker` (255) and writes `Redirect{ .size = end - start, .target }` to both
-//! `links[start]` (read by forward/region walks) and `links[end - 1]` (read by
+//! `links[start]` (read during compaction) and `links[end - 1]` (read by
 //! reverse child walks). `Redirect.size` intentionally shares offset 0 with
 //! `types.Data.subtree_size`.
 const std = @import("std");
@@ -51,7 +51,7 @@ pub fn replace(self: *State, target: types.Node, replacement: Staging.Subtree) !
     const tag = self.staging.tags.items[j];
     const data = self.staging.data.items[j];
     if (inlineEnd(tree.tags[i], tree.data[i]) and inlineEnd(tag, data)) {
-        // Compatible leaf edit: no compressed ends, byte pool or structural indices change.
+        // Compatible leaf edit: no compressed ends, byte pool or subtree sizes change.
         if (std.debug.runtime_safety) {
             if (self.patched.capacity() == 0) {
                 self.patched = try .initEmpty(tree.allocator, self.tags.len);
@@ -72,8 +72,7 @@ pub fn replace(self: *State, target: types.Node, replacement: Staging.Subtree) !
     self.has_edits = true;
     self.has_redirects = true;
 
-    // Mark the whole range to catch overlapping edits. Forward/region walks read
-    // the first link, while reverse child iteration reads the last.
+    // Mark the whole range to catch overlapping edits.
     @memset(self.tags[range.start..range.end], marker);
     const redirect: Redirect = .{ .size = old_size, .target = replacement };
     self.links[range.start] = redirect;
@@ -96,11 +95,6 @@ pub inline fn slotSize(self: *const State, i: usize) u32 {
     // `marker` (255) >= Tag.program and `Redirect.size` shares offset 0 with
     // `Data.subtree_size`, so one comparison covers all three slot kinds.
     return if (self.tags[i] < @backingInt(types.Tag.program)) 1 else self.links[i].size;
-}
-
-pub fn nextMarker(self: *const State, start: usize) usize {
-    if (!self.has_redirects) return self.tags.len;
-    return std.mem.findScalarPos(u8, self.tags, start, marker) orelse self.tags.len;
 }
 
 pub inline fn subtreeRange(view: Ast.View, node: types.Node) Staging.Range {

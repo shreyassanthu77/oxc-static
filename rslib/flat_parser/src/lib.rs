@@ -19,7 +19,6 @@ mod list;
 mod modifiers;
 mod module_record;
 mod regex_builder;
-mod regions;
 mod source;
 mod state;
 mod top_level_await;
@@ -148,9 +147,6 @@ pub struct ParseOptions {
 
     /// Collect static import/export entries in addition to tracking module syntax.
     pub module_record: bool,
-
-    /// Emit preorder structural regions alongside the postorder AST.
-    pub regions: bool,
 }
 
 impl Default for ParseOptions {
@@ -163,7 +159,6 @@ impl Default for ParseOptions {
             allow_v8_intrinsics: false,
             enable_ident_hashes: true,
             module_record: false,
-            regions: true,
         }
     }
 }
@@ -211,15 +206,11 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
     /// Main entry point: parse a program directly into a flat [`Buffer`].
     pub fn parse(self) -> FlatParserReturn<'a> {
         let Self { allocator, source_text, source_type, options, config } = self;
-        let config_any: &dyn Any = &config;
-        let Ok(source) = ValidSource::from_str(source_text, source_type, allocator) else {
-            return invalid_flat_parser_return(
-                diagnostics::overlong_source(),
-                source_type,
-                allocator,
-                options.regions,
-            );
+        let source = match ValidSource::from_str(source_text, source_type, allocator) {
+            Ok(source) => source,
+            Err(error) => return invalid_parser_return(error, source_type, allocator),
         };
+        let config_any: &dyn Any = &config;
 
         if config_any.is::<NoTokensParserConfig>() {
             #[inline(never)]
@@ -311,21 +302,14 @@ pub fn parse_regex(
 /// Create the return value for a source which failed validation (see [`ValidSource`]).
 #[cold]
 #[inline(never)]
-fn invalid_flat_parser_return<'a>(
-    error: ParserDiagnostic<'_>,
+fn invalid_parser_return<'a>(
+    error: ParserDiagnostic<'a>,
     source_type: SourceType,
     allocator: &'a Allocator,
-    regions: bool,
 ) -> FlatParserReturn<'a> {
     let source_type =
         if source_type.is_unambiguous() { source_type.with_script(true) } else { source_type };
-    let mut flat = FlatBuilder::for_parser(&[], regions);
-    let mark = flat.region_mark();
-    let mut data = ZERO;
-    data.program.source_type = flat_builder::encode_source_type(source_type);
-    let _ = flat
-        .close(mark, Tag::Program, Span::new(0, 0), data)
-        .expect("empty program fits in flat buffer");
+    let (flat, _) = FlatBuilder::dummy_program(source_type);
     let (buffer, regex) = flat.finish(&[]);
     FlatParserReturn {
         buffer,
@@ -416,7 +400,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             prev_token_end: 0,
             state: ParserState::new(allocator),
             ctx: Self::default_context(source_type, options),
-            flat: FlatBuilder::for_parser(source_text.as_bytes(), options.regions),
+            flat: FlatBuilder::new(source_text.as_bytes()),
             module_record_builder: ModuleRecordBuilder::new(allocator, source_type),
             is_ts: source_type.is_typescript(),
         }
@@ -442,7 +426,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
     ) -> FlatParserReturn<'a> {
         let mut parser = Self::new(source, options, config, brand_origin);
 
-        let mut program_node = parser.parse_program();
+        let mut program = parser.parse_program();
         let mut has_fatal_error = false;
 
         if let Some(fatal_error) = parser.fatal_error.take() {
@@ -454,23 +438,14 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
                 parser.error(fatal_error.error);
             }
 
-            // Reset flat buffer to an empty Program node on fatal error.
-            parser.flat = FlatBuilder::for_parser(&[], options.regions);
-            let mark = parser.flat.region_mark();
-            let span = Span::new(0, 0);
-            let mut data = ZERO;
-            data.program.source_type = flat_builder::encode_source_type(parser.source_type);
-            program_node = parser
-                .flat
-                .close(mark, Tag::Program, span, data)
-                .expect("empty program fits in flat buffer");
+            (parser.flat, program) = FlatBuilder::dummy_program(parser.source_type);
         }
 
         parser.check_unfinished_errors();
 
         let mut is_flow_language = false;
         let mut errors = Diagnostics::new();
-        // Only check for `@flow` if the file failed to parse.
+        // only check for `@flow` if the file failed to parse.
         if (!parser.lexer.errors.is_empty() || !parser.errors.is_empty())
             && let Some(error) = parser.flow_error()
         {
@@ -510,9 +485,9 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
                         .map(ParserDiagnostic::into_diagnostic),
                 );
             }
-            let mut data = parser.flat.data(program_node);
+            let mut data = parser.flat.data(program);
             data.program.source_type = flat_builder::encode_source_type(resolved_source_type);
-            parser.flat.patch_data(program_node, data);
+            parser.flat.patch_data(program, data);
         }
 
         let (buffer, regex) = parser.flat.finish(&parser.lexer.trivia_builder.comments);
@@ -582,7 +557,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
 
     #[expect(clippy::cast_possible_truncation)]
     fn parse_program(&mut self) -> Node {
-        let mark = self.flat.region_mark();
+        let mark = self.flat.mark();
         self.token = self.lexer.first_token();
 
         self.parse_hashbang();

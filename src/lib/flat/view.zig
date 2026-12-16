@@ -1,7 +1,6 @@
 //! Immutable, non-owning view of a flat syntax tree's columns.
 const std = @import("std");
 const types = @import("types.zig");
-const Regions = @import("regions.zig");
 const Regex = @import("regex.zig");
 const Walk = @import("walk.zig");
 const View = @This();
@@ -14,7 +13,6 @@ end_bases: []const u32 = &.{},
 end_bits: []const u64 = &.{},
 bytes: []const u8 = &.{},
 comments: []const types.Comment = &.{},
-regions: Regions.View = .empty,
 regex: Regex.View = .empty,
 
 pub const empty: View = .{};
@@ -26,12 +24,6 @@ pub fn root(self: View) types.Node {
 /// Top-down preorder traversal starting at `root_node`.
 pub fn walk(self: View, gpa: std.mem.Allocator, root_node: types.Node) std.mem.Allocator.Error!Walk {
     return Walk.init(gpa, self.tags, self.data, root_node);
-}
-
-/// Visit structural boundaries and uninterrupted runs of postorder nodes.
-/// With regions disabled a nonempty AST yields a single run.
-pub fn regionWalk(self: View) Regions.Walk {
-    return .{ .regions = self.regions, .len = self.tags.len };
 }
 
 pub fn end(self: View, n: types.Node) u32 {

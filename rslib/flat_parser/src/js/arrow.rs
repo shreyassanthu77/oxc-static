@@ -504,11 +504,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         Some((self.flat_close(mark, Tag::CallExpression, self.end_span(start), data), false))
     }
 
-    /// These fast paths only contain an identifier or no parameters. Once
-    /// committed, both regions start at the same row, with the arrow outermost.
     fn close_simple_arrow_params(&mut self, mark: Mark, span: Span) {
-        self.flat.open_region(mark);
-        self.flat.open_region(mark);
         let mut data = ZERO;
         data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
         self.flat_close(mark, Tag::FormalParameters, span, data);
@@ -702,7 +698,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     fn parse_parenthesized_arrow_function_head(&mut self) -> ArrowFunctionHead {
-        let mark = self.flat.region_mark();
+        let mark = self.flat.mark();
         let start = self.cur_start();
         let r#async = self.eat(Kind::Async);
 

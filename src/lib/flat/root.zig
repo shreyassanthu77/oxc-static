@@ -7,7 +7,6 @@ const Ast = @This();
 pub const types = @import("types.zig");
 pub const View = @import("view.zig");
 pub const Walk = @import("walk.zig");
-pub const Regions = @import("regions.zig");
 pub const Regex = @import("regex.zig");
 
 tags: []types.Tag = &.{},
@@ -18,7 +17,6 @@ end_bases: []u32 = &.{},
 end_bits: []u64 = &.{},
 bytes: []u8 = &.{},
 comments: []types.Comment = &.{},
-regions: Regions = .empty,
 regex: Regex = .empty,
 diagnostics: []const types.Diagnostic = &.{},
 module_record: ?*const types.ModuleRecord = null,
@@ -64,7 +62,6 @@ pub fn view(self: *const Ast) View {
         .end_bits = self.end_bits,
         .bytes = self.bytes,
         .comments = self.comments,
-        .regions = self.regions.view(),
         .regex = self.regex.view(),
     };
 }
@@ -81,7 +78,6 @@ fn init(allocator: std.mem.Allocator, raw: types.ParseResult) Ast {
         .end_bits = if (chunks == 0) &.{} else buffer.end_bits[0..chunks],
         .bytes = if (buffer.bytes_len == 0) &.{} else buffer.bytes[0..buffer.bytes_len],
         .comments = if (buffer.comments_len == 0) &.{} else buffer.comments[0..buffer.comments_len],
-        .regions = Regions.fromBuffer(buffer.regions),
         .regex = Regex.fromBuffer(raw.regex),
         .diagnostics = if (raw.diagnostics_len == 0) &.{} else raw.diagnostics_ptr.?[0..raw.diagnostics_len],
         .module_record = raw.module_record,

@@ -10,7 +10,6 @@ data: std.ArrayList(types.Data) = .empty,
 starts: std.ArrayList(u32) = .empty,
 ends: std.ArrayList(u32) = .empty,
 bytes: std.ArrayList(u8) = .empty,
-regions: Regions = .empty,
 regex: Regex = .empty,
 /// Offsets in `bytes` holding a non-none `OptRegexNode` for `in_bytes` regex
 /// literals, relocated once during compaction.
@@ -34,7 +33,6 @@ pub const Subtree = enum(u32) {
 pub const Mark = struct {
     start: u32,
     tag: types.Tag,
-    region: types.OptRegionId,
 };
 
 pub fn deinit(self: *Staging, gpa: Allocator) void {
@@ -43,7 +41,6 @@ pub fn deinit(self: *Staging, gpa: Allocator) void {
     self.starts.deinit(gpa);
     self.ends.deinit(gpa);
     self.bytes.deinit(gpa);
-    self.regions.deinit(gpa);
     self.regex.deinit(gpa);
     self.regex_byte_offsets.deinit(gpa);
     self.* = .{};
@@ -93,25 +90,20 @@ pub fn regExpLiteral(self: *Staging, gpa: Allocator, pattern: []const u8, flags:
     return self.appendRow(gpa, .reg_exp_literal, row_data, 0, 0);
 }
 
-pub fn begin(self: *Staging, gpa: Allocator, tag: types.Tag) !Mark {
+pub fn begin(self: *Staging, tag: types.Tag) Mark {
     std.debug.assert(!tag.isLeaf());
-    if (self.tags.items.len >= std.math.maxInt(u32)) return error.TooManyNodes;
-    const start: u32 = @intCast(self.tags.items.len);
-    const region = if (tag.isRegion()) try self.regions.open(gpa, .from(start)) else types.OptRegionId.none;
     self.open_depth += 1;
-    return .{ .start = start, .tag = tag, .region = region };
+    return .{ .start = @intCast(self.tags.items.len), .tag = tag };
 }
 
 pub fn end(self: *Staging, gpa: Allocator, mark: Mark, data: types.Data) !Subtree {
     std.debug.assert(self.open_depth > 0);
-    std.debug.assert(mark.region == .none or mark.region == self.regions.current);
     const size = std.math.add(u32, @intCast(self.tags.items.len - mark.start), 1) catch
         return error.TooManyNodes;
     var row_data = data;
     row_data.subtree_size = size;
     const sub = try self.appendRow(gpa, mark.tag, row_data, 0, 0);
     self.open_depth -= 1;
-    if (mark.region.unwrap()) |rid| self.regions.close(rid, .from(sub.index()));
     return sub;
 }
 
@@ -129,11 +121,10 @@ pub fn copySubtree(
     const sub_end = node.index() + 1;
     const sub_start = sub_end - view.subtreeSize(node);
     const count = sub_end - sub_start;
-    if (self.tags.items.len + count > std.math.maxInt(u32)) return error.TooManyNodes;
+    if (count > std.math.maxInt(u32) - self.tags.items.len) return error.TooManyNodes;
 
     const saved_nodes = self.tags.items.len;
     const saved_bytes = self.bytes.items.len;
-    const saved_regions = self.regions.len();
     const saved_regex_nodes = self.regex.tags.items.len;
     const saved_regex_bytes = self.regex.bytes.items.len;
     const saved_regex_offsets = self.regex_byte_offsets.items.len;
@@ -143,7 +134,6 @@ pub fn copySubtree(
         self.starts.shrinkRetainingCapacity(saved_nodes);
         self.ends.shrinkRetainingCapacity(saved_nodes);
         self.bytes.shrinkRetainingCapacity(saved_bytes);
-        self.regions.shrink(saved_regions);
         self.regex.shrink(saved_regex_nodes, saved_regex_bytes);
         self.regex_byte_offsets.shrinkRetainingCapacity(saved_regex_offsets);
     }
@@ -204,10 +194,6 @@ pub fn copySubtree(
         self.data.appendAssumeCapacity(row_data);
         self.starts.appendAssumeCapacity(start_pos);
         self.ends.appendAssumeCapacity(end_pos);
-    }
-
-    if (!view.tags[sub_end - 1].isLeaf() and view.regions.first.len != 0) {
-        try self.regions.copyRange(gpa, view.regions, sub_start, sub_end, saved_nodes);
     }
 
     return .from(self.tags.items.len - 1);
@@ -319,119 +305,6 @@ pub const Range = struct {
 
     pub inline fn len(self: Range) usize {
         return self.end - self.start;
-    }
-};
-
-// Lower bound in preorder, excluding ancestors that share the first row.
-pub fn regionStart(r: Ast.Regions.View, start: usize, end_idx: usize) usize {
-    var lo: usize = 0;
-    var hi = r.first.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
-        const first = r.first[mid].index();
-        if (first < start or (first == start and r.last[mid].index() >= end_idx))
-            lo = mid + 1
-        else
-            hi = mid;
-    }
-    return lo;
-}
-
-const Regions = struct {
-    first: std.ArrayList(types.Node) = .empty,
-    last: std.ArrayList(types.Node) = .empty,
-    parent: std.ArrayList(types.OptRegionId) = .empty,
-    after: std.ArrayList(u32) = .empty,
-    current: types.OptRegionId = .none,
-
-    const empty: Regions = .{};
-
-    fn deinit(self: *Regions, gpa: Allocator) void {
-        self.first.deinit(gpa);
-        self.last.deinit(gpa);
-        self.parent.deinit(gpa);
-        self.after.deinit(gpa);
-        self.* = .empty;
-    }
-
-    fn len(self: *const Regions) usize {
-        return self.first.items.len;
-    }
-
-    fn shrink(self: *Regions, new_len: usize) void {
-        self.first.shrinkRetainingCapacity(new_len);
-        self.last.shrinkRetainingCapacity(new_len);
-        self.parent.shrinkRetainingCapacity(new_len);
-        self.after.shrinkRetainingCapacity(new_len);
-    }
-
-    pub fn view(self: *const Regions) Ast.Regions.View {
-        return .{
-            .first = self.first.items,
-            .last = self.last.items,
-            .parent = self.parent.items,
-            .after = self.after.items,
-        };
-    }
-
-    fn open(self: *Regions, gpa: Allocator, first_node: types.Node) !types.OptRegionId {
-        if (self.first.items.len >= std.math.maxInt(u32)) return error.TooManyNodes;
-        try self.first.ensureUnusedCapacity(gpa, 1);
-        try self.last.ensureUnusedCapacity(gpa, 1);
-        try self.parent.ensureUnusedCapacity(gpa, 1);
-        try self.after.ensureUnusedCapacity(gpa, 1);
-        const id: u32 = @intCast(self.first.items.len);
-        self.first.appendAssumeCapacity(first_node);
-        self.last.appendAssumeCapacity(undefined);
-        self.parent.appendAssumeCapacity(self.current);
-        self.after.appendAssumeCapacity(undefined);
-        const opt: types.OptRegionId = @fromBackingInt(id);
-        self.current = opt;
-        return opt;
-    }
-
-    fn close(self: *Regions, id: types.RegionId, last_node: types.Node) void {
-        const i = id.index();
-        self.last.items[i] = last_node;
-        self.after.items[i] = @intCast(self.first.items.len);
-        self.current = self.parent.items[i];
-    }
-
-    fn copyRange(
-        self: *Regions,
-        gpa: Allocator,
-        src: Ast.Regions.View,
-        sub_start: usize,
-        sub_end: usize,
-        base_node: usize,
-    ) !void {
-        const r_start = regionStart(src, sub_start, sub_end);
-        var r_end = r_start;
-        while (r_end < src.first.len and src.first[r_end].index() < sub_end) {
-            r_end = src.after[r_end];
-        }
-        const count = r_end - r_start;
-        if (count == 0) return;
-
-        const base_reg = self.first.items.len;
-        if (base_reg + count >= std.math.maxInt(u32)) return error.TooManyNodes;
-        try self.first.ensureUnusedCapacity(gpa, count);
-        try self.last.ensureUnusedCapacity(gpa, count);
-        try self.parent.ensureUnusedCapacity(gpa, count);
-        try self.after.ensureUnusedCapacity(gpa, count);
-
-        for (r_start..r_end) |k| {
-            self.first.appendAssumeCapacity(.from(base_node + (src.first[k].index() - sub_start)));
-            self.last.appendAssumeCapacity(.from(base_node + (src.last[k].index() - sub_start)));
-            const new_parent: types.OptRegionId = if (src.parent[k].unwrap()) |p| blk: {
-                if (p.index() >= r_start) {
-                    break :blk @fromBackingInt(@as(u32, @intCast(base_reg + (p.index() - r_start))));
-                }
-                break :blk self.current;
-            } else self.current;
-            self.parent.appendAssumeCapacity(new_parent);
-            self.after.appendAssumeCapacity(@intCast(base_reg + (src.after[k] - r_start)));
-        }
     }
 };
 

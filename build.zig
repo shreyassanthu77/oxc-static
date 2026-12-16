@@ -215,14 +215,15 @@ const Oxc = struct {
         const flat = for (b.available_deps) |dep| {
             if (std.mem.eql(u8, dep[0], flat_dep_name)) {
                 const pkg = try b.dependencyLazy(flat_dep_name, .{});
-                // The result is returned by value. An older archive without
-                // region columns would silently corrupt the Zig result.
+                // ParseResult crosses the ABI by value. A mismatched archive
+                // can corrupt memory even when every symbol resolves.
                 b.dependOnFileContents(pkg.path("oxc_flat.h"));
                 const header = try pkg.builder.root.openFile(b.graph.io, "oxc_flat.h", .{});
                 defer header.close(b.graph.io);
                 var reader = header.reader(b.graph.io, &.{});
                 const contents = try reader.interface.allocRemaining(b.allocator, .unlimited);
-                if (std.mem.find(u8, contents, "OXC_FLAT_TYPE(RegionBuffer)") == null) {
+                const expected = flatAbiVersion(@embedFile("include/oxc_flat.h")).?;
+                if (!std.mem.eql(u8, flatAbiVersion(contents) orelse "", expected)) {
                     b.root.access(b.graph.io, "rslib/Cargo.toml", .{}) catch break null;
                     break (try getLocalLib(b, target)).flat;
                 }
@@ -235,6 +236,11 @@ const Oxc = struct {
             .semantic = semantic.path("liboxc_semantic.a"),
             .flat = flat,
         };
+    }
+
+    fn flatAbiVersion(header: []const u8) ?[]const u8 {
+        _, const rest = std.mem.cut(u8, header, "#define OXC_FLAT_ABI_VERSION ") orelse return null;
+        return std.mem.trimEnd(u8, std.mem.sliceTo(rest, '\n'), "\r");
     }
 
     fn getLocalLib(b: *std.Build, target: std.Build.ResolvedTarget) !Libs {

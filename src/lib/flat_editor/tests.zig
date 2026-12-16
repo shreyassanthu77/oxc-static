@@ -129,13 +129,12 @@ test "parseStatement replaces one function with another and rejects invalid or m
     var expected = Ast.parse(gpa, "function newFn(b) { return b * 2; } const x = oldFn(2);", .{});
     defer expected.deinit();
 
-    try testing.expectEqualSlices(Ast.types.Tag, expected.tags, result.tags);
-    try testing.expectEqualDeep(expected.regions, result.regions);
+    try expectSameTreeShape(expected.view(), result.view());
     const rv = result.view();
     try testing.expectEqualStrings("newFn", rv.decoded(find(&result, .binding_identifier), source).?);
 }
 
-test "copySubtree unwraps and clones preserving original spans, and begin/end wraps with regions" {
+test "begin/end wrap a copied subtree while preserving its original spans" {
     const source = "if (cond) { keep(a + b); }";
     var original = Ast.parse(gpa, source, .{});
     defer original.deinit();
@@ -147,9 +146,9 @@ test "copySubtree unwraps and clones preserving original spans, and begin/end wr
     defer editor.deinit();
 
     // Wrap the existing call in a new block_statement > expression_statement > unary `!call`.
-    const block_mark = try editor.begin(.block_statement);
-    const stmt_mark = try editor.begin(.expression_statement);
-    const unary_mark = try editor.begin(.unary_expression);
+    const block_mark = editor.begin(.block_statement);
+    const stmt_mark = editor.begin(.expression_statement);
+    const unary_mark = editor.begin(.unary_expression);
     _ = try editor.copySubtree(call_node);
     _ = try editor.end(unary_mark, .{
         .unary_expression = .{ .subtree_size = 0, .operator = .logical_not },
@@ -165,8 +164,7 @@ test "copySubtree unwraps and clones preserving original spans, and begin/end wr
     var expected = Ast.parse(gpa, "{ !keep(a + b); }", .{});
     defer expected.deinit();
 
-    try testing.expectEqualSlices(Ast.types.Tag, expected.tags, result.tags);
-    try testing.expectEqualDeep(expected.regions, result.regions);
+    try expectSameTreeShape(expected.view(), result.view());
     const rv = result.view();
     // Cloned call kept its real span into `source`!
     try testing.expectEqualStrings("keep(a + b)", rv.span(find(&result, .call_expression)).text(source));
@@ -197,7 +195,7 @@ test "copySubtreeFrom detaches from external Ast immediately and direct builders
     try testing.expectEqual(3.5, rv.data[find(&result, .numeric_literal).index()].numeric_literal);
 }
 
-test "compact rebuilds regions when replacing an inner block starting an enclosing block" {
+test "compact updates enclosing subtree sizes when replacing their first child" {
     var original = Ast.parse(gpa, "{{old();} tail();}", .{});
     defer original.deinit();
 
@@ -212,11 +210,10 @@ test "compact rebuilds regions when replacing an inner block starting an enclosi
     var expected = Ast.parse(gpa, "{use(()=>x); tail();}", .{});
     defer expected.deinit();
 
-    try testing.expectEqualSlices(Ast.types.Tag, expected.tags, result.tags);
-    try testing.expectEqualDeep(expected.regions, result.regions);
+    try expectSameTreeShape(expected.view(), result.view());
 }
 
-test "compact mixed growth and shrinkage, byte pools, comments and regions" {
+test "compact mixed growth and shrinkage, byte pools and comments" {
     const source = "// hi\nfunction f(){return x + big(a,b,c);} if (y) { old(); }";
     var original = Ast.parse(gpa, source, .{});
     defer original.deinit();
@@ -253,28 +250,25 @@ test "compact mixed growth and shrinkage, byte pools, comments and regions" {
     var result = try editor.finish();
     defer result.deinit();
     const rv = result.view();
-    const ev = expected.view();
-    try testing.expectEqualSlices(Ast.types.Tag, expected.tags, result.tags);
-    for (result.tags, 0..) |_, i| try testing.expectEqual(ev.subtreeSize(.from(i)), rv.subtreeSize(.from(i)));
-    try testing.expectEqualDeep(expected.regions, result.regions);
+    try expectSameTreeShape(expected.view(), rv);
     try testing.expectEqualStrings("wrap", rv.decoded(find(&result, .identifier_reference), source).?);
     try testing.expectEqualStrings("a", rv.decoded(find(&result, .template_element), source).?);
     try testing.expectEqual(rv.root(), result.comments[0].node);
     try testing.expect(result.module_record == null);
 }
 
-test "finish can retry after allocation failure and handles root growth without regions" {
+test "finish can retry after allocation failure and handles root growth" {
     const source = "x";
     var failing = testing.FailingAllocator.init(gpa, .{});
-    var original = Ast.parseExpression(failing.allocator(), source, .{ .regions = false });
+    var original = Ast.parseExpression(failing.allocator(), source, .{});
     defer original.deinit();
 
     var editor = Editor.take(&original);
     defer editor.deinit();
-    const repl = try editor.parseExpression("a + f(1)", .{ .regions = false });
+    const repl = try editor.parseExpression("a + f(1)", .{});
     try editor.replace(.from(0), repl);
 
-    var expected = Ast.parseExpression(gpa, "a + f(1)", .{ .regions = false });
+    var expected = Ast.parseExpression(gpa, "a + f(1)", .{});
     defer expected.deinit();
 
     const live = failing.allocated_bytes - failing.freed_bytes;
@@ -287,8 +281,7 @@ test "finish can retry after allocation failure and handles root growth without 
         };
         defer result.deinit();
         const rv = result.view();
-        try testing.expectEqualSlices(Ast.types.Tag, expected.tags, result.tags);
-        try testing.expectEqual(0, result.regions.first.len);
+        try expectSameTreeShape(expected.view(), rv);
         try testing.expectEqualStrings("f", rv.decoded(.from(1), source).?);
         return;
     }
@@ -431,6 +424,13 @@ test "parse program replacement and synthetic directive decoding" {
     const rv = result.view();
     try testing.expectEqualStrings("use strict", rv.decoded(find(&result, .directive), source).?);
     try testing.expectEqualStrings("b", rv.decoded(find(&result, .binding_identifier), source).?);
+}
+
+fn expectSameTreeShape(expected: Ast.View, actual: Ast.View) !void {
+    try testing.expectEqualSlices(Ast.types.Tag, expected.tags, actual.tags);
+    for (0..expected.tags.len) |i| {
+        try testing.expectEqual(expected.subtreeSize(.from(i)), actual.subtreeSize(.from(i)));
+    }
 }
 
 fn find(ast: *const Ast, tag: Ast.types.Tag) Ast.types.Node {

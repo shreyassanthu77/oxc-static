@@ -22,7 +22,6 @@ pub fn compact(s: *State) !void {
     @memcpy(out.bytes[0..tree.bytes.len], tree.bytes);
     @memcpy(out.bytes[tree.bytes.len..], staging.bytes.items);
 
-    out.regions = try buildRegions(gpa, s);
     if (staging.regex.tags.items.len != 0) {
         out.regex = try mergeRegex(gpa, tree.regex, staging);
         // Relocate embedded OptRegexNode headers for `in_bytes` regex literals once.
@@ -53,7 +52,7 @@ pub fn compact(s: *State) !void {
             try copyStagedSubtree(gpa, tree.bytes.len, tree.regex.tags.len, staging, &out, &end_writer, &deltas, src, link, &dst);
             src += link.size;
         } else {
-            const end = s.nextMarker(src);
+            const end = std.mem.findScalarPos(u8, s.tags, src, State.marker) orelse s.tags.len;
             try copyOriginalRun(gpa, tree_view, &out, &end_writer, &deltas, src, end, &dst);
             src = end;
         }
@@ -136,7 +135,6 @@ const OwnedColumns = struct {
     data: []types.Data,
     starts: []u32,
     bytes: []u8,
-    regions: Ast.Regions = .empty,
     regex: ?Ast.Regex = null,
 
     fn alloc(gpa: Allocator, len: usize, pool_len: usize) !OwnedColumns {
@@ -155,7 +153,6 @@ const OwnedColumns = struct {
         gpa.free(self.data);
         gpa.free(self.starts);
         gpa.free(self.bytes);
-        freeRegions(gpa, self.regions);
         if (self.regex) |regex| freeRegex(gpa, regex);
     }
 
@@ -169,7 +166,6 @@ const OwnedColumns = struct {
         gpa.free(tree.end_bits);
         gpa.free(tree.ends);
         gpa.free(tree.bytes);
-        freeRegions(gpa, tree.regions);
 
         tree.tags = self.tags;
         tree.data = self.data;
@@ -178,7 +174,6 @@ const OwnedColumns = struct {
         tree.end_bits = ends.bits;
         tree.ends = ends.ends;
         tree.bytes = self.bytes;
-        tree.regions = self.regions;
         const root = tree.view().root();
         for (tree.comments) |*comment| comment.node = root;
         tree.raw.?.buffer = .{
@@ -194,13 +189,6 @@ const OwnedColumns = struct {
             .bytes_len = self.bytes.len,
             .comments = tree.raw.?.buffer.comments,
             .comments_len = tree.comments.len,
-            .regions = .{
-                .first = self.regions.first.ptr,
-                .last = self.regions.last.ptr,
-                .parent = self.regions.parent.ptr,
-                .after = self.regions.after.ptr,
-                .len = self.regions.first.len,
-            },
         };
         if (self.regex) |regex| {
             freeRegex(gpa, tree.regex);
@@ -265,115 +253,6 @@ const EndWriter = struct {
         return .{ .bases = self.bases, .bits = self.bits, .ends = owned_ends };
     }
 };
-
-fn buildRegions(gpa: Allocator, s: *const State) !Ast.Regions {
-    const Region = struct { first: types.Node, last: types.Node, parent: types.OptRegionId, after: u32 };
-    const Cursor = struct {
-        regions: Ast.Regions.View,
-        row: usize = 0,
-        upcoming: usize = 0,
-        current: ?types.RegionId = null,
-        // Next redirect index (or `tags.len`) in original; exclusive subtree end in staging.
-        limit: usize,
-    };
-
-    var list: std.MultiArrayList(Region) = .empty;
-    defer list.deinit(gpa);
-
-    const orig_len = s.tags.len;
-    const staging = &s.staging;
-    const staged_regions = staging.regions.view();
-
-    // Parent links double as the stack of open output regions.
-    var open: types.OptRegionId = .none;
-    var out_row: usize = 0;
-    var cursor: Cursor = .{ .regions = s.tree.?.regions.view(), .limit = s.nextMarker(0) };
-    var saved: ?Cursor = null;
-
-    while (true) {
-        const regions = cursor.regions;
-        const row = cursor.row;
-        var end = cursor.limit;
-
-        if (cursor.current) |id| {
-            const after = regions.last[id.index()].index() + 1;
-            if (row == after) {
-                cursor.current = regions.parent[id.index()].unwrap();
-                const i = open.unwrap().?.index();
-                const cols = list.slice();
-                cols.items(.last)[i] = .from(out_row - 1);
-                cols.items(.after)[i] = @intCast(list.len);
-                open = cols.items(.parent)[i];
-                continue;
-            }
-            end = @min(end, after);
-        }
-
-        if (cursor.upcoming < regions.first.len) {
-            const first = regions.first[cursor.upcoming].index();
-            if (row == first) {
-                const last = regions.last[cursor.upcoming];
-                if (row < cursor.limit or (saved == null and last.index() >= row + s.links[row].size)) {
-                    cursor.current = .from(cursor.upcoming);
-                    cursor.upcoming += 1;
-                    try list.append(gpa, .{ .first = .from(out_row), .last = undefined, .parent = open, .after = undefined });
-                    open = @fromBackingInt(@as(u32, @intCast(list.len - 1)));
-                    continue;
-                }
-            }
-            end = @min(end, first);
-        }
-
-        if (row < end) {
-            out_row += end - row;
-            cursor.row = end;
-            continue;
-        }
-
-        // Reached `cursor.limit`: finish a staged subtree, end the walk, or jump into a redirect.
-        if (saved) |base| {
-            cursor = base;
-            saved = null;
-            continue;
-        }
-        if (row == orig_len) break;
-
-        const link = s.links[row];
-        cursor.row = row + link.size;
-        cursor.limit = s.nextMarker(cursor.row);
-        while (cursor.upcoming < regions.first.len and regions.first[cursor.upcoming].index() < cursor.row) {
-            cursor.upcoming = regions.after[cursor.upcoming];
-        }
-
-        const sub = staging.subtreeRange(link.target);
-        if (!staging.tags.items[sub.end - 1].isLeaf()) {
-            const first = Staging.regionStart(staged_regions, sub.start, sub.end);
-            if (first < staged_regions.first.len and staged_regions.first[first].index() < sub.end) {
-                saved = cursor;
-                cursor = .{ .regions = staged_regions, .row = sub.start, .limit = sub.end, .upcoming = first };
-                continue;
-            }
-        }
-        out_row += sub.len();
-    }
-    std.debug.assert(out_row == s.result_len and open == .none);
-
-    var out: Ast.Regions = .empty;
-    errdefer freeRegions(gpa, out);
-    const cols = list.slice();
-    out.first = try gpa.dupe(types.Node, cols.items(.first));
-    out.last = try gpa.dupe(types.Node, cols.items(.last));
-    out.parent = try gpa.dupe(types.OptRegionId, cols.items(.parent));
-    out.after = try gpa.dupe(u32, cols.items(.after));
-    return out;
-}
-
-fn freeRegions(gpa: Allocator, regions: Ast.Regions) void {
-    gpa.free(regions.first);
-    gpa.free(regions.last);
-    gpa.free(regions.parent);
-    gpa.free(regions.after);
-}
 
 fn mergeRegex(gpa: Allocator, orig: Ast.Regex, staging: *const Staging) !Ast.Regex {
     const extra_tags = staging.regex.tags.items;

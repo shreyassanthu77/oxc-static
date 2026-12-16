@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define OXC_FLAT_ABI_VERSION 1
+
 /* Override either macro before including this header to choose your own
  * type and enumerator names. The exported function symbols stay the same. */
 #ifndef OXC_FLAT_TYPE
@@ -45,7 +47,6 @@
 #define OXC_FLAT_ENUM_TS_TYPE_OP(name) OXC_FLAT_TAG(TS_TYPE_OP_##name)
 #define OXC_FLAT_ENUM_TS_METHOD_SIG_KIND(name) OXC_FLAT_TAG(TS_METHOD_SIG_KIND_##name)
 #define OXC_FLAT_ENUM_TS_NAMESPACE_KIND(name) OXC_FLAT_TAG(TS_NAMESPACE_KIND_##name)
-#define OXC_FLAT_REGION_ID(name) OXC_FLAT_TAG(REGION_ID_##name)
 #define OXC_FLAT_REGEX_NODE(name) OXC_FLAT_TAG(REGEX_NODE_##name)
 #define OXC_FLAT_REGEX_TAG(name) OXC_FLAT_TAG(REGEX_##name)
 #define OXC_FLAT_ENUM_BOUNDARY_KIND(name) OXC_FLAT_TAG(BOUNDARY_KIND_##name)
@@ -74,14 +75,10 @@ typedef struct OXC_FLAT_TYPE(Span) OXC_FLAT_TYPE(Span);
 /// Postorder index of a node in a flat syntax tree buffer.
 typedef uint32_t OXC_FLAT_TYPE(Node);
 _FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(OptNode), uint32_t);
-/// Preorder index in the structural region columns, independent of AST node IDs.
-typedef uint32_t OXC_FLAT_TYPE(RegionId);
-_FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(OptRegionId), uint32_t);
 /// Postorder index of a node in a flat regex buffer.
 typedef uint32_t OXC_FLAT_TYPE(RegexNode);
 _FFIZZ_ENUM_FWD(OXC_FLAT_TYPE(OptRegexNode), uint32_t);
 typedef struct OXC_FLAT_TYPE(Buffer) OXC_FLAT_TYPE(Buffer);
-typedef struct OXC_FLAT_TYPE(RegionBuffer) OXC_FLAT_TYPE(RegionBuffer);
 typedef struct OXC_FLAT_TYPE(RegexBuffer) OXC_FLAT_TYPE(RegexBuffer);
 typedef struct OXC_FLAT_TYPE(Options) OXC_FLAT_TYPE(Options);
 typedef struct OXC_FLAT_TYPE(ParseResult) OXC_FLAT_TYPE(ParseResult);
@@ -240,24 +237,9 @@ _FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(OptNode), uint32_t) {
     OXC_FLAT_TAG(NONE) = 4294967295,
 };
 
-_FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(OptRegionId), uint32_t) {
-    OXC_FLAT_REGION_ID(NONE) = 4294967295,
-};
-
 /// Optional postorder regex node index, using `0xffff_ffff` as the absent sentinel.
 _FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(OptRegexNode), uint32_t) {
     OXC_FLAT_REGEX_NODE(NONE) = 4294967295,
-};
-
-/// Preorder structural regions, owned by the same result as the AST.
-/// [first, last] is the inclusive postorder AST range; tags[last] is the kind.
-/// [i, after[i]) is the preorder region subtree. Roots have no parent.
-struct OXC_FLAT_TYPE(RegionBuffer) {
-    OXC_FLAT_TYPE(Node) *first;
-    OXC_FLAT_TYPE(Node) *last;
-    OXC_FLAT_TYPE(OptRegionId) *parent;
-    uint32_t *after;
-    uintptr_t len;
 };
 
 /// Parallel arrays owned by the parse result.
@@ -285,7 +267,6 @@ struct OXC_FLAT_TYPE(Buffer) {
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
     OXC_FLAT_TYPE(Comment) *comments;
     uintptr_t comments_len;
-    OXC_FLAT_TYPE(RegionBuffer) regions;
 };
 
 /// Parallel postorder arrays for parsed regular expression ASTs.
@@ -340,8 +321,6 @@ struct OXC_FLAT_TYPE(Options) {
     /// Collect static import/export module records (keep the source alive until deinit).
     /// Ignored when parsing an expression.
     bool module_record;
-    /// Emit the structural region index for programs and expressions.
-    bool regions;
 };
 
 /// Release once with `oxc_flat_free`, including on error.
@@ -1904,7 +1883,6 @@ union OXC_FLAT_TYPE(RegexData) {
 #undef OXC_FLAT_ENUM_TS_TYPE_OP
 #undef OXC_FLAT_ENUM_TS_METHOD_SIG_KIND
 #undef OXC_FLAT_ENUM_TS_NAMESPACE_KIND
-#undef OXC_FLAT_REGION_ID
 #undef OXC_FLAT_REGEX_NODE
 #undef OXC_FLAT_REGEX_TAG
 #undef OXC_FLAT_ENUM_BOUNDARY_KIND
@@ -1989,7 +1967,6 @@ static inline OXC_FLAT_TYPE(Options) oxc_flat_options_default(void) {
     options.preserve_parens = true;
     options.allow_v8_intrinsics = false;
     options.module_record = true;
-    options.regions = true;
     return options;
 }
 
