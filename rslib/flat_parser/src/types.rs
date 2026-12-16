@@ -1331,14 +1331,17 @@ impl RegExpFlags {
     }
 }
 
-/// Pattern text is sliced from source using span and flags.
-/// When `parse_regular_expression` is enabled and valid, `pattern` is the
-/// postorder root of the regex AST in `ParseResult.regex`.
+/// When `in_bytes` is false: pattern text is sliced from source using span and
+/// flags, and `pattern` is the postorder root of the regex AST in
+/// `ParseResult.regex` when `parse_regular_expression` is enabled and valid.
+/// When `in_bytes` is true: `pattern` stores a byte-pool offset in `Buffer.bytes`
+/// pointing to `[OptRegexNode][len: u32][pattern UTF-8 bytes]`.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct RegExpLiteral {
     pub pattern: OptRegexNode,
     pub flags: RegExpFlags,
+    pub in_bytes: bool,
 }
 
 /// At offset: raw, then cooked if present. Each is prefixed by its byte

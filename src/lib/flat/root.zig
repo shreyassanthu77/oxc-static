@@ -4,31 +4,30 @@ const std = @import("std");
 const oxc_alloc = @import("oxc_alloc");
 const Ast = @This();
 
-comptime {
-    _ = oxc_alloc;
-}
-
 pub const types = @import("types.zig");
+pub const View = @import("view.zig");
 pub const Walk = @import("walk.zig");
 pub const Regions = @import("regions.zig");
 pub const Regex = @import("regex.zig");
 
-tags: []const types.Tag,
-data: []const types.Data,
-starts: []const u32,
-ends: []const u32,
-end_bases: []const u32,
-end_bits: []const u64,
-bytes: []const u8,
-comments: []const types.Comment,
-regions: Regions,
-regex: Regex,
-diagnostics: []const types.Diagnostic,
-module_record: ?*const types.ModuleRecord,
-panicked: bool,
-is_flow_language: bool,
-allocator: std.mem.Allocator,
-raw: types.ParseResult,
+tags: []types.Tag = &.{},
+data: []types.Data = &.{},
+starts: []u32 = &.{},
+ends: []u32 = &.{},
+end_bases: []u32 = &.{},
+end_bits: []u64 = &.{},
+bytes: []u8 = &.{},
+comments: []types.Comment = &.{},
+regions: Regions = .empty,
+regex: Regex = .empty,
+diagnostics: []const types.Diagnostic = &.{},
+module_record: ?*const types.ModuleRecord = null,
+panicked: bool = false,
+is_flow_language: bool = false,
+allocator: std.mem.Allocator = .failing,
+raw: ?types.ParseResult = null,
+
+pub const empty: Ast = .{};
 
 /// Keep the source alive until deinit when requesting a module record.
 pub fn parse(allocator: std.mem.Allocator, source: []const u8, options: types.Options) Ast {
@@ -46,115 +45,27 @@ pub fn parseExpression(allocator: std.mem.Allocator, source: []const u8, options
 }
 
 pub fn deinit(self: *Ast) void {
-    const prev = oxc_alloc.setTlsAllocator(self.allocator);
-    defer oxc_alloc.restoreTlsAllocator(prev);
-    oxc_flat_free(self.raw);
-    self.* = undefined;
-}
-
-pub fn root(self: *const Ast) types.Node {
-    return types.Node.from(self.tags.len - 1);
-}
-
-/// Visit structural boundaries and uninterrupted runs of postorder nodes.
-/// With regions disabled a nonempty AST yields a single run.
-pub fn regionWalk(self: *const Ast) Regions.Walk {
-    return .{ .regions = &self.regions, .len = self.tags.len };
-}
-
-pub fn end(self: *const Ast, n: types.Node) u32 {
-    const i = n.index();
-    const t = self.tags[i];
-    if (t.hasTokenLen()) return self.starts[i] + self.data[i].token_len;
-    if (t.isText() and !self.data[i].text.len.in_bytes) return self.starts[i] + self.data[i].text.offset;
-    const chunk = i >> 6;
-    const mask = ~@as(u64, 0) >> @intCast(63 - (i & 63));
-    const rank = self.end_bases[chunk] + @popCount(self.end_bits[chunk] & mask);
-    return self.ends[rank - 1];
-}
-
-pub fn span(self: *const Ast, n: types.Node) types.Span {
-    return .{ .start = self.starts[n.index()], .end = self.end(n) };
-}
-
-/// Decoded names, strings, bigints, regex patterns, directives, hashbangs
-/// and JSX text. For template elements returns cooked text or null for an
-/// invalid tagged escape. JS strings can contain WTF-8 lone surrogates.
-pub fn decoded(self: *const Ast, n: types.Node, source: []const u8) ?[]const u8 {
-    const i = n.index();
-    if (self.tags[i].isText()) {
-        const value = self.data[i].text;
-        const len: usize = value.len.len;
-        if (value.len.in_bytes) return self.bytes[value.offset..][0..len];
-        const prefix: usize = switch (self.tags[i]) {
-            .private_identifier, .string_literal => 1,
-            else => 0,
-        };
-        const pos = self.starts[i] + prefix;
-        if (pos > source.len or len > source.len - pos) return null;
-        return source[pos..][0..len];
+    if (self.raw) |raw| {
+        const prev = oxc_alloc.setTlsAllocator(self.allocator);
+        defer oxc_alloc.restoreTlsAllocator(prev);
+        oxc_flat_free(raw);
     }
-    switch (self.tags[i]) {
-        .directive => {
-            if (i == 0 or self.tags[i - 1] != .string_literal) return null;
-            const child = self.span(types.Node.from(i - 1));
-            if (child.end > source.len or child.end -| child.start < 2) return null;
-            return source[child.start + 1 .. child.end - 1];
-        },
-        .reg_exp_literal => {
-            const s = self.span(n);
-            const flags_len: u32 = @popCount(@as(u8, @bitCast(self.data[i].reg_exp_literal.flags)));
-            if (s.end > source.len or s.end -| s.start < 2 + flags_len) return null;
-            return source[s.start + 1 .. s.end - 1 - flags_len];
-        },
-        .template_element => {
-            const element = self.data[i].template_element;
-            if (!element.has_cooked) return null;
-            const raw = self.prefixed(element.offset);
-            return self.prefixed(raw.len + 4 + element.offset);
-        },
-        else => return null,
-    }
+    self.* = .empty;
 }
 
-pub fn templateRaw(self: *const Ast, n: types.Node) ?[]const u8 {
-    const i = n.index();
-    if (self.tags[i] != .template_element) return null;
-    return self.prefixed(self.data[i].template_element.offset);
-}
-
-/// Postorder root of the parsed regex AST in `self.regex` for a `.reg_exp_literal` node,
-/// or null if `parse_regular_expression` was false, the pattern was invalid, or `n` is not a regex.
-pub fn regexRoot(self: *const Ast, n: types.Node) ?types.RegexNode {
-    const i = n.index();
-    if (self.tags[i] != .reg_exp_literal) return null;
-    return self.data[i].reg_exp_literal.pattern.unwrap();
-}
-
-pub fn subtreeSize(self: *const Ast, n: types.Node) u32 {
-    const i = n.index();
-    return if (self.tags[i].isLeaf()) 1 else self.data[i].subtree_size;
-}
-
-pub const ChildIterator = struct {
-    ast: *const Ast,
-    first: usize,
-    end: usize,
-
-    pub fn next(self: *ChildIterator) ?types.Node {
-        if (self.end == self.first) return null;
-        const child = types.Node.from(self.end - 1);
-        self.end -= self.ast.subtreeSize(child);
-        return child;
-    }
-};
-
-/// Direct child nodes in reverse visitor order, skipping descendants.
-pub fn childrenReverse(self: *const Ast, n: types.Node) ChildIterator {
+/// Return an immutable, non-owning view of this tree.
+pub fn view(self: *const Ast) View {
     return .{
-        .ast = self,
-        .first = n.index() + 1 - self.subtreeSize(n),
-        .end = n.index(),
+        .tags = self.tags,
+        .data = self.data,
+        .starts = self.starts,
+        .ends = self.ends,
+        .end_bases = self.end_bases,
+        .end_bits = self.end_bits,
+        .bytes = self.bytes,
+        .comments = self.comments,
+        .regions = self.regions.view(),
+        .regex = self.regex.view(),
     };
 }
 
@@ -181,9 +92,8 @@ fn init(allocator: std.mem.Allocator, raw: types.ParseResult) Ast {
     };
 }
 
-fn prefixed(self: *const Ast, offset: usize) []const u8 {
-    const len = std.mem.bytesToValue(u32, self.bytes[offset..][0..4]);
-    return self.bytes[offset + 4 ..][0..len];
+comptime {
+    _ = oxc_alloc;
 }
 
 extern fn oxc_flat_parse(source_ptr: [*]const u8, source_len: usize, options: *const types.Options) callconv(.c) types.ParseResult;

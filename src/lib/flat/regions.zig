@@ -4,12 +4,24 @@ const types = @import("types.zig");
 const Regions = @This();
 const Id = types.RegionId;
 
-first: []const types.Node,
-last: []const types.Node,
-parent: []const types.OptRegionId,
-after: []const u32,
+first: []types.Node = &.{},
+last: []types.Node = &.{},
+parent: []types.OptRegionId = &.{},
+after: []u32 = &.{},
+
+pub const empty: Regions = .{};
+
+pub fn view(self: Regions) View {
+    return .{
+        .first = self.first,
+        .last = self.last,
+        .parent = self.parent,
+        .after = self.after,
+    };
+}
 
 pub fn fromBuffer(raw: types.RegionBuffer) Regions {
+    if (raw.len == 0) return .empty;
     return .{
         .first = raw.first[0..raw.len],
         .last = raw.last[0..raw.len],
@@ -18,21 +30,31 @@ pub fn fromBuffer(raw: types.RegionBuffer) Regions {
     };
 }
 
-pub fn firstChild(self: Regions, id: Id) ?Id {
-    const next = id.index() + 1;
-    return if (next < self.after[id.index()]) Id.from(next) else null;
-}
+/// Immutable, non-owning view of structural region columns.
+pub const View = struct {
+    first: []const types.Node = &.{},
+    last: []const types.Node = &.{},
+    parent: []const types.OptRegionId = &.{},
+    after: []const u32 = &.{},
 
-pub fn nextSibling(self: Regions, id: Id) ?Id {
-    const next = self.after[id.index()];
-    const end = if (self.parent[id.index()].unwrap()) |p| self.after[p.index()] else self.first.len;
-    return if (next < end) Id.from(next) else null;
-}
+    pub const empty: View = .{};
+
+    pub fn firstChild(self: View, id: Id) ?Id {
+        const next = id.index() + 1;
+        return if (next < self.after[id.index()]) Id.from(next) else null;
+    }
+
+    pub fn nextSibling(self: View, id: Id) ?Id {
+        const next = self.after[id.index()];
+        const end = if (self.parent[id.index()].unwrap()) |p| self.after[p.index()] else self.first.len;
+        return if (next < end) Id.from(next) else null;
+    }
+};
 
 /// Stackless traversal. Each `nodes` run is a half-open range of postorder
 /// indices, including the region's own root row just before its `leave`.
 pub const Walk = struct {
-    regions: *const Regions,
+    regions: View,
     len: usize,
     row: usize = 0,
     upcoming: usize = 0,

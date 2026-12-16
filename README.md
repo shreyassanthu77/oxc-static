@@ -183,26 +183,28 @@ pub fn main(init: std.process.Init) !void {
     var ast = Ast.parseExpression(init.gpa, source, .{});
     defer ast.deinit();
     if (ast.tags.len == 0) return error.InvalidExpression;
+    const view = ast.view();
 
-    const depth = try init.gpa.alloc(u32, ast.tags.len);
+    const depth = try init.gpa.alloc(u32, view.tags.len);
     defer init.gpa.free(depth);
-    for (ast.tags, 0..) |tag, i| {
-        var children = ast.childrenReverse(Ast.types.Node.from(i));
+    for (view.tags, 0..) |tag, i| {
+        var children = view.childrenReverse(Ast.types.Node.from(i));
         var deepest: u32 = 0;
         while (children.next()) |child| {
             deepest = @max(deepest, depth[child.index()]);
         }
         depth[i] = deepest + @as(u32, @intFromBool(tag == .call_expression));
     }
-    std.debug.print("{d}\n", .{depth[ast.root().index()]}); // 3: max -> abs -> parse
+    std.debug.print("{d}\n", .{depth[view.root().index()]}); // 3: max -> abs -> parse
 }
 ```
 
+- `ast.view()` returns an immutable `Ast.View` for read-only queries and traversal (while `Ast` itself owns mutable columns).
 - `childrenReverse` yields direct children right-to-left, skipping descendants.
-- A node at `i` spans `i + 1 - ast.subtreeSize(node)..i + 1`. Check `ast.tags[i]` before reading the matching payload from `ast.data[i]` ([`src/lib/flat/types.zig`](src/lib/flat/types.zig)).
-- `ast.span(node).text(source)` returns raw source text; `ast.decoded(node, source)` decodes escapes (e.g. `\u0061` -> `a`). Use `ast.end(node)` for end offsets (`ast.ends` is compressed).
+- A node at `i` spans `i + 1 - view.subtreeSize(node)..i + 1`. Check `view.tags[i]` before reading the matching payload from `view.data[i]` ([`src/lib/flat/types.zig`](src/lib/flat/types.zig)).
+- `view.span(node).text(source)` returns raw source text; `view.decoded(node, source)` decodes escapes (e.g. `\u0061` -> `a`). Use `view.end(node)` for end offsets (`view.ends` is compressed).
 - Comments are in `ast.comments` in source order, diagnostics in `ast.diagnostics`, flat regex ASTs in `ast.regex` (plus standalone `Ast.Regex.parse` in [`src/lib/flat/regex.zig`](src/lib/flat/regex.zig)), and module records in `ast.module_record` (enabled by default for `Ast.parse`; pass `.module_record = false` to skip).
-- A failed `parseExpression` returns an empty tree—check `ast.tags.len != 0` before calling `ast.root()`.
+- A failed `parseExpression` returns an empty tree—check `ast.tags.len != 0` before calling `view.root()`.
 
 ### Structural regions
 
@@ -213,15 +215,16 @@ Regions cover programs, functions and arrows, parameters, function bodies, class
 `regionWalk()` visits contiguous runs of AST rows between boundaries without a stack or allocator. For example, to find calls outside function bodies:
 
 ```zig
-var walk = ast.regionWalk();
+const view = ast.view();
+var walk = view.regionWalk();
 while (walk.next()) |event| switch (event) {
     .enter => |id| {
-        const node = ast.regions.last[id.index()];
-        if (ast.tags[node.index()] == .function_body) walk.skip();
+        const node = view.regions.last[id.index()];
+        if (view.tags[node.index()] == .function_body) walk.skip();
     },
     .nodes => |run| for (run.start..run.end) |i| {
-        if (ast.tags[i] == .call_expression)
-            std.debug.print("{s}\n", .{ast.span(Ast.types.Node.from(i)).text(source)});
+        if (view.tags[i] == .call_expression)
+            std.debug.print("{s}\n", .{view.span(Ast.types.Node.from(i)).text(source)});
     },
     .leave => {},
 };
@@ -238,21 +241,21 @@ const source = "outside(); function f() { inside(); }";
 var ast = Ast.parse(init.gpa, source, .{});
 defer ast.deinit();
 if (ast.panicked or ast.diagnostics.len != 0) return error.ParseFailed;
+const view = ast.view();
 
-var walk: Ast.Walk = .empty;
-defer walk.deinit(init.gpa);
-try walk.start(init.gpa, &ast, ast.root());
-while (try walk.next(init.gpa)) |event| switch (event) {
-    .enter => |n| switch (ast.tags[n.index()]) {
+var walk = try view.walk(init.gpa, view.root());
+defer walk.deinit();
+while (try walk.next()) |event| switch (event) {
+    .enter => |n| switch (view.tags[n.index()]) {
         .function_body => walk.skip(),
-        .call_expression => std.debug.print("{s}\n", .{ast.span(n).text(source)}),
+        .call_expression => std.debug.print("{s}\n", .{view.span(n).text(source)}),
         else => {},
     },
     .leave => {},
 };
 ```
 
-Calling `walk.skip()` on `.enter` skips the subtree and its `.leave` event in O(1). Call `walk.start` again to reuse the walker's stack.
+Calling `walk.skip()` on `.enter` skips the subtree and its `.leave` event in O(1). Call `walk.reset(...)` to reuse the walker's stack across trees.
 
 ### C and C++
 

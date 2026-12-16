@@ -13,18 +13,20 @@ test "parse JS/TS programs, SourceType presets and fromPath" {
 
     var js_ast = Ast.parse(testing.allocator, "const x = 1;", .{});
     defer js_ast.deinit();
+    const js = js_ast.view();
     try testing.expectEqual(0, js_ast.diagnostics.len);
     try testing.expect(!js_ast.panicked);
-    try testing.expectEqual(.program, js_ast.tags[js_ast.root().index()]);
-    const js_st = js_ast.data[js_ast.root().index()].program.source_type;
+    try testing.expectEqual(.program, js.tags[js.root().index()]);
+    const js_st = js.data[js.root().index()].program.source_type;
     try testing.expectEqual(Ast.types.Language.java_script, js_st.language);
     try testing.expectEqual(Ast.types.ModuleKind.module, js_st.module_kind);
 
     var ts_ast = Ast.parse(testing.allocator, "const x: number = 1;", .{ .source_type = .fromPath("a.ts") });
     defer ts_ast.deinit();
+    const ts = ts_ast.view();
     try testing.expectEqual(0, ts_ast.diagnostics.len);
     try testing.expect(!ts_ast.panicked);
-    const ts_st = ts_ast.data[ts_ast.root().index()].program.source_type;
+    const ts_st = ts.data[ts.root().index()].program.source_type;
     try testing.expectEqual(Ast.types.Language.type_script, ts_st.language);
     try testing.expectEqual(Ast.types.ModuleKind.module, ts_st.module_kind);
 }
@@ -33,13 +35,14 @@ test "parseExpression parses valid expressions and returns empty ast on syntax e
     const source = "f<T>(x, y + 1)";
     var ok = Ast.parseExpression(testing.allocator, source, .{ .source_type = .ts });
     defer ok.deinit();
+    const v = ok.view();
     try testing.expectEqual(0, ok.diagnostics.len);
     try testing.expect(!ok.panicked);
-    try testing.expectEqual(.call_expression, ok.tags[ok.root().index()]);
+    try testing.expectEqual(.call_expression, v.tags[v.root().index()]);
 
-    var children = ok.childrenReverse(ok.root());
+    var children = v.childrenReverse(v.root());
     for ([_][]const u8{ "y + 1", "x", "<T>", "f" }) |expected| {
-        try testing.expectEqualStrings(expected, ok.span(children.next().?).text(source));
+        try testing.expectEqualStrings(expected, v.span(children.next().?).text(source));
     }
     try testing.expect(children.next() == null);
 
@@ -166,12 +169,13 @@ test "Ast queries: span, decoded, templateRaw and comments" {
     ;
     var ast = Ast.parse(testing.allocator, source, .{});
     defer ast.deinit();
+    const v = ast.view();
     try testing.expectEqual(0, ast.diagnostics.len);
     try testing.expect(!ast.panicked);
 
     try testing.expectEqual(1, ast.comments.len);
     try testing.expectEqualStrings("// leading", ast.comments[0].span.text(source));
-    try testing.expectEqual(ast.root(), ast.comments[0].node);
+    try testing.expectEqual(v.root(), ast.comments[0].node);
 
     var saw_directive = false;
     var saw_escaped_id = false;
@@ -182,53 +186,53 @@ test "Ast queries: span, decoded, templateRaw and comments" {
     var saw_cooked_tpl = false;
     var saw_invalid_tpl = false;
 
-    for (ast.tags, ast.data, 0..) |tag, data, i| {
+    for (v.tags, v.data, 0..) |tag, data, i| {
         const n = Ast.types.Node.from(i);
-        const sp = ast.span(n);
-        try testing.expectEqual(ast.starts[n.index()], sp.start);
-        try testing.expectEqual(ast.end(n), sp.end);
+        const sp = v.span(n);
+        try testing.expectEqual(v.starts[n.index()], sp.start);
+        try testing.expectEqual(v.end(n), sp.end);
 
         switch (tag) {
             .directive => {
                 saw_directive = true;
-                try testing.expectEqualStrings("use\\x20strict", ast.decoded(n, source).?);
+                try testing.expectEqualStrings("use\\x20strict", v.decoded(n, source).?);
             },
             .binding_identifier => {
                 saw_escaped_id = true;
                 try testing.expect(data.binding_identifier.len.in_bytes);
                 try testing.expectEqualStrings("\\u0061", sp.text(source));
-                try testing.expectEqualStrings("a", ast.decoded(n, source).?);
+                try testing.expectEqualStrings("a", v.decoded(n, source).?);
             },
             .string_literal => {
                 const raw = sp.text(source);
                 if (std.mem.eql(u8, raw, "\"plain\"")) {
                     saw_plain_str = true;
                     try testing.expect(!data.string_literal.len.in_bytes);
-                    try testing.expectEqualStrings("plain", ast.decoded(n, source).?);
+                    try testing.expectEqualStrings("plain", v.decoded(n, source).?);
                 } else if (std.mem.eql(u8, raw, "\"\\uD800\"")) {
                     saw_surrogate_str = true;
                     try testing.expect(data.string_literal.len.in_bytes);
-                    try testing.expectEqualStrings("\xed\xa0\x80", ast.decoded(n, source).?);
+                    try testing.expectEqualStrings("\xed\xa0\x80", v.decoded(n, source).?);
                 }
             },
             .numeric_literal => {
                 saw_number = true;
-                try testing.expectEqual(42.0, ast.data[n.index()].numeric_literal);
+                try testing.expectEqual(42.0, v.data[n.index()].numeric_literal);
                 try testing.expectEqualStrings("0x2a", sp.text(source));
             },
             .reg_exp_literal => {
                 saw_regex = true;
                 try testing.expect(data.reg_exp_literal.flags.g and data.reg_exp_literal.flags.i and !data.reg_exp_literal.flags.m);
-                try testing.expectEqualStrings("abc", ast.decoded(n, source).?);
+                try testing.expectEqualStrings("abc", v.decoded(n, source).?);
             },
             .template_element => {
-                const raw = ast.templateRaw(n).?;
+                const raw = v.templateRaw(n).?;
                 if (std.mem.eql(u8, raw, "a\\n")) {
                     saw_cooked_tpl = true;
-                    try testing.expectEqualStrings("a\n", ast.decoded(n, source).?);
+                    try testing.expectEqualStrings("a\n", v.decoded(n, source).?);
                 } else if (std.mem.eql(u8, raw, "\\unicode")) {
                     saw_invalid_tpl = true;
-                    try testing.expect(ast.decoded(n, source) == null);
+                    try testing.expect(v.decoded(n, source) == null);
                 }
             },
             else => {},
@@ -249,6 +253,7 @@ test "Ast structure: postorder layout, subtreeSize and childrenReverse" {
     const source = "const x = a + b * c;";
     var ast = Ast.parse(testing.allocator, source, .{});
     defer ast.deinit();
+    const v = ast.view();
     try testing.expectEqual(0, ast.diagnostics.len);
 
     const expected_tags = [_]Ast.types.Tag{
@@ -263,26 +268,27 @@ test "Ast structure: postorder layout, subtreeSize and childrenReverse" {
         .program,
     };
     const expected_sizes = [_]u32{ 1, 1, 1, 1, 3, 5, 7, 8, 9 };
-    try testing.expectEqualSlices(Ast.types.Tag, &expected_tags, ast.tags);
+    try testing.expectEqualSlices(Ast.types.Tag, &expected_tags, v.tags);
     for (expected_sizes, 0..) |size, i| {
-        try testing.expectEqual(size, ast.subtreeSize(Ast.types.Node.from(i)));
+        try testing.expectEqual(size, v.subtreeSize(Ast.types.Node.from(i)));
     }
 
     const add = Ast.types.Node.from(5);
-    try testing.expectEqual(Ast.types.BinaryOperator.addition, ast.data[add.index()].binary_expression.operator);
+    try testing.expectEqual(Ast.types.BinaryOperator.addition, v.data[add.index()].binary_expression.operator);
 
-    var children = ast.childrenReverse(add);
+    var children = v.childrenReverse(add);
     try testing.expectEqual(Ast.types.Node.from(4), children.next().?);
     const lhs = children.next().?;
     try testing.expectEqual(Ast.types.Node.from(1), lhs);
-    try testing.expectEqualStrings("a", ast.span(lhs).text(source));
+    try testing.expectEqualStrings("a", v.span(lhs).text(source));
     try testing.expect(children.next() == null);
 }
 
 test "regions: preorder navigation and stackless postorder runs" {
     var ast = Ast.parse(testing.allocator, "function f() { if (x) {} } f();", .{});
     defer ast.deinit();
-    const r = ast.regions;
+    const v = ast.view();
+    const r = v.regions;
     const Id = Ast.types.RegionId;
     const expected = [_]Ast.types.Tag{ .program, .function, .formal_parameters, .function_body, .if_statement, .block_statement };
     try testing.expectEqual(expected.len, r.first.len);
@@ -292,14 +298,14 @@ test "regions: preorder navigation and stackless postorder runs" {
     try testing.expect(r.firstChild(Id.from(2)) == null);
     try testing.expect(r.nextSibling(Id.from(3)) == null);
 
-    var walk = ast.regionWalk();
+    var walk = v.regionWalk();
     var current: ?Id = null;
     var entered: usize = 0;
     var row: usize = 0;
     while (walk.next()) |event| switch (event) {
         .enter => |id| {
             try testing.expectEqual(entered, id.index());
-            try testing.expectEqual(expected[entered], ast.tags[r.last[entered].index()]);
+            try testing.expectEqual(expected[entered], v.tags[r.last[entered].index()]);
             try testing.expectEqual(current, r.parent[entered].unwrap());
             try testing.expectEqual(row, r.first[entered].index());
             current = id;
@@ -317,7 +323,7 @@ test "regions: preorder navigation and stackless postorder runs" {
         },
     };
     try testing.expect(current == null);
-    try testing.expectEqual(ast.tags.len, row);
+    try testing.expectEqual(v.tags.len, row);
     try testing.expectEqual(expected.len, entered);
 }
 
@@ -325,25 +331,27 @@ test "regions: skip an expression subtree, including nested arrows, and visit tr
     const source = "use(x => () => x, y => y)";
     var ast = Ast.parseExpression(testing.allocator, source, .{});
     defer ast.deinit();
-    const r = ast.regions;
-    var walk = ast.regionWalk();
+    const v = ast.view();
+    const r = v.regions;
+    var walk = v.regionWalk();
     try testing.expectEqual(1, walk.next().?.nodes.end);
     const first = walk.next().?.enter;
     try testing.expect(r.parent[first.index()].unwrap() == null);
     walk.skip();
     const second = walk.next().?.enter;
     try testing.expectEqual(r.nextSibling(first).?, second);
-    try testing.expectEqualStrings("y => y", ast.span(r.last[second.index()]).text(source));
+    try testing.expectEqualStrings("y => y", v.span(r.last[second.index()]).text(source));
     walk.skip();
-    try testing.expectEqual(ast.root().index(), walk.next().?.nodes.start);
+    try testing.expectEqual(v.root().index(), walk.next().?.nodes.start);
     try testing.expect(walk.next() == null);
 
     var plain = Ast.parseExpression(testing.allocator, source, .{ .regions = false });
     defer plain.deinit();
-    try testing.expectEqual(0, plain.regions.first.len);
-    try testing.expectEqualSlices(Ast.types.Tag, ast.tags, plain.tags);
-    var all = plain.regionWalk();
-    try testing.expectEqual(ast.tags.len, all.next().?.nodes.end);
+    const pv = plain.view();
+    try testing.expectEqual(0, pv.regions.first.len);
+    try testing.expectEqualSlices(Ast.types.Tag, v.tags, pv.tags);
+    var all = pv.regionWalk();
+    try testing.expectEqual(v.tags.len, all.next().?.nodes.end);
     try testing.expect(all.next() == null);
 }
 
@@ -366,11 +374,11 @@ test "Walk: enter/leave pairing, skip and reusable start across ASTs" {
         .{ .tag = .binary_expression, .text = "a + b * c", .enter = false },
     };
 
-    var w: Ast.Walk = .empty;
-    defer w.deinit(testing.allocator);
-    try w.start(testing.allocator, &ast1, ast1.root());
+    const v1 = ast1.view();
+    var w = try v1.walk(testing.allocator, v1.root());
+    defer w.deinit();
     for (full) |exp| {
-        const ev: Ast.Walk.Event = (try w.next(testing.allocator)).?;
+        const ev: Ast.Walk.Event = (try w.next()).?;
         const node = switch (ev) {
             .enter => |n| blk: {
                 try testing.expect(exp.enter);
@@ -381,13 +389,13 @@ test "Walk: enter/leave pairing, skip and reusable start across ASTs" {
                 break :blk n;
             },
         };
-        try testing.expectEqual(exp.tag, ast1.tags[node.index()]);
-        try testing.expectEqualStrings(exp.text, ast1.span(node).text(src1));
+        try testing.expectEqual(exp.tag, v1.tags[node.index()]);
+        try testing.expectEqualStrings(exp.text, v1.span(node).text(src1));
     }
-    try testing.expect((try w.next(testing.allocator)) == null);
+    try testing.expect((try w.next()) == null);
 
     // O(1) skip omits children and matching leave.
-    try w.start(testing.allocator, &ast1, ast1.root());
+    try w.reset(v1.tags, v1.data, v1.root());
     const skipped = [_]Expected{
         .{ .tag = .binary_expression, .text = "a + b * c", .enter = true },
         .{ .tag = .identifier_reference, .text = "a", .enter = true },
@@ -396,7 +404,7 @@ test "Walk: enter/leave pairing, skip and reusable start across ASTs" {
         .{ .tag = .binary_expression, .text = "a + b * c", .enter = false },
     };
     for (skipped) |exp| {
-        const ev = (try w.next(testing.allocator)).?;
+        const ev = (try w.next()).?;
         const node = switch (ev) {
             .enter => |n| blk: {
                 try testing.expect(exp.enter);
@@ -407,36 +415,36 @@ test "Walk: enter/leave pairing, skip and reusable start across ASTs" {
                 break :blk n;
             },
         };
-        const text = ast1.span(node).text(src1);
-        try testing.expectEqual(exp.tag, ast1.tags[node.index()]);
+        const text = v1.span(node).text(src1);
+        try testing.expectEqual(exp.tag, v1.tags[node.index()]);
         try testing.expectEqualStrings(exp.text, text);
         if (ev == .enter and std.mem.eql(u8, text, "b * c")) {
             w.skip();
         }
     }
-    try testing.expect((try w.next(testing.allocator)) == null);
+    try testing.expect((try w.next()) == null);
 
-    // Reuse a Walk.empty cursor via start() across two ASTs.
+    // Reuse a Walk cursor via reset() across two ASTs.
     const src2 = "const y = 1;";
     var ast2 = Ast.parse(testing.allocator, src2, .{});
     defer ast2.deinit();
+    const v2 = ast2.view();
 
-    var cursor: Ast.Walk = .empty;
-    defer cursor.deinit(testing.allocator);
+    var cursor = try v1.walk(testing.allocator, v1.root());
+    defer cursor.deinit();
 
-    try cursor.start(testing.allocator, &ast1, ast1.root());
     var count1: usize = 0;
-    while (try cursor.next(testing.allocator)) |ev| {
+    while (try cursor.next()) |ev| {
         if (ev == .enter) count1 += 1;
     }
-    try testing.expectEqual(ast1.tags.len, count1);
+    try testing.expectEqual(v1.tags.len, count1);
 
-    try cursor.start(testing.allocator, &ast2, ast2.root());
+    try cursor.reset(v2.tags, v2.data, v2.root());
     var count2: usize = 0;
-    while (try cursor.next(testing.allocator)) |ev| {
+    while (try cursor.next()) |ev| {
         if (ev == .enter) count2 += 1;
     }
-    try testing.expectEqual(ast2.tags.len, count2);
+    try testing.expectEqual(v2.tags.len, count2);
 }
 
 test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error recovery" {
@@ -447,6 +455,7 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
     ;
     var ast = Ast.parse(testing.allocator, source, .{ .source_type = .tsx });
     defer ast.deinit();
+    const v = ast.view();
     try testing.expectEqual(0, ast.diagnostics.len);
     try testing.expect(!ast.panicked);
 
@@ -455,7 +464,7 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
     var saw_jsx = false;
     var saw_index_sig = false;
 
-    for (ast.tags, ast.data, 0..) |tag, data, i| {
+    for (v.tags, v.data, 0..) |tag, data, i| {
         const n = Ast.types.Node.from(i);
         switch (tag) {
             .object_assignment_target => saw_obj_target = true,
@@ -465,18 +474,18 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
             .jsx_element => saw_jsx = true,
             .ts_index_signature => {
                 saw_index_sig = true;
-                var ch = ast.childrenReverse(n);
+                var ch = v.childrenReverse(n);
                 const ret_type = ch.next().?;
                 const key_type = ch.next().?;
                 const key_name = ch.next().?;
                 try testing.expect(ch.next() == null);
-                try testing.expectEqual(.ts_type_annotation, ast.tags[ret_type.index()]);
-                try testing.expectEqualStrings(": number", ast.span(ret_type).text(source));
-                try testing.expectEqual(.ts_type_annotation, ast.tags[key_type.index()]);
-                try testing.expectEqualStrings(": string", ast.span(key_type).text(source));
-                try testing.expectEqual(.ts_index_signature_name, ast.tags[key_name.index()]);
-                try testing.expectEqualStrings("k", ast.span(key_name).text(source));
-                try testing.expectEqualStrings("k", ast.decoded(key_name, source).?);
+                try testing.expectEqual(.ts_type_annotation, v.tags[ret_type.index()]);
+                try testing.expectEqualStrings(": number", v.span(ret_type).text(source));
+                try testing.expectEqual(.ts_type_annotation, v.tags[key_type.index()]);
+                try testing.expectEqualStrings(": string", v.span(key_type).text(source));
+                try testing.expectEqual(.ts_index_signature_name, v.tags[key_name.index()]);
+                try testing.expectEqualStrings("k", v.span(key_name).text(source));
+                try testing.expectEqualStrings("k", v.decoded(key_name, source).?);
             },
             else => {},
         }
@@ -489,12 +498,13 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
     // Fatal syntax error resets to an empty Program with [0, 0) span and zero leaks.
     var bad = Ast.parse(testing.allocator, "const = ;", .{});
     defer bad.deinit();
+    const bv = bad.view();
     try testing.expect(bad.diagnostics.len > 0);
     try testing.expect(bad.panicked);
     try testing.expectEqual(1, bad.tags.len);
-    const root = bad.root();
-    try testing.expectEqual(.program, bad.tags[root.index()]);
-    try testing.expectEqual(Ast.types.Span{ .start = 0, .end = 0 }, bad.span(root));
+    const root = bv.root();
+    try testing.expectEqual(.program, bv.tags[root.index()]);
+    try testing.expectEqual(Ast.types.Span{ .start = 0, .end = 0 }, bv.span(root));
 }
 
 test "embedded flat regex ASTs (B1): groups, quantifiers, classes, modifiers, and opt-in" {
@@ -506,16 +516,18 @@ test "embedded flat regex ASTs (B1): groups, quantifiers, classes, modifiers, an
     // Opt-in: when disabled, regex buffer is empty and regexRoot is null.
     var off = Ast.parse(testing.allocator, source, .{});
     defer off.deinit();
+    const off_view = off.view();
     try testing.expectEqual(0, off.regex.tags.len);
     for (off.tags, 0..) |tag, i| {
         if (tag == .reg_exp_literal) {
-            try testing.expect(off.regexRoot(Ast.types.Node.from(i)) == null);
+            try testing.expect(off_view.regexRoot(Ast.types.Node.from(i)) == null);
         }
     }
 
     // Enabled: both regexes share `ast.regex`, each RegExpLiteral points to its own Pattern root.
     var ast = Ast.parse(testing.allocator, source, .{ .parse_regular_expression = true });
     defer ast.deinit();
+    const v = ast.view();
     try testing.expectEqual(0, ast.diagnostics.len);
     try testing.expect(ast.regex.tags.len > 0);
     // JS AST node count is identical whether regex ASTs are enabled or not.
@@ -525,7 +537,7 @@ test "embedded flat regex ASTs (B1): groups, quantifiers, classes, modifiers, an
     var root_count: usize = 0;
     for (ast.tags, 0..) |tag, i| {
         if (tag == .reg_exp_literal) {
-            roots[root_count] = ast.regexRoot(Ast.types.Node.from(i)).?;
+            roots[root_count] = v.regexRoot(Ast.types.Node.from(i)).?;
             try testing.expectEqual(.pattern, ast.regex.tags[roots[root_count].index()]);
             root_count += 1;
         }
@@ -540,46 +552,45 @@ test "embedded flat regex ASTs (B1): groups, quantifiers, classes, modifiers, an
     var saw_lookahead = false;
     var saw_lazy_quant = false;
     var saw_boundary_start = false;
-    var w: Ast.Regex.Walk = .empty;
-    defer w.deinit(testing.allocator);
-    try w.start(testing.allocator, &ast.regex, roots[0]);
-    while (try w.next(testing.allocator)) |ev| {
+    var w = try v.regex.walk(testing.allocator, roots[0]);
+    defer w.deinit();
+    while (try w.next()) |ev| {
         if (ev != .enter) continue;
         const rn = ev.enter;
-        switch (ast.regex.tags[rn.index()]) {
+        switch (v.regex.tags[rn.index()]) {
             .boundary_assertion => {
-                if (ast.regex.data[rn.index()].boundary_assertion.kind == .start) {
+                if (v.regex.data[rn.index()].boundary_assertion.kind == .start) {
                     saw_boundary_start = true;
-                    try testing.expectEqualStrings("^", ast.regex.span(rn).text(source));
+                    try testing.expectEqualStrings("^", v.regex.span(rn).text(source));
                 }
             },
             .capturing_group => {
-                if (ast.regex.capturingGroupName(rn)) |name| {
+                if (v.regex.capturingGroupName(rn)) |name| {
                     saw_named_group = true;
                     try testing.expectEqualStrings("word", name);
                 }
             },
             .named_reference => {
                 saw_named_ref = true;
-                try testing.expectEqualStrings("word", ast.regex.namedReference(rn).?);
+                try testing.expectEqualStrings("word", v.regex.namedReference(rn).?);
             },
             .indexed_reference => {
                 saw_indexed_ref = true;
-                try testing.expectEqual(1, ast.regex.data[rn.index()].indexed_reference.index);
+                try testing.expectEqual(1, v.regex.data[rn.index()].indexed_reference.index);
             },
             .modifiers => {
                 saw_modifiers = true;
-                const mods = ast.regex.data[rn.index()].modifiers;
+                const mods = v.regex.data[rn.index()].modifiers;
                 try testing.expect(mods.enabling.i);
                 try testing.expect(!mods.enabling.m);
                 try testing.expect(mods.disabling.m);
             },
             .look_around_assertion => {
                 saw_lookahead = true;
-                try testing.expectEqual(.lookahead, ast.regex.data[rn.index()].look_around_assertion.kind);
+                try testing.expectEqual(.lookahead, v.regex.data[rn.index()].look_around_assertion.kind);
             },
             .quantifier => {
-                const q = ast.regex.quantifier(rn).?;
+                const q = v.regex.quantifier(rn).?;
                 if (!q.greedy) {
                     saw_lazy_quant = true;
                     try testing.expectEqual(2, q.min);
@@ -601,18 +612,18 @@ test "embedded flat regex ASTs (B1): groups, quantifiers, classes, modifiers, an
     var saw_subtraction = false;
     var saw_unicode_prop = false;
     var saw_string_disj = false;
-    try w.start(testing.allocator, &ast.regex, roots[1]);
-    while (try w.next(testing.allocator)) |ev| {
+    try w.reset(v.regex, roots[1]);
+    while (try w.next()) |ev| {
         if (ev != .enter) continue;
         const rn = ev.enter;
-        switch (ast.regex.tags[rn.index()]) {
+        switch (v.regex.tags[rn.index()]) {
             .character_class => {
-                const cc = ast.regex.data[rn.index()].character_class;
+                const cc = v.regex.data[rn.index()].character_class;
                 if (cc.kind == .subtraction) saw_subtraction = true;
             },
             .unicode_property_escape => {
                 saw_unicode_prop = true;
-                const u = ast.regex.unicodePropertyEscape(rn).?;
+                const u = v.regex.unicodePropertyEscape(rn).?;
                 try testing.expectEqualStrings("Script", u.name);
                 try testing.expectEqualStrings("Latin", u.value.?);
                 try testing.expect(!u.negative);
@@ -630,17 +641,18 @@ test "standalone Regex.parse (B2): valid AST, large quantifier bounds, and diagn
     const pattern = "(foo|bar){1,5000000000}";
     var re = Ast.Regex.parse(testing.allocator, pattern, "gi");
     defer re.deinit();
+    const rv = re.regex.view();
     try testing.expectEqual(0, re.diagnostics.len);
     const root = re.root().?;
-    try testing.expectEqual(.pattern, re.regex.tags[root.index()]);
-    try testing.expectEqualStrings(pattern, re.regex.span(root).text(pattern));
+    try testing.expectEqual(.pattern, rv.tags[root.index()]);
+    try testing.expectEqualStrings(pattern, rv.span(root).text(pattern));
 
     // Verify large u64 quantifier max round-trips cleanly.
     var saw_quant = false;
-    for (re.regex.tags, 0..) |tag, i| {
+    for (rv.tags, 0..) |tag, i| {
         if (tag == .quantifier) {
             saw_quant = true;
-            const q = re.regex.quantifier(Ast.types.RegexNode.from(i)).?;
+            const q = rv.quantifier(Ast.types.RegexNode.from(i)).?;
             try testing.expectEqual(1, q.min);
             try testing.expectEqual(@as(?u64, 5000000000), q.max);
             try testing.expect(q.greedy);
@@ -653,4 +665,28 @@ test "standalone Regex.parse (B2): valid AST, large quantifier bounds, and diagn
     defer bad.deinit();
     try testing.expect(bad.root() == null);
     try testing.expectEqual(1, bad.diagnostics.len);
+}
+
+test "Ast columns are natively mutable, view() is immutable, and deinit leaves empty state" {
+    const source = "function f() { return a + b; }";
+    var ast = Ast.parse(testing.allocator, source, .{});
+    defer ast.deinit();
+
+    // Columns are directly mutable without const casts.
+    ast.tags[0] = ast.tags[0];
+    ast.starts[0] = ast.starts[0];
+
+    // View provides immutable slices and standalone traversal.
+    const v: Ast.View = ast.view();
+    try testing.expectEqualStrings(source, v.span(v.root()).text(source));
+    var children = v.childrenReverse(v.root());
+    try testing.expect(children.next() != null);
+    var rw = v.regionWalk();
+    try testing.expectEqual(.program, v.tags[v.regions.last[rw.next().?.enter.index()].index()]);
+
+    // deinit resets to Ast.empty and can be called unconditionally.
+    ast.deinit();
+    try testing.expectEqual(0, ast.tags.len);
+    try testing.expectEqual(0, ast.regions.first.len);
+    ast.deinit();
 }

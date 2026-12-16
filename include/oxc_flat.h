@@ -253,10 +253,10 @@ _FFIZZ_ENUM_BEGIN(OXC_FLAT_TYPE(OptRegexNode), uint32_t) {
 /// [first, last] is the inclusive postorder AST range; tags[last] is the kind.
 /// [i, after[i]) is the preorder region subtree. Roots have no parent.
 struct OXC_FLAT_TYPE(RegionBuffer) {
-    const OXC_FLAT_TYPE(Node) *first;
-    const OXC_FLAT_TYPE(Node) *last;
-    const OXC_FLAT_TYPE(OptRegionId) *parent;
-    const uint32_t *after;
+    OXC_FLAT_TYPE(Node) *first;
+    OXC_FLAT_TYPE(Node) *last;
+    OXC_FLAT_TYPE(OptRegionId) *parent;
+    uint32_t *after;
     uintptr_t len;
 };
 
@@ -267,23 +267,23 @@ struct OXC_FLAT_TYPE(RegionBuffer) {
 /// child's size. The order is Oxc visitor order, with structural wrappers
 /// and holes, and the index-signature name and its annotation as siblings.
 struct OXC_FLAT_TYPE(Buffer) {
-    const OXC_FLAT_TYPE(Tag) *tags;
-    const OXC_FLAT_TYPE(Data) *data;
+    OXC_FLAT_TYPE(Tag) *tags;
+    OXC_FLAT_TYPE(Data) *data;
     /// Inclusive byte offsets into the original UTF-8 source.
-    const uint32_t *starts;
+    uint32_t *starts;
     uintptr_t len;
     /// Exclusive ends for nodes without inline token lengths.
     /// Adjacent duplicates in this stream share one entry. For i = 64*q + r,
     /// use ends[end_bases[q] + popcount(low r+1 bits of end_bits[q]) - 1].
-    const uint32_t *ends;
+    uint32_t *ends;
     uintptr_t ends_len;
     /// One entry per 64 nodes, rounded up, including all-inline chunks.
-    const uint32_t *end_bases;
-    const uint64_t *end_bits;
-    const uint8_t *bytes;
+    uint32_t *end_bases;
+    uint64_t *end_bits;
+    uint8_t *bytes;
     uintptr_t bytes_len;
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
-    const OXC_FLAT_TYPE(Comment) *comments;
+    OXC_FLAT_TYPE(Comment) *comments;
     uintptr_t comments_len;
     OXC_FLAT_TYPE(RegionBuffer) regions;
 };
@@ -292,13 +292,13 @@ struct OXC_FLAT_TYPE(Buffer) {
 /// Multiple regexes in one JS/TS file share one RegexBuffer; each RegExpLiteral
 /// stores the postorder root of its own Pattern subtree.
 struct OXC_FLAT_TYPE(RegexBuffer) {
-    const OXC_FLAT_TYPE(RegexTag) *tags;
-    const OXC_FLAT_TYPE(RegexData) *data;
+    OXC_FLAT_TYPE(RegexTag) *tags;
+    OXC_FLAT_TYPE(RegexData) *data;
     /// Byte spans into the original source (or pattern buffer for standalone parseRegex).
-    const OXC_FLAT_TYPE(Span) *spans;
+    OXC_FLAT_TYPE(Span) *spans;
     uintptr_t len;
     /// Pool for group names, unicode property names/values, and quantifier bounds.
-    const uint8_t *bytes;
+    uint8_t *bytes;
     uintptr_t bytes_len;
 };
 
@@ -814,12 +814,15 @@ struct OXC_FLAT_TYPE(RegExpFlags) {
 _FFIZZ_STATIC_ASSERT(sizeof(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) size");
 _FFIZZ_STATIC_ASSERT(_FFIZZ_ALIGNOF(struct OXC_FLAT_TYPE(RegExpFlags)) == 1, "OXC_FLAT_TYPE(RegExpFlags) alignment");
 
-/// Pattern text is sliced from source using span and flags.
-/// When `parse_regular_expression` is enabled and valid, `pattern` is the
-/// postorder root of the regex AST in `ParseResult.regex`.
+/// When `in_bytes` is false: pattern text is sliced from source using span and
+/// flags, and `pattern` is the postorder root of the regex AST in
+/// `ParseResult.regex` when `parse_regular_expression` is enabled and valid.
+/// When `in_bytes` is true: `pattern` stores a byte-pool offset in `Buffer.bytes`
+/// pointing to `[OptRegexNode][len: u32][pattern UTF-8 bytes]`.
 struct OXC_FLAT_TYPE(RegExpLiteral) {
     OXC_FLAT_TYPE(OptRegexNode) pattern;
     OXC_FLAT_TYPE(RegExpFlags) flags;
+    bool in_bytes;
 };
 
 struct OXC_FLAT_TYPE(Program) {

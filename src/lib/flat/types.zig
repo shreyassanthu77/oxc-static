@@ -118,23 +118,23 @@ pub const OptRegexNode = enum(u32) {
 /// child's size. The order is Oxc visitor order, with structural wrappers
 /// and holes, and the index-signature name and its annotation as siblings.
 pub const Buffer = extern struct {
-    tags: [*]const Tag,
-    data: [*]const Data,
+    tags: [*]Tag,
+    data: [*]Data,
     /// Inclusive byte offsets into the original UTF-8 source.
-    starts: [*]const u32,
+    starts: [*]u32,
     len: usize,
     /// Exclusive ends for nodes without inline token lengths.
     /// Adjacent duplicates in this stream share one entry. For i = 64*q + r,
     /// use ends[end_bases[q] + popcount(low r+1 bits of end_bits[q]) - 1].
-    ends: [*]const u32,
+    ends: [*]u32,
     ends_len: usize,
     /// One entry per 64 nodes, rounded up, including all-inline chunks.
-    end_bases: [*]const u32,
-    end_bits: [*]const u64,
-    bytes: [*]const u8,
+    end_bases: [*]u32,
+    end_bits: [*]u64,
+    bytes: [*]u8,
     bytes_len: usize,
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
-    comments: [*]const Comment,
+    comments: [*]Comment,
     comments_len: usize,
     regions: RegionBuffer,
 };
@@ -143,10 +143,10 @@ pub const Buffer = extern struct {
 /// [first, last] is the inclusive postorder AST range; tags[last] is the kind.
 /// [i, after[i]) is the preorder region subtree. Roots have no parent.
 pub const RegionBuffer = extern struct {
-    first: [*]const Node,
-    last: [*]const Node,
-    parent: [*]const OptRegionId,
-    after: [*]const u32,
+    first: [*]Node,
+    last: [*]Node,
+    parent: [*]OptRegionId,
+    after: [*]u32,
     len: usize,
 };
 
@@ -154,13 +154,13 @@ pub const RegionBuffer = extern struct {
 /// Multiple regexes in one JS/TS file share one RegexBuffer; each RegExpLiteral
 /// stores the postorder root of its own Pattern subtree.
 pub const RegexBuffer = extern struct {
-    tags: [*]const RegexTag,
-    data: [*]const RegexData,
+    tags: [*]RegexTag,
+    data: [*]RegexData,
     /// Byte spans into the original source (or pattern buffer for standalone parseRegex).
-    spans: [*]const Span,
+    spans: [*]Span,
     len: usize,
     /// Pool for group names, unicode property names/values, and quantifier bounds.
-    bytes: [*]const u8,
+    bytes: [*]u8,
     bytes_len: usize,
 };
 
@@ -640,6 +640,34 @@ pub const Tag = enum(u8) {
         return !self.hasTokenLen() and @backingInt(self) < @backingInt(Tag.template_element);
     }
 
+    pub inline fn isRegion(self: Tag) bool {
+        return switch (self) {
+            .program,
+            .block_statement,
+            .if_statement,
+            .do_while_statement,
+            .while_statement,
+            .for_statement,
+            .for_in_statement,
+            .for_of_statement,
+            .with_statement,
+            .switch_statement,
+            .switch_case,
+            .labeled_statement,
+            .try_statement,
+            .catch_clause,
+            .function,
+            .formal_parameters,
+            .function_body,
+            .arrow_function_expression,
+            .class,
+            .class_body,
+            .static_block,
+            => true,
+            else => false,
+        };
+    }
+
     const ffizz = .{
         .c_macro = "OXC_FLAT_TAG",
         .c_case = .upper,
@@ -891,12 +919,15 @@ pub const RegExpFlags = packed struct(u8) {
     v: bool = false,
 };
 
-/// Pattern text is sliced from source using span and flags.
-/// When `parse_regular_expression` is enabled and valid, `pattern` is the
-/// postorder root of the regex AST in `ParseResult.regex`.
+/// When `in_bytes` is false: pattern text is sliced from source using span and
+/// flags, and `pattern` is the postorder root of the regex AST in
+/// `ParseResult.regex` when `parse_regular_expression` is enabled and valid.
+/// When `in_bytes` is true: `pattern` stores a byte-pool offset in `Buffer.bytes`
+/// pointing to `[OptRegexNode][len: u32][pattern UTF-8 bytes]`.
 pub const RegExpLiteral = extern struct {
     pattern: OptRegexNode,
     flags: RegExpFlags,
+    in_bytes: bool = false,
 };
 
 /// At offset: raw, then cooked if present. Each is prefixed by its byte
