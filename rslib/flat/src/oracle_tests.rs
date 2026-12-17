@@ -81,6 +81,22 @@ impl OwnedBuffer {
         }
     }
 
+    fn atoms(&self) -> &[crate::types::Atom] {
+        if self.0.atoms_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(self.0.atoms.as_ptr(), self.0.atoms_len) }
+        }
+    }
+
+    fn atom_bytes(&self, id: crate::types::AtomId) -> &[u8] {
+        if let Some(text) = oxc_flat_parser::atom_table::predefined_text(id) {
+            return text.as_bytes();
+        }
+        let entry = self.atoms()[(id.0 - oxc_flat_parser::atom_table::PREDEFINED_COUNT) as usize];
+        &self.bytes()[entry.offset as usize..entry.offset as usize + entry.len as usize]
+    }
+
     fn comments(&self) -> &[Comment] {
         if self.0.comments_len == 0 {
             &[]
@@ -92,7 +108,7 @@ impl OwnedBuffer {
     fn end(&self, i: usize) -> u32 {
         let tag = self.tags()[i];
         let kind = tag as u8;
-        if kind < Tag::IdentifierName as u8 {
+        if kind < Tag::Hashbang as u8 {
             return self.starts()[i] + unsafe { self.data()[i].token_len };
         }
         if kind < Tag::TemplateElement as u8 {
@@ -115,13 +131,17 @@ impl OwnedBuffer {
 
     fn text_bytes<'a>(&'a self, i: usize, source: &'a [u8]) -> &'a [u8] {
         let tag = self.tags()[i];
+        if (tag as u8) >= Tag::IdentifierName as u8 && (tag as u8) < Tag::Hashbang as u8 {
+            let atom = unsafe { self.data()[i].ident.atom };
+            return self.atom_bytes(atom);
+        }
         let text = unsafe { self.data()[i].text };
         let len = text.len.len() as usize;
         if text.len.in_bytes() {
             let start = text.offset as usize;
             &self.bytes()[start..start + len]
         } else {
-            let prefix = usize::from(matches!(tag, Tag::PrivateIdentifier | Tag::StringLiteral));
+            let prefix = usize::from(tag == Tag::StringLiteral);
             let start = self.starts()[i] as usize + prefix;
             &source[start..start + len]
         }
@@ -174,7 +194,24 @@ fn assert_buffers_equal(label: &str, source: &str, flat: &OwnedBuffer, oracle: &
         );
 
         let kind = f_tag as u8;
-        if kind >= Tag::IdentifierName as u8 && kind < Tag::TemplateElement as u8 {
+        if kind >= Tag::IdentifierName as u8 && kind < Tag::Hashbang as u8 {
+            let f_ident = unsafe { flat.data()[i].ident };
+            let o_ident = unsafe { oracle.data()[i].ident };
+            assert_eq!(
+                f_ident.token_len, o_ident.token_len,
+                "[{label}] ident token_len mismatch at node {i} ({f_tag:?}) for source:\n{source}"
+            );
+            let f_text = flat.text_bytes(i, src);
+            let o_text = oracle.text_bytes(i, src);
+            assert_eq!(
+                f_text, o_text,
+                "[{label}] ident text mismatch at node {i} ({f_tag:?}) for source:\n{source}"
+            );
+            assert_eq!(
+                f_ident.atom, o_ident.atom,
+                "[{label}] ident atom id mismatch at node {i} ({f_tag:?}) for source:\n{source}"
+            );
+        } else if kind >= Tag::Hashbang as u8 && kind < Tag::TemplateElement as u8 {
             let f_text = flat.text_bytes(i, src);
             let o_text = oracle.text_bytes(i, src);
             assert_eq!(
@@ -386,7 +423,7 @@ fn check_expression_with_options(
         .parse_expression();
 
     match (flat_res, oxc_res) {
-        (Ok((buf, regex)), Ok(expr)) => {
+        (Ok((buf, regex, _stats)), Ok(expr)) => {
             let flat_buf = OwnedBuffer(buf);
             unsafe { crate::free_regex_buffer(regex) };
             let oracle_buf = OwnedBuffer(unsafe { oxc_flat_from_expression(&expr) });

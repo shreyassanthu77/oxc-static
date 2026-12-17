@@ -77,6 +77,254 @@ impl OptRegexNode {
     pub const NONE: Self = Self(4294967295);
 }
 
+/// Interned identifier handle. Values `< predefined_count` refer to fixed
+/// compiler-significant names; higher values index `Buffer.atoms[id - predefined_count]`.
+#[repr(transparent)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AtomId(pub u32);
+
+impl AtomId {
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    pub const EMPTY: Self = Self(0);
+
+    pub const ARGUMENTS: Self = Self(1);
+
+    pub const EVAL: Self = Self(2);
+
+    pub const DEFAULT: Self = Self(3);
+
+    pub const PROTOTYPE: Self = Self(4);
+
+    pub const CONSTRUCTOR: Self = Self(5);
+
+    pub const THEN: Self = Self(6);
+
+    pub const LENGTH: Self = Self(7);
+
+    pub const UNDEFINED: Self = Self(8);
+
+    pub const NAN: Self = Self(9);
+
+    pub const INFINITY: Self = Self(10);
+
+    pub const GLOBAL_THIS: Self = Self(11);
+
+    pub const SYMBOL: Self = Self(12);
+
+    pub const OBJECT: Self = Self(13);
+
+    pub const FUNCTION: Self = Self(14);
+
+    pub const ARRAY: Self = Self(15);
+
+    pub const PROMISE: Self = Self(16);
+
+    pub const THIS: Self = Self(17);
+
+    pub const GET: Self = Self(18);
+
+    pub const SET: Self = Self(19);
+
+    pub const AWAIT: Self = Self(20);
+
+    pub const LET: Self = Self(21);
+
+    pub const STATIC: Self = Self(22);
+
+    pub const YIELD: Self = Self(23);
+
+    pub const IMPLEMENTS: Self = Self(24);
+
+    pub const INTERFACE: Self = Self(25);
+
+    pub const PACKAGE: Self = Self(26);
+
+    pub const PRIVATE: Self = Self(27);
+
+    pub const PROTECTED: Self = Self(28);
+
+    pub const PUBLIC: Self = Self(29);
+
+    pub const VALUE_OF: Self = Self(30);
+
+    pub const TO_STRING: Self = Self(31);
+}
+
+/// Dynamic interned identifier entry in `Buffer.atoms`.
+/// UTF-8 bytes live at `Buffer.bytes[offset..offset + len]`.
+/// `hash` is `Wyhash(0, bytes)`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Atom {
+    pub hash: u64,
+    pub offset: u32,
+    pub len: u32,
+}
+
+/// File-level feature flags collected during parsing.
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct ParseFlags {
+    pub bits: u32,
+}
+
+impl ParseFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u32) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u32 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn has_eval(&self) -> bool {
+        (((self.bits as u32) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_eval(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 0;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 0)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_eval(mut self, value: bool) -> Self {
+        self.set_has_eval(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_with(&self) -> bool {
+        (((self.bits as u32) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_with(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 1;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 1)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_with(mut self, value: bool) -> Self {
+        self.set_has_with(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_decorators(&self) -> bool {
+        (((self.bits as u32) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_decorators(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 2;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 2)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_decorators(mut self, value: bool) -> Self {
+        self.set_has_decorators(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_jsx(&self) -> bool {
+        (((self.bits as u32) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_jsx(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 3;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 3)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_jsx(mut self, value: bool) -> Self {
+        self.set_has_jsx(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_ts_syntax(&self) -> bool {
+        (((self.bits as u32) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_ts_syntax(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 4;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 4)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_ts_syntax(mut self, value: bool) -> Self {
+        self.set_has_ts_syntax(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_ambient(&self) -> bool {
+        (((self.bits as u32) >> 5) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_ambient(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 5;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 5)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_ambient(mut self, value: bool) -> Self {
+        self.set_has_ambient(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_use_strict(&self) -> bool {
+        (((self.bits as u32) >> 6) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_use_strict(&mut self, value: bool) {
+        let mask: u32 = 0x1 << 6;
+        self.bits = ((self.bits as u32 & !mask) | (((value as u32) & 0x1) << 6)) as u32;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_use_strict(mut self, value: bool) -> Self {
+        self.set_has_use_strict(value);
+        self
+    }
+}
+
+/// Counts and fast-path flags collected during parsing for one-shot pre-allocation.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ParseStats {
+    pub scopes: u32,
+    pub bindings: u32,
+    pub references: u32,
+    pub flags: ParseFlags,
+}
+
 /// Parallel arrays owned by the parse result.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
@@ -101,6 +349,9 @@ pub struct Buffer {
     pub end_bits: NonNull<u64>,
     pub bytes: NonNull<u8>,
     pub bytes_len: usize,
+    /// Dynamic interned identifiers (`AtomId` values >= `AtomId.predefined_count`).
+    pub atoms: NonNull<Atom>,
+    pub atoms_len: usize,
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
     pub comments: NonNull<Comment>,
     pub comments_len: usize,
@@ -143,6 +394,7 @@ pub struct Options {
 pub struct ParseResult {
     pub buffer: Buffer,
     pub regex: RegexBuffer,
+    pub stats: ParseStats,
     pub allocator: Option<NonNull<c_void>>,
     pub diagnostics_ptr: Option<NonNull<Diagnostic>>,
     pub diagnostics_len: usize,
@@ -407,9 +659,10 @@ pub enum CommentContent {
 /// These discriminants are independent of Oxc's AstType.
 ///
 /// To recover an exclusive end, add the following width to starts[i]:
-/// - Before `identifier_name`: data[i].token_len, including recovery spans.
-/// - From `identifier_name` up to but excluding `template_element`: use
-///   data[i].text.offset only if data[i].text.len.in_bytes is false.
+/// - Before `hashbang` (token leaves and `Ident` leaves): `data[i].token_len`,
+///   including recovery spans and escaped identifiers.
+/// - From `hashbang` up to but excluding `template_element` (`Text` leaves):
+///   `data[i].text.offset` only if `data[i].text.len.in_bytes` is false.
 /// For every other node use the compressed end stream described on Buffer.
 #[repr(u8)]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -444,19 +697,20 @@ pub enum Tag {
     JsDocUnknownType = 26,
     /// Zero-width absent destructuring slot.
     MissingElement = 27,
-    /// First Text leaf.
+    /// First Ident leaf (stores `Ident { token_len, atom }`).
     IdentifierName = 28,
     IdentifierReference = 29,
     BindingIdentifier = 30,
     LabelIdentifier = 31,
-    Hashbang = 32,
-    PrivateIdentifier = 33,
-    StringLiteral = 34,
-    BigIntLiteral = 35,
-    JsxIdentifier = 36,
-    JsxText = 37,
-    /// Original span includes its annotation, which precedes it as a sibling.
-    TsIndexSignatureName = 38,
+    PrivateIdentifier = 32,
+    JsxIdentifier = 33,
+    /// Original span is just the identifier; its annotation follows as a sibling.
+    TsIndexSignatureName = 34,
+    /// First Text leaf (stores `Text { offset, len }`).
+    Hashbang = 35,
+    StringLiteral = 36,
+    BigIntLiteral = 37,
+    JsxText = 38,
     /// First leaf that always uses the compressed end stream.
     TemplateElement = 39,
     NumericLiteral = 40,
@@ -620,6 +874,18 @@ pub enum Tag {
     ComputedKey = 194,
     /// Wraps a base expression and optional type arguments.
     ClassHeritage = 195,
+    /// Wraps non-empty arguments of `call_expression`, `new_expression`, or `v8_intrinsic_expression`.
+    ArgumentList = 196,
+    /// Wraps non-empty decorators of a class, class element, or formal parameter.
+    DecoratorList = 197,
+    /// Wraps non-empty `ts_class_implements` clauses of a class.
+    ImplementsList = 198,
+    /// Wraps non-empty `ts_interface_heritage` clauses of an interface.
+    ExtendsList = 199,
+    /// Wraps non-empty import/export specifiers.
+    SpecifierList = 200,
+    /// Wraps non-empty leading directives of `program`, `function_body`, or `ts_module_block`.
+    DirectiveList = 201,
 }
 
 impl core::convert::TryFrom<u8> for Tag {
@@ -660,13 +926,13 @@ impl core::convert::TryFrom<u8> for Tag {
             29 => Ok(Self::IdentifierReference),
             30 => Ok(Self::BindingIdentifier),
             31 => Ok(Self::LabelIdentifier),
-            32 => Ok(Self::Hashbang),
-            33 => Ok(Self::PrivateIdentifier),
-            34 => Ok(Self::StringLiteral),
-            35 => Ok(Self::BigIntLiteral),
-            36 => Ok(Self::JsxIdentifier),
-            37 => Ok(Self::JsxText),
-            38 => Ok(Self::TsIndexSignatureName),
+            32 => Ok(Self::PrivateIdentifier),
+            33 => Ok(Self::JsxIdentifier),
+            34 => Ok(Self::TsIndexSignatureName),
+            35 => Ok(Self::Hashbang),
+            36 => Ok(Self::StringLiteral),
+            37 => Ok(Self::BigIntLiteral),
+            38 => Ok(Self::JsxText),
             39 => Ok(Self::TemplateElement),
             40 => Ok(Self::NumericLiteral),
             41 => Ok(Self::RegExpLiteral),
@@ -824,6 +1090,12 @@ impl core::convert::TryFrom<u8> for Tag {
             193 => Ok(Self::JsDocNonNullableType),
             194 => Ok(Self::ComputedKey),
             195 => Ok(Self::ClassHeritage),
+            196 => Ok(Self::ArgumentList),
+            197 => Ok(Self::DecoratorList),
+            198 => Ok(Self::ImplementsList),
+            199 => Ok(Self::ExtendsList),
+            200 => Ok(Self::SpecifierList),
+            201 => Ok(Self::DirectiveList),
             _ => Err(value),
         }
     }
@@ -837,8 +1109,10 @@ impl core::convert::TryFrom<u8> for Tag {
 pub union Data {
     /// Common prefix of every interior variant. Never read for a leaf.
     pub subtree_size: u32,
-    /// Common prefix of Leaf and BooleanLiteral.
+    /// Common prefix of Leaf, BooleanLiteral, and Ident.
     pub token_len: u32,
+    /// Common view of all Ident variants.
+    pub ident: Ident,
     /// Common view of all Text variants.
     pub text: Text,
     pub this_expression: Leaf,
@@ -869,17 +1143,17 @@ pub union Data {
     pub ts_big_int_keyword: Leaf,
     pub js_doc_unknown_type: Leaf,
     pub missing_element: Leaf,
-    pub identifier_name: Text,
-    pub identifier_reference: Text,
-    pub binding_identifier: Text,
-    pub label_identifier: Text,
+    pub identifier_name: Ident,
+    pub identifier_reference: Ident,
+    pub binding_identifier: Ident,
+    pub label_identifier: Ident,
+    pub private_identifier: Ident,
+    pub jsx_identifier: Ident,
+    pub ts_index_signature_name: Ident,
     pub hashbang: Text,
-    pub private_identifier: Text,
     pub string_literal: Text,
     pub big_int_literal: Text,
-    pub jsx_identifier: Text,
     pub jsx_text: Text,
-    pub ts_index_signature_name: Text,
     pub template_element: TemplateElement,
     pub numeric_literal: f64,
     pub reg_exp_literal: RegExpLiteral,
@@ -943,8 +1217,8 @@ pub union Data {
     pub function: Function,
     pub formal_parameters: FormalParameters,
     pub formal_parameter: FormalParameter,
-    pub formal_parameter_rest: TypeAnnotation,
-    pub function_body: Interior,
+    pub formal_parameter_rest: FormalParameterRest,
+    pub function_body: Body,
     pub arrow_function_expression: ArrowFunctionExpression,
     pub yield_expression: YieldExpression,
     pub class: Class,
@@ -961,12 +1235,12 @@ pub union Data {
     pub with_clause: WithClause,
     pub import_attribute: Interior,
     pub export_declaration: Interior,
-    pub export_named_declaration: ModuleSpecifier,
-    pub export_from_declaration: ModuleSpecifier,
+    pub export_named_declaration: ExportSpecifiers,
+    pub export_from_declaration: ExportSpecifiers,
     pub export_default_declaration: Interior,
     pub export_all_declaration: ModuleSpecifier,
     pub export_specifier: ModuleSpecifier,
-    pub v8_intrinsic_expression: Interior,
+    pub v8_intrinsic_expression: V8IntrinsicExpression,
     pub jsx_element: JsxElement,
     pub jsx_opening_element: TypeArguments,
     pub jsx_closing_element: Interior,
@@ -1001,7 +1275,7 @@ pub union Data {
     pub ts_type_parameter_declaration: Interior,
     pub ts_type_alias_declaration: TypeDeclaration,
     pub ts_class_implements: TypeArguments,
-    pub ts_interface_declaration: TypeDeclaration,
+    pub ts_interface_declaration: TsInterfaceDeclaration,
     pub ts_interface_body: Interior,
     pub ts_property_signature: TsPropertySignature,
     pub ts_index_signature: TsIndexSignature,
@@ -1013,7 +1287,7 @@ pub union Data {
     pub ts_external_module_declaration: TsExternalModuleDeclaration,
     pub ts_namespace_declaration: TsNamespaceDeclaration,
     pub ts_global_declaration: TsGlobalDeclaration,
-    pub ts_module_block: Interior,
+    pub ts_module_block: Body,
     pub ts_type_literal: Interior,
     pub ts_infer_type: Interior,
     pub ts_type_query: TypeArguments,
@@ -1037,6 +1311,12 @@ pub union Data {
     pub js_doc_non_nullable_type: JsDocType,
     pub computed_key: Interior,
     pub class_heritage: Interior,
+    pub argument_list: Interior,
+    pub decorator_list: Interior,
+    pub implements_list: Interior,
+    pub extends_list: Interior,
+    pub specifier_list: Interior,
+    pub directive_list: DirectiveList,
 }
 
 /// Original span width in bytes, zero for synthetic recovery nodes.
@@ -1051,6 +1331,15 @@ pub struct Leaf {
 pub struct BooleanLiteral {
     pub len: u32,
     pub value: bool,
+}
+
+/// Interned identifier leaf (`identifier_name`..`ts_index_signature_name`).
+/// `token_len` is at offset 0 so `hasTokenLen()` covers both token leaves and identifiers.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Ident {
+    pub token_len: u32,
+    pub atom: AtomId,
 }
 
 /// When len.in_bytes, read bytes[offset..offset+len.len].
@@ -1718,6 +2007,426 @@ impl FunctionFlags {
         self.set_pife(value);
         self
     }
+
+    #[inline]
+    pub const fn has_body(&self) -> bool {
+        (((self.bits as u8) >> 5) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_body(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 5;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 5)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_body(mut self, value: bool) -> Self {
+        self.set_has_body(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_return(&self) -> bool {
+        (((self.bits as u8) >> 6) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_return(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 6;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 6)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_return(mut self, value: bool) -> Self {
+        self.set_has_return(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct ArrowFunctionFlags {
+    pub bits: u8,
+}
+
+impl ArrowFunctionFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn is_async(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_async(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_async(mut self, value: bool) -> Self {
+        self.set_is_async(value);
+        self
+    }
+
+    #[inline]
+    pub const fn expression(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_expression(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_expression(mut self, value: bool) -> Self {
+        self.set_expression(value);
+        self
+    }
+
+    #[inline]
+    pub const fn pure(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_pure(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_pure(mut self, value: bool) -> Self {
+        self.set_pure(value);
+        self
+    }
+
+    #[inline]
+    pub const fn pife(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_pife(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_pife(mut self, value: bool) -> Self {
+        self.set_pife(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_return(&self) -> bool {
+        (((self.bits as u8) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_return(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 4;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_return(mut self, value: bool) -> Self {
+        self.set_has_return(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct ClassFlags {
+    pub bits: u8,
+}
+
+impl ClassFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn declare(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_declare(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_declare(mut self, value: bool) -> Self {
+        self.set_declare(value);
+        self
+    }
+
+    #[inline]
+    pub const fn is_abstract(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_abstract(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_abstract(mut self, value: bool) -> Self {
+        self.set_is_abstract(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_decorators(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_decorators(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_decorators(mut self, value: bool) -> Self {
+        self.set_has_decorators(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_id(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_id(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_id(mut self, value: bool) -> Self {
+        self.set_has_id(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_type_parameters(&self) -> bool {
+        (((self.bits as u8) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_type_parameters(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 4;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_type_parameters(mut self, value: bool) -> Self {
+        self.set_has_type_parameters(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_super(&self) -> bool {
+        (((self.bits as u8) >> 5) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_super(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 5;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 5)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_super(mut self, value: bool) -> Self {
+        self.set_has_super(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_implements(&self) -> bool {
+        (((self.bits as u8) >> 6) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_implements(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 6;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 6)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_implements(mut self, value: bool) -> Self {
+        self.set_has_implements(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct FormalParameterFlags {
+    pub bits: u8,
+}
+
+impl FormalParameterFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    pub const fn readonly(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_readonly(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_readonly(mut self, value: bool) -> Self {
+        self.set_readonly(value);
+        self
+    }
+
+    #[inline]
+    pub const fn optional(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_optional(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_optional(mut self, value: bool) -> Self {
+        self.set_optional(value);
+        self
+    }
+
+    #[inline]
+    pub const fn is_override(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_is_override(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_is_override(mut self, value: bool) -> Self {
+        self.set_is_override(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_decorators(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_decorators(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_decorators(mut self, value: bool) -> Self {
+        self.set_has_decorators(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_type_annotation(&self) -> bool {
+        (((self.bits as u8) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_type_annotation(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 4;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_type_annotation(mut self, value: bool) -> Self {
+        self.set_has_type_annotation(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_initializer(&self) -> bool {
+        (((self.bits as u8) >> 5) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_initializer(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 5;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 5)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_initializer(mut self, value: bool) -> Self {
+        self.set_has_initializer(value);
+        self
+    }
 }
 
 #[repr(C)]
@@ -1790,6 +2499,24 @@ impl MethodFlags {
     #[inline]
     pub const fn with_optional(mut self, value: bool) -> Self {
         self.set_optional(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_decorators(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_decorators(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_decorators(mut self, value: bool) -> Self {
+        self.set_has_decorators(value);
         self
     }
 }
@@ -1920,6 +2647,42 @@ impl PropertyFlags {
         self.set_definite(value);
         self
     }
+
+    #[inline]
+    pub const fn has_decorators(&self) -> bool {
+        (((self.bits as u8) >> 6) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_decorators(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 6;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 6)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_decorators(mut self, value: bool) -> Self {
+        self.set_has_decorators(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_value(&self) -> bool {
+        (((self.bits as u8) >> 7) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_value(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 7;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 7)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_value(mut self, value: bool) -> Self {
+        self.set_has_value(value);
+        self
+    }
 }
 
 #[repr(C)]
@@ -1992,6 +2755,117 @@ impl AccessorFlags {
     #[inline]
     pub const fn with_definite(mut self, value: bool) -> Self {
         self.set_definite(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_decorators(&self) -> bool {
+        (((self.bits as u8) >> 3) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_decorators(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 3;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 3)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_decorators(mut self, value: bool) -> Self {
+        self.set_has_decorators(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_value(&self) -> bool {
+        (((self.bits as u8) >> 4) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_value(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 4;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 4)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_value(mut self, value: bool) -> Self {
+        self.set_has_value(value);
+        self
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct ImportFlags {
+    pub bits: u8,
+}
+
+impl ImportFlags {
+    pub const fn new() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self { bits }
+    }
+
+    pub const fn into_bits(self) -> u8 {
+        self.bits
+    }
+
+    /// Distinguishes `import {} from "x"` from `import "x"`.
+    #[inline]
+    pub const fn empty_specifiers(&self) -> bool {
+        (((self.bits as u8) >> 0) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_empty_specifiers(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 0;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 0)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_empty_specifiers(mut self, value: bool) -> Self {
+        self.set_empty_specifiers(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_specifiers(&self) -> bool {
+        (((self.bits as u8) >> 1) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_specifiers(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 1;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 1)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_specifiers(mut self, value: bool) -> Self {
+        self.set_has_specifiers(value);
+        self
+    }
+
+    #[inline]
+    pub const fn has_with_clause(&self) -> bool {
+        (((self.bits as u8) >> 2) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn set_has_with_clause(&mut self, value: bool) {
+        let mask: u8 = 0x1 << 2;
+        self.bits = ((self.bits as u8 & !mask) | (((value as u8) & 0x1) << 2)) as u8;
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn with_has_with_clause(mut self, value: bool) -> Self {
+        self.set_has_with_clause(value);
         self
     }
 }
@@ -2114,6 +2988,21 @@ pub struct Interior {
 
 #[repr(C)]
 #[derive(Copy, Clone)]
+pub struct Body {
+    pub subtree_size: u32,
+    pub has_directives: bool,
+    pub has_use_strict: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct DirectiveList {
+    pub subtree_size: u32,
+    pub has_use_strict: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
 pub struct Program {
     pub subtree_size: u32,
     pub source_type: SourceType,
@@ -2153,6 +3042,8 @@ pub struct CallExpression {
     pub subtree_size: u32,
     pub pure: bool,
     pub optional: bool,
+    pub has_type_arguments: bool,
+    pub has_arguments: bool,
 }
 
 #[repr(C)]
@@ -2160,6 +3051,15 @@ pub struct CallExpression {
 pub struct NewExpression {
     pub subtree_size: u32,
     pub pure: bool,
+    pub has_type_arguments: bool,
+    pub has_arguments: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct V8IntrinsicExpression {
+    pub subtree_size: u32,
+    pub has_arguments: bool,
 }
 
 #[repr(C)]
@@ -2306,6 +3206,8 @@ pub struct Function {
 pub struct FormalParameters {
     pub subtree_size: u32,
     pub kind: FormalParameterKind,
+    pub has_rest: bool,
+    pub is_simple: bool,
 }
 
 #[repr(C)]
@@ -2313,18 +3215,22 @@ pub struct FormalParameters {
 pub struct FormalParameter {
     pub subtree_size: u32,
     pub accessibility: Accessibility,
-    pub readonly: bool,
-    pub optional: bool,
-    pub is_override: bool,
+    pub flags: FormalParameterFlags,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct FormalParameterRest {
+    pub subtree_size: u32,
+    pub has_type_annotation: bool,
+    pub has_decorators: bool,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct ArrowFunctionExpression {
     pub subtree_size: u32,
-    pub pure: bool,
-    pub pife: bool,
-    pub is_async: bool,
+    pub flags: ArrowFunctionFlags,
 }
 
 #[repr(C)]
@@ -2339,8 +3245,7 @@ pub struct YieldExpression {
 pub struct Class {
     pub subtree_size: u32,
     pub kind: ClassType,
-    pub declare: bool,
-    pub is_abstract: bool,
+    pub flags: ClassFlags,
 }
 
 #[repr(C)]
@@ -2385,8 +3290,16 @@ pub struct ImportDeclaration {
     pub subtree_size: u32,
     pub kind: ImportOrExportKind,
     pub phase: ImportPhase,
-    /// Distinguishes `import {} from "x"` from `import "x"`.
-    pub empty_specifiers: bool,
+    pub flags: ImportFlags,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ExportSpecifiers {
+    pub subtree_size: u32,
+    pub kind: ImportOrExportKind,
+    pub has_specifiers: bool,
+    pub has_with_clause: bool,
 }
 
 #[repr(C)]
@@ -2458,6 +3371,15 @@ pub struct TsTypeParameter {
 pub struct TypeDeclaration {
     pub subtree_size: u32,
     pub has_type_parameters: bool,
+    pub declare: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct TsInterfaceDeclaration {
+    pub subtree_size: u32,
+    pub has_type_parameters: bool,
+    pub has_extends: bool,
     pub declare: bool,
 }
 

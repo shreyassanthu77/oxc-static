@@ -32,6 +32,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         children
     }
 
+    /// Report a diagnostic for every decorator node inside a `Tag::DecoratorList` in source order.
+    #[cold]
+    pub(crate) fn report_decorator_list(
+        &mut self,
+        list: Node,
+        diag: fn(Span) -> ParserDiagnostic<'a>,
+    ) {
+        debug_assert_eq!(self.flat.tag(list), Tag::DecoratorList);
+        let first = Mark(self.flat.subtree_start(list));
+        self.report_decorators_in_range(first, list.0, diag);
+    }
+
     /// Report a diagnostic for every decorator node emitted in `[mark.0, end)` in source order.
     #[cold]
     pub(crate) fn report_decorators_in_range(
@@ -71,7 +83,12 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     /// `StatementList`[Yield, Await, Return] :
     ///     `StatementListItem`[?Yield, ?Await, ?Return]
     ///     `StatementList`[?Yield, ?Await, ?Return] `StatementListItem`[?Yield, ?Await, ?Return]
-    pub(crate) fn parse_directives_and_statements(&mut self, in_ts_namespace_body: bool) {
+    ///
+    /// Returns `(has_directives, has_use_strict)`.
+    pub(crate) fn parse_directives_and_statements(
+        &mut self,
+        in_ts_namespace_body: bool,
+    ) -> (bool, bool) {
         let is_top_level = self.ctx.has_top_level();
         let stmt_ctx =
             if is_top_level { StatementContext::Program } else { StatementContext::StatementList };
@@ -82,8 +99,91 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         // syntax commits to the Module goal. See `top_level_await.rs`.
         let mut track_await_reparse = is_top_level && self.source_type.is_unambiguous();
 
+        let directives_mark = self.flat.mark();
+        let mut directive_count: u32 = 0;
+        let mut has_use_strict = false;
         let mut expecting_directives = true;
         while !self.has_fatal_error() && (is_top_level || !self.at(Kind::RCurly)) {
+            // Section 11.2.1 Directive Prologue
+            // Parse the complete expression statement before recognizing a directive:
+            // a string followed by an operator or member access is not a directive.
+            // See babel's core/categorized/not-directive fixture.
+            // Starting at a string token also excludes parenthesized strings when
+            // `preserve_parens = false`.
+            if expecting_directives {
+                if self.at(Kind::Str) {
+                    let dir_cp = if directive_count > 0 { Some(self.checkpoint()) } else { None };
+                    let await_cp = if directive_count == 0 && track_await_reparse {
+                        self.state.encountered_await_identifier = false;
+                        Some(self.statement_checkpoint())
+                    } else {
+                        None
+                    };
+                    let stmt_mark = self.flat.mark();
+                    let start = self.cur_start();
+                    let expression = self.parse_expr();
+                    self.asi();
+                    let span = self.end_span(start);
+                    if self.flat.tag(expression) == Tag::StringLiteral {
+                        let str_span = self.flat.span(expression);
+                        if str_span.size() == 12
+                            && &self.source_text
+                                [str_span.start as usize + 1..str_span.end as usize - 1]
+                                == "use strict"
+                        {
+                            has_use_strict = true;
+                        }
+                        self.flat.close(stmt_mark, Tag::Directive, span, ZERO).expect("flat buffer");
+                        directive_count += 1;
+                        continue;
+                    }
+                    if let Some(cp) = dir_cp {
+                        // A string expression followed an existing directive prologue (e.g.
+                        // `"use strict"; "foo" + 1;`). Rewind, close `DirectiveList`, then
+                        // re-parse this statement normally so postorder stays valid.
+                        self.rewind(cp);
+                        let mut dl_data = ZERO;
+                        dl_data.directive_list.has_use_strict = has_use_strict;
+                        self.flat
+                            .close_list(directives_mark, Tag::DirectiveList, dl_data)
+                            .expect("flat buffer");
+                        expecting_directives = false;
+                        continue;
+                    }
+                    // No preceding directives: finish the already-parsed expression statement.
+                    expecting_directives = false;
+                    let stmt = self
+                        .flat
+                        .close(stmt_mark, Tag::ExpressionStatement, span, ZERO)
+                        .expect("flat buffer");
+                    let mut check_ambient_statement = is_ambient_block;
+                    if let Some(mut checkpoint) = await_cp {
+                        checkpoint.has_await_identifier = self.state.encountered_await_identifier;
+                        if checkpoint.has_await_identifier
+                            || !self.state.statement_checkpoints.is_empty()
+                        {
+                            self.state.statement_checkpoints.push(checkpoint);
+                            check_ambient_statement = false;
+                        }
+                    }
+                    if in_ts_namespace_body {
+                        self.check_namespace_body_statement(stmt);
+                    }
+                    if check_ambient_statement {
+                        self.check_ambient_statement(stmt, &mut reported_ambient_statement);
+                    }
+                    continue;
+                }
+                if directive_count > 0 {
+                    let mut dl_data = ZERO;
+                    dl_data.directive_list.has_use_strict = has_use_strict;
+                    self.flat
+                        .close_list(directives_mark, Tag::DirectiveList, dl_data)
+                        .expect("flat buffer");
+                }
+                expecting_directives = false;
+            }
+
             // Commit once module syntax is detected (`export` commits eagerly in
             // `parse_export_declaration`; `has_module_syntax()` excludes TS's
             // script-compatible `import x = ns.foo`). Until committed, checkpoint each
@@ -104,28 +204,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 None
             };
 
-            // Section 11.2.1 Directive Prologue
-            // Parse the complete expression statement before recognizing a directive:
-            // a string followed by an operator or member access is not a directive.
-            // See babel's core/categorized/not-directive fixture.
-            // Starting at a string token also excludes parenthesized strings when
-            // `preserve_parens = false`.
-            let stmt = if expecting_directives && self.at(Kind::Str) {
-                let stmt_mark = self.flat.mark();
-                let start = self.cur_start();
-                let expression = self.parse_expr();
-                self.asi();
-                let span = self.end_span(start);
-                if self.flat.tag(expression) == Tag::StringLiteral {
-                    self.flat.close(stmt_mark, Tag::Directive, span, ZERO).expect("flat buffer");
-                    continue;
-                }
-                self.flat
-                    .close(stmt_mark, Tag::ExpressionStatement, span, ZERO)
-                    .expect("flat buffer")
-            } else {
-                self.parse_statement_list_item(stmt_ctx)
-            };
+            let stmt = self.parse_statement_list_item(stmt_ctx);
 
             // Record every statement from the first with an `await` identifier on
             let mut check_ambient_statement = is_ambient_block;
@@ -138,7 +217,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 }
             }
 
-            expecting_directives = false;
             // In an internal namespace body, module-referencing `import`/`export` statements are
             // not permitted. Validated here as each direct statement is parsed (no second pass).
             if in_ts_namespace_body {
@@ -149,9 +227,19 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
         }
 
+        if expecting_directives && directive_count > 0 {
+            let mut dl_data = ZERO;
+            dl_data.directive_list.has_use_strict = has_use_strict;
+            self.flat
+                .close_list(directives_mark, Tag::DirectiveList, dl_data)
+                .expect("flat buffer");
+        }
+
         if is_top_level && !self.state.statement_checkpoints.is_empty() {
             self.finish_top_level_statements(&mut reported_ambient_statement);
         }
+
+        (directive_count > 0, has_use_strict)
     }
 
     /// `StatementListItem`[Yield, Await, Return] :
@@ -262,7 +350,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     }
                     Tag::ArrowFunctionExpression => {
                         let mut data = self.flat.data(decl);
-                        data.arrow_function_expression.pure = true;
+                        unsafe { data.arrow_function_expression.flags.set_pure(true) };
                         self.flat.patch_data(decl, data);
                         true
                     }
@@ -847,6 +935,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     ///   return ;
     ///   return [no `LineTerminator` here] Expression[+In, ?Yield, ?Await] ;
     fn parse_return_statement(&mut self) -> Node {
+        self.cur_function_has_return = true;
         let mark = self.flat.mark();
         let start = self.cur_start();
         self.bump_any(); // advance `return`

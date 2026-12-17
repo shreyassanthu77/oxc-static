@@ -7,7 +7,7 @@ use crate::{
     diagnostics, flat_builder,
     lexer::Kind,
     modifiers::{ModifierKind, ModifierKinds, Modifiers},
-    types::FunctionFlags,
+    types::{FormalParameterFlags, FunctionFlags},
 };
 
 impl FunctionKind {
@@ -69,7 +69,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
     }
 
-    pub(crate) fn parse_function_body(&mut self) -> Node {
+    pub(crate) fn parse_function_body(&mut self) -> (Node, bool) {
         let mark = self.flat.mark();
         let start = self.cur_start();
         let opening_span = self.cur_token().span();
@@ -78,25 +78,34 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if self.at(Kind::RCurly) {
             // `{}`: there are no directives or statements to parse.
             self.advance(Kind::RCurly);
-            return self
+            let body = self
                 .flat
                 .close(mark, Tag::FunctionBody, self.end_span(start), ZERO)
                 .expect("flat buffer");
+            return (body, false);
         }
 
         // Statements are never part of the binding pattern an enclosing cover list
         // may become.
         let cover_depth = std::mem::replace(&mut self.state.cover_depth, 0);
+        let prev_has_return = std::mem::replace(&mut self.cur_function_has_return, false);
 
         // Add Return context, remove TopLevel context
-        self.context(Context::Return, Context::TopLevel | Context::Decorator, |p| {
-            p.parse_directives_and_statements(/* in_ts_namespace_body */ false);
-        });
+        let (has_directives, has_use_strict) =
+            self.context(Context::Return, Context::TopLevel | Context::Decorator, |p| {
+                p.parse_directives_and_statements(/* in_ts_namespace_body */ false)
+            });
 
+        let has_return = std::mem::replace(&mut self.cur_function_has_return, prev_has_return);
         self.state.cover_depth = cover_depth;
 
         self.expect_closing(Kind::RCurly, opening_span);
-        self.flat.close(mark, Tag::FunctionBody, self.end_span(start), ZERO).expect("flat buffer")
+        let mut data = ZERO;
+        data.function_body.has_directives = has_directives;
+        data.function_body.has_use_strict = has_use_strict;
+        let body =
+            self.flat.close(mark, Tag::FunctionBody, self.end_span(start), data).expect("flat buffer");
+        (body, has_return)
     }
 
     pub(crate) fn parse_formal_parameters(
@@ -119,11 +128,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             None
         };
         let params_mark = self.flat.mark();
-        let (_count, _rest) = self.parse_formal_parameters_list(func_kind, opening_span);
+        let (_count, rest, is_simple) = self.parse_formal_parameters_list(func_kind, opening_span);
         self.expect(Kind::RParen);
 
         let mut data = ZERO;
         data.formal_parameters.kind = crate::convert::formal_parameter_kind(params_kind);
+        data.formal_parameters.has_rest = rest.is_some();
+        data.formal_parameters.is_simple = is_simple;
         let formal_parameters = self
             .flat
             .close(params_mark, Tag::FormalParameters, self.end_span(start), data)
@@ -156,11 +167,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             None
         };
         let params_mark = self.flat.mark();
-        let (_count, _rest) = self.parse_formal_parameters_list(func_kind, opening_span);
+        let (_count, rest, is_simple) = self.parse_formal_parameters_list(func_kind, opening_span);
         self.expect(Kind::RParen);
 
         let mut data = ZERO;
         data.formal_parameters.kind = crate::convert::formal_parameter_kind(params_kind);
+        data.formal_parameters.has_rest = rest.is_some();
+        data.formal_parameters.is_simple = is_simple;
         let formal_parameters = self
             .flat
             .close(params_mark, Tag::FormalParameters, self.end_span(start), data)
@@ -174,7 +187,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         &mut self,
         func_kind: FunctionKind,
         opening_span: Span,
-    ) -> (usize, Option<Node>) {
+    ) -> (usize, Option<Node>, bool) {
         self.parse_formal_parameters_list_after::<false>(
             func_kind,
             opening_span,
@@ -198,14 +211,27 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         at_parameter_start: bool,
         mut rest: Option<Node>,
         mut parsed: impl FnMut(&mut Self) -> Option<Node>,
-    ) -> (usize, Option<Node>) {
+    ) -> (usize, Option<Node>, bool) {
         let mut first = at_parameter_start;
         let mut has_optional = false;
+        let mut is_simple = rest.is_none();
         let mut count = 0usize;
 
         if PARSED {
             while let Some(param) = parsed(self) {
-                has_optional |= unsafe { self.flat.data(param).formal_parameter.optional };
+                let flags = unsafe { self.flat.data(param).formal_parameter.flags };
+                has_optional |= flags.optional();
+                if flags.has_initializer() {
+                    is_simple = false;
+                } else {
+                    let mut children = self.direct_children(param).into_iter();
+                    if flags.has_decorators() {
+                        let _ = children.next();
+                    }
+                    if !children.next().is_some_and(|p| self.flat.tag(p) == Tag::BindingIdentifier) {
+                        is_simple = false;
+                    }
+                }
                 count += 1;
             }
         }
@@ -254,12 +280,15 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let start = self.cur_start();
             // A parameter that starts with an identifier or a pattern has no decorators
             // or modifiers, which are all keywords or `@`.
-            let (param, optional, has_init) =
+            let (param, optional, has_init, is_binding_ident) =
                 if matches!(self.cur_kind(), Kind::Ident | Kind::LCurly | Kind::LBrack) {
                     self.parse_formal_parameter_without_modifiers(param_mark, start)
                 } else {
                     let decorator_count = self.parse_decorators();
-                    let decorators_end = self.flat.len() as u32;
+                    let dec_list = self
+                        .flat
+                        .close_list(param_mark, Tag::DecoratorList, ZERO)
+                        .expect("flat buffer");
 
                     if self.at(Kind::Dot3) {
                         let _rest_element = self.parse_rest_element_for_formal_parameter();
@@ -270,31 +299,37 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                             func_kind,
                             FunctionKind::ClassMethod | FunctionKind::Constructor
                         ) && self.is_ts;
-                        if !are_decorators_allowed && decorator_count > 0 {
-                            self.report_decorators_in_range(
-                                param_mark,
-                                decorators_end,
+                        if !are_decorators_allowed
+                            && decorator_count > 0
+                            && let Some(list) = dec_list
+                        {
+                            self.report_decorator_list(
+                                list,
                                 diagnostics::decorators_are_not_valid_here,
                             );
                         }
 
                         let mut data = ZERO;
                         data.formal_parameter_rest.has_type_annotation = type_annotation.is_some();
+                        data.formal_parameter_rest.has_decorators = dec_list.is_some();
                         let rest_node = self
                             .flat
                             .close(param_mark, Tag::FormalParameterRest, self.end_span(start), data)
                             .expect("flat buffer");
                         rest = Some(rest_node);
+                        is_simple = false;
                         continue;
                     }
                     self.parse_formal_parameter_with_decorators(
                         func_kind,
                         param_mark,
                         start,
-                        decorator_count,
-                        decorators_end,
+                        dec_list,
                     )
                 };
+            if !is_binding_ident || has_init {
+                is_simple = false;
+            }
             if optional {
                 has_optional = true;
             } else if has_optional && !has_init {
@@ -305,7 +340,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             count += 1;
         }
 
-        (count, rest)
+        (count, rest, is_simple)
     }
 
     fn formal_parameter_rest_diagnostic_span(&self, r: Node) -> Span {
@@ -326,18 +361,19 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         &mut self,
         mark: Mark,
         start: u32,
-    ) -> (Node, bool, bool) {
+    ) -> (Node, bool, bool, bool) {
         let pattern = self.parse_binding_pattern();
+        let is_binding_ident = self.flat.tag(pattern) == Tag::BindingIdentifier;
         if matches!(self.cur_kind(), Kind::Comma | Kind::RParen) {
             let node = self
                 .flat
                 .close(mark, Tag::FormalParameter, self.end_span(start), ZERO)
                 .expect("flat buffer");
-            return (node, false, false);
+            return (node, false, false, is_binding_ident);
         }
 
         let optional = self.is_ts && self.eat(Kind::Question);
-        let _type_annotation = self.parse_ts_type_annotation();
+        let type_annotation = self.parse_ts_type_annotation();
         let has_init = if self.eat(Kind::Eq) {
             let _init =
                 self.context_add(Context::In, ParserImpl::parse_assignment_expression_or_higher);
@@ -351,12 +387,15 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             false
         };
         let mut data = ZERO;
-        data.formal_parameter.optional = optional;
+        data.formal_parameter.flags = FormalParameterFlags::new()
+            .with_optional(optional)
+            .with_has_type_annotation(type_annotation.is_some())
+            .with_has_initializer(has_init);
         let node = self
             .flat
             .close(mark, Tag::FormalParameter, self.end_span(start), data)
             .expect("flat buffer");
-        (node, optional, has_init)
+        (node, optional, has_init, is_binding_ident)
     }
 
     fn parse_formal_parameter_with_decorators(
@@ -364,9 +403,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         func_kind: FunctionKind,
         mark: Mark,
         start: u32,
-        decorator_count: usize,
-        decorators_end: u32,
-    ) -> (Node, bool, bool) {
+        dec_list: Option<Node>,
+    ) -> (Node, bool, bool, bool) {
         let modifiers = self.parse_modifiers(false, false);
         if self.is_ts {
             let allowed_modifiers = if func_kind == FunctionKind::Constructor {
@@ -397,9 +435,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let is_constructor_ident =
             self.cur_kind().is_binding_identifier() && self.cur_string() == "constructor";
         let pattern = self.parse_binding_pattern();
+        let is_binding_ident = self.flat.tag(pattern) == Tag::BindingIdentifier;
 
         let optional = self.is_ts && self.eat(Kind::Question);
-        let _type_annotation = self.parse_ts_type_annotation();
+        let type_annotation = self.parse_ts_type_annotation();
 
         // Now parse the initializer if present
         let has_init = if self.eat(Kind::Eq) {
@@ -419,7 +458,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             || modifiers.contains_readonly()
             || modifiers.contains_override();
         if is_parameter_property {
-            if self.flat.tag(pattern) == Tag::BindingIdentifier {
+            if is_binding_ident {
                 if func_kind == FunctionKind::Constructor && is_constructor_ident {
                     self.error(diagnostics::constructor_cannot_be_parameter_property_name(
                         self.flat.span(pattern),
@@ -436,25 +475,27 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let are_decorators_allowed =
             matches!(func_kind, FunctionKind::ClassMethod | FunctionKind::Constructor)
                 && self.is_ts;
-        if !are_decorators_allowed && decorator_count > 0 {
-            self.report_decorators_in_range(
-                mark,
-                decorators_end,
-                diagnostics::decorators_are_not_valid_here,
-            );
+        if !are_decorators_allowed
+            && let Some(list) = dec_list
+        {
+            self.report_decorator_list(list, diagnostics::decorators_are_not_valid_here);
         }
 
         let mut data = ZERO;
         data.formal_parameter.accessibility =
             flat_builder::encode_accessibility(modifiers.accessibility());
-        data.formal_parameter.readonly = modifiers.contains_readonly();
-        data.formal_parameter.optional = optional;
-        data.formal_parameter.is_override = modifiers.contains_override();
+        data.formal_parameter.flags = FormalParameterFlags::new()
+            .with_readonly(modifiers.contains_readonly())
+            .with_optional(optional)
+            .with_is_override(modifiers.contains_override())
+            .with_has_decorators(dec_list.is_some())
+            .with_has_type_annotation(type_annotation.is_some())
+            .with_has_initializer(has_init);
         let node = self
             .flat
             .close(mark, Tag::FormalParameter, self.end_span(start), data)
             .expect("flat buffer");
-        (node, optional, has_init)
+        (node, optional, has_init, is_binding_ident)
     }
 
     pub(crate) fn parse_function(
@@ -482,10 +523,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let _type_parameters = self.parse_ts_type_parameters();
         let (_this_param, _params) = self.parse_formal_parameters(func_kind, param_kind);
         let _return_type = if self.is_ts { self.parse_ts_return_type_annotation() } else { None };
-        let body = if self.at(Kind::LCurly) || func_kind == FunctionKind::Expression {
-            Some(self.parse_function_body())
+        let (body, has_return) = if self.at(Kind::LCurly) || func_kind == FunctionKind::Expression {
+            let (b, hr) = self.parse_function_body();
+            (Some(b), hr)
         } else {
-            None
+            (None, false)
         };
         self.ctx = ctx;
         if (!self.is_ts || matches!(func_kind, FunctionKind::ObjectMethod)) && body.is_none() {
@@ -558,7 +600,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         data.function.flags = FunctionFlags::new()
             .with_is_async(r#async)
             .with_generator(generator.is_some())
-            .with_declare(modifiers.contains_declare());
+            .with_declare(modifiers.contains_declare())
+            .with_has_body(body.is_some())
+            .with_has_return(has_return);
         self.flat.close(mark, Tag::Function, self.end_span(start), data).expect("flat buffer")
     }
 

@@ -8,6 +8,7 @@ use std::any::Any;
 
 pub mod types;
 
+pub mod atom_table;
 pub mod config;
 mod context;
 pub mod convert;
@@ -44,7 +45,7 @@ pub use crate::{
     flat_builder::{BuildError, FlatBuilder, FlatCheckpoint, Mark, Node, ZERO},
     lexer::{Kind, Token},
     regex_builder::empty_regex_buffer,
-    types::{Buffer, Data, RegexBuffer, Tag},
+    types::{Buffer, Data, ParseStats, RegexBuffer, Tag},
 };
 use crate::{
     config::{NoTokensParserConfig, ParserConfig, RuntimeParserConfig, TokensParserConfig},
@@ -88,6 +89,9 @@ pub struct FlatParserReturn<'a> {
 
     /// Owned flat regex AST buffer in postorder (empty when `parse_regular_expression` is false).
     pub regex: RegexBuffer,
+
+    /// Pre-computed counts and file-level flags collected during parsing.
+    pub stats: ParseStats,
 
     /// Import/export records borrowing the source and parser arena.
     pub module_record: ModuleRecord<'a>,
@@ -140,11 +144,6 @@ pub struct ParseOptions {
     /// Default: `false`
     pub allow_v8_intrinsics: bool,
 
-    /// Precompute hashes for identifier names.
-    ///
-    /// Default: `true`
-    pub enable_ident_hashes: bool,
-
     /// Collect static import/export entries in addition to tracking module syntax.
     pub module_record: bool,
 }
@@ -157,7 +156,6 @@ impl Default for ParseOptions {
             allow_return_outside_function: false,
             preserve_parens: true,
             allow_v8_intrinsics: false,
-            enable_ident_hashes: true,
             module_record: false,
         }
     }
@@ -239,11 +237,11 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
         }
     }
 
-    /// Parse a single expression directly into a flat [`Buffer`] and [`RegexBuffer`].
+    /// Parse a single expression directly into a flat [`Buffer`], [`RegexBuffer`], and [`ParseStats`].
     ///
     /// # Errors
     /// If the source code being parsed has syntax errors.
-    pub fn parse_expression(self) -> Result<(Buffer, RegexBuffer), Diagnostics> {
+    pub fn parse_expression(self) -> Result<(Buffer, RegexBuffer, ParseStats), Diagnostics> {
         let Self { allocator, source_text, source_type, options, config } = self;
         let source = ValidSource::from_str(source_text, source_type, allocator)
             .map_err(ParserDiagnostic::into_diagnostic)?;
@@ -254,7 +252,7 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
             fn parse(
                 source: ValidSource<'_>,
                 options: ParseOptions,
-            ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
+            ) -> Result<(Buffer, RegexBuffer, ParseStats), Diagnostics> {
                 ParserImpl::parse_expression(source, options, NoTokensParserConfig)
             }
             parse(source, options)
@@ -263,7 +261,7 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
             fn parse(
                 source: ValidSource<'_>,
                 options: ParseOptions,
-            ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
+            ) -> Result<(Buffer, RegexBuffer, ParseStats), Diagnostics> {
                 ParserImpl::parse_expression(source, options, TokensParserConfig)
             }
             parse(source, options)
@@ -273,7 +271,7 @@ impl<'a, C: ParserConfig> Parser<'a, C> {
                 source: ValidSource<'_>,
                 options: ParseOptions,
                 config: RuntimeParserConfig,
-            ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
+            ) -> Result<(Buffer, RegexBuffer, ParseStats), Diagnostics> {
                 ParserImpl::parse_expression(source, options, config)
             }
             parse(source, options, config)
@@ -310,10 +308,11 @@ fn invalid_parser_return<'a>(
     let source_type =
         if source_type.is_unambiguous() { source_type.with_script(true) } else { source_type };
     let (flat, _) = FlatBuilder::dummy_program(source_type);
-    let (buffer, regex) = flat.finish(&[]);
+    let (buffer, regex, stats) = flat.finish(&[]);
     FlatParserReturn {
         buffer,
         regex,
+        stats,
         module_record: ModuleRecord::new(allocator),
         errors: error.into_diagnostic().into(),
         irregular_whitespaces: Box::default(),
@@ -367,6 +366,9 @@ pub(crate) struct ParserImpl<'a, C: ParserConfig> {
 
     /// Precomputed typescript detection
     is_ts: bool,
+
+    /// Whether the innermost function body currently being parsed saw a `return` statement.
+    pub(crate) cur_function_has_return: bool,
 }
 
 impl<'a, C: ParserConfig> ParserImpl<'a, C> {
@@ -403,6 +405,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             flat: FlatBuilder::new(source_text.as_bytes()),
             module_record_builder: ModuleRecordBuilder::new(allocator, source_type),
             is_ts: source_type.is_typescript(),
+            cur_function_has_return: false,
         }
     }
 
@@ -490,11 +493,12 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
             parser.flat.patch_data(program, data);
         }
 
-        let (buffer, regex) = parser.flat.finish(&parser.lexer.trivia_builder.comments);
+        let (buffer, regex, stats) = parser.flat.finish(&parser.lexer.trivia_builder.comments);
 
         FlatParserReturn {
             buffer,
             regex,
+            stats,
             module_record,
             errors,
             irregular_whitespaces,
@@ -508,8 +512,8 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         source: ValidSource<'a>,
         options: ParseOptions,
         config: C,
-    ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
-        struct ExpressionParserReturn(Result<(Buffer, RegexBuffer), Diagnostics>);
+    ) -> Result<(Buffer, RegexBuffer, ParseStats), Diagnostics> {
+        struct ExpressionParserReturn(Result<(Buffer, RegexBuffer, ParseStats), Diagnostics>);
 
         // SAFETY: `ExpressionParserReturn` has no lifetime parameters and does
         // not contain any branded types.
@@ -529,7 +533,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         options: ParseOptions,
         config: C,
         brand_origin: BrandOrigin<'a>,
-    ) -> Result<(Buffer, RegexBuffer), Diagnostics> {
+    ) -> Result<(Buffer, RegexBuffer, ParseStats), Diagnostics> {
         let mut parser = Self::new(source, options, config, brand_origin);
 
         // Initialize by moving onto the first token
@@ -562,7 +566,9 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
 
         self.parse_hashbang();
         self.ctx |= Context::TopLevel;
-        self.parse_directives_and_statements(/* in_ts_namespace_body */ false);
+        let (_has_directives, has_use_strict) =
+            self.parse_directives_and_statements(/* in_ts_namespace_body */ false);
+        self.flat.set_program_flags(has_use_strict, self.source_type.is_typescript_definition());
 
         let span = Span::new(0, self.source_text.len() as u32);
         let mut data = ZERO;

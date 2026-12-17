@@ -63,14 +63,15 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
             allow_return_outside_function: options.allow_return_outside_function,
             preserve_parens: options.preserve_parens,
             allow_v8_intrinsics: options.allow_v8_intrinsics,
-            enable_ident_hashes: false,
             module_record: options.module_record && !expression,
         });
     let mut module_record = None;
-    let (buffer, regex, errors, panicked, is_flow_language) = if expression {
+    let (buffer, regex, stats, errors, panicked, is_flow_language) = if expression {
         match parser.parse_expression() {
-            Ok((buffer, regex)) => (buffer, regex, Default::default(), false, false),
-            Err(errors) => (empty_buffer(), empty_regex_buffer(), errors, true, false),
+            Ok((buffer, regex, stats)) => (buffer, regex, stats, Default::default(), false, false),
+            Err(errors) => {
+                (empty_buffer(), empty_regex_buffer(), empty_stats(), errors, true, false)
+            }
         }
     } else {
         let ret = parser.parse();
@@ -84,7 +85,7 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
                 NonNull::from(record)
             });
         }
-        (ret.buffer, ret.regex, ret.errors, ret.panicked, ret.is_flow_language)
+        (ret.buffer, ret.regex, ret.stats, ret.errors, ret.panicked, ret.is_flow_language)
     };
     let (diagnostics_ptr, diagnostics_len) = if errors.is_empty() {
         (None, 0)
@@ -95,6 +96,7 @@ fn parse(source: &str, options: &types::Options, expression: bool) -> ParseResul
     ParseResult {
         buffer,
         regex,
+        stats,
         panicked,
         diagnostics_ptr,
         allocator: owner.map(|arena| NonNull::from(Box::leak(arena)).cast()),
@@ -423,6 +425,19 @@ fn copy_export_entry(
     }
 }
 
+/// Return the static UTF-8 slice for a predefined [`types::AtomId`] (`< 32`),
+/// or an empty [`types::Str`] for dynamic IDs.
+#[unsafe(no_mangle)]
+pub extern "C" fn oxc_flat_predefined_atom(atom: types::AtomId) -> types::Str {
+    match oxc_flat_parser::atom_table::predefined_text(atom) {
+        Some(text) => types::Str {
+            ptr: NonNull::new(text.as_ptr().cast_mut()),
+            len: text.len(),
+        },
+        None => empty_str(),
+    }
+}
+
 /// Release both the flat columns and any retained metadata.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oxc_flat_free(result: ParseResult) {
@@ -454,7 +469,17 @@ unsafe fn free_buffer(buffer: Buffer) {
         free_slice(buffer.end_bases, chunks);
         free_slice(buffer.end_bits, chunks);
         free_slice(buffer.bytes, buffer.bytes_len);
+        free_slice(buffer.atoms, buffer.atoms_len);
         free_slice(buffer.comments, buffer.comments_len);
+    }
+}
+
+fn empty_stats() -> types::ParseStats {
+    types::ParseStats {
+        scopes: 0,
+        bindings: 0,
+        references: 0,
+        flags: types::ParseFlags::new(),
     }
 }
 
@@ -470,6 +495,8 @@ fn empty_buffer() -> Buffer {
         end_bits: freeze(Vec::new()).0,
         bytes: freeze(Vec::new()).0,
         bytes_len: 0,
+        atoms: freeze(Vec::new()).0,
+        atoms_len: 0,
         comments: freeze(Vec::new()).0,
         comments_len: 0,
     }

@@ -10,6 +10,7 @@ data: std.ArrayList(types.Data) = .empty,
 starts: std.ArrayList(u32) = .empty,
 ends: std.ArrayList(u32) = .empty,
 bytes: std.ArrayList(u8) = .empty,
+atoms: std.ArrayList(types.Atom) = .empty,
 regex: Regex = .empty,
 /// Offsets in `bytes` holding a non-none `OptRegexNode` for `in_bytes` regex
 /// literals, relocated once during compaction.
@@ -41,13 +42,14 @@ pub fn deinit(self: *Staging, gpa: Allocator) void {
     self.starts.deinit(gpa);
     self.ends.deinit(gpa);
     self.bytes.deinit(gpa);
+    self.atoms.deinit(gpa);
     self.regex.deinit(gpa);
     self.regex_byte_offsets.deinit(gpa);
     self.* = .{};
 }
 
 pub fn leaf(self: *Staging, gpa: Allocator, tag: types.Tag) !Subtree {
-    std.debug.assert(tag.hasTokenLen() and tag != .boolean_literal);
+    std.debug.assert(tag.hasTokenLen() and !tag.isIdent() and tag != .boolean_literal);
     return self.appendRow(gpa, tag, .{ .token_len = 0 }, 0, 0);
 }
 
@@ -60,6 +62,22 @@ pub fn numericLiteral(self: *Staging, gpa: Allocator, value: f64) !Subtree {
 }
 
 pub fn text(self: *Staging, gpa: Allocator, tag: types.Tag, value: []const u8) !Subtree {
+    if (tag.isIdent()) {
+        const saved_bytes = self.bytes.items.len;
+        const saved_atoms = self.atoms.items.len;
+        errdefer {
+            self.bytes.shrinkRetainingCapacity(saved_bytes);
+            self.atoms.shrinkRetainingCapacity(saved_atoms);
+        }
+        const atom = try self.internAtom(gpa, value);
+        const row_data: types.Data = .{
+            .ident = .{
+                .token_len = 0,
+                .atom = atom,
+            },
+        };
+        return self.appendRow(gpa, tag, row_data, 0, 0);
+    }
     std.debug.assert(tag.isText());
     if (value.len > std.math.maxInt(u31)) return error.PoolTooLarge;
     const saved_bytes = self.bytes.items.len;
@@ -125,6 +143,7 @@ pub fn copySubtree(
 
     const saved_nodes = self.tags.items.len;
     const saved_bytes = self.bytes.items.len;
+    const saved_atoms = self.atoms.items.len;
     const saved_regex_nodes = self.regex.tags.items.len;
     const saved_regex_bytes = self.regex.bytes.items.len;
     const saved_regex_offsets = self.regex_byte_offsets.items.len;
@@ -134,6 +153,7 @@ pub fn copySubtree(
         self.starts.shrinkRetainingCapacity(saved_nodes);
         self.ends.shrinkRetainingCapacity(saved_nodes);
         self.bytes.shrinkRetainingCapacity(saved_bytes);
+        self.atoms.shrinkRetainingCapacity(saved_atoms);
         self.regex.shrink(saved_regex_nodes, saved_regex_bytes);
         self.regex_byte_offsets.shrinkRetainingCapacity(saved_regex_offsets);
     }
@@ -149,7 +169,13 @@ pub fn copySubtree(
         const start_pos: u32 = if (source == null) view.starts[i] else 0;
         const end_pos: u32 = if (source == null) view.end(.from(i)) else 0;
 
-        if (tag.isText()) {
+        if (tag.isIdent()) {
+            const orig_atom = row_data.ident.atom;
+            if (!orig_atom.isPredefined()) {
+                row_data.ident.atom = try self.internAtom(gpa, view.atomText(orig_atom));
+            }
+            if (source != null) row_data.ident.token_len = 0;
+        } else if (tag.isText()) {
             if (row_data.text.len.in_bytes) {
                 const len: usize = row_data.text.len.len;
                 const off = try self.appendBytes(gpa, view.bytes[row_data.text.offset..][0..len]);
@@ -211,14 +237,17 @@ pub inline fn subtreeRange(self: *const Staging, sub: Subtree) Range {
 
 pub fn decoded(self: *const Staging, i: usize, source: []const u8) ?[]const u8 {
     const tag = self.tags.items[i];
+    if (tag.isIdent()) {
+        const atom = self.data.items[i].ident.atom;
+        if (atom.predefinedText()) |s| return s;
+        const entry = self.atoms.items[atom.dynamicIndex()];
+        return self.bytes.items[entry.offset..][0..entry.len];
+    }
     if (tag.isText()) {
         const value = self.data.items[i].text;
         const len: usize = value.len.len;
         if (value.len.in_bytes) return self.bytes.items[value.offset..][0..len];
-        const prefix: usize = switch (tag) {
-            .private_identifier, .string_literal => 1,
-            else => 0,
-        };
+        const prefix: usize = if (tag == .string_literal) 1 else 0;
         const pos = self.starts.items[i] + prefix;
         if (pos > source.len or len > source.len - pos) return null;
         return source[pos..][0..len];
@@ -272,6 +301,28 @@ fn appendRow(
     self.starts.appendAssumeCapacity(start);
     self.ends.appendAssumeCapacity(end_pos);
     return .from(idx);
+}
+
+fn internAtom(self: *Staging, gpa: Allocator, value: []const u8) !types.AtomId {
+    if (types.AtomId.lookupPredefined(value)) |id| return id;
+    if (value.len > std.math.maxInt(u32)) return error.PoolTooLarge;
+    const hash = std.hash.Wyhash.hash(0, value);
+    for (self.atoms.items, 0..) |entry, idx| {
+        if (entry.hash == hash and entry.len == value.len and
+            std.mem.eql(u8, self.bytes.items[entry.offset..][0..entry.len], value))
+        {
+            return .fromDynamicIndex(idx);
+        }
+    }
+    const max_dynamic = std.math.maxInt(u32) - types.AtomId.predefined_count;
+    if (self.atoms.items.len >= max_dynamic) return error.TooManyNodes;
+    const off = try self.appendBytes(gpa, value);
+    try self.atoms.append(gpa, .{
+        .hash = hash,
+        .offset = off,
+        .len = @intCast(value.len),
+    });
+    return .fromDynamicIndex(self.atoms.items.len - 1);
 }
 
 fn appendBytes(self: *Staging, gpa: Allocator, slice: []const u8) !u32 {

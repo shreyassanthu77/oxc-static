@@ -87,6 +87,165 @@ pub const OptRegexNode = enum(u32) {
     const ffizz = .{ .c_macro = "OXC_FLAT_REGEX_NODE", .c_case = .upper, .rust_case = .upper };
 };
 
+/// Interned identifier handle. Values `< predefined_count` refer to fixed
+/// compiler-significant names; higher values index `Buffer.atoms[id - predefined_count]`.
+pub const AtomId = enum(u32) {
+    empty = 0,
+    arguments = 1,
+    eval = 2,
+    default = 3,
+    prototype = 4,
+    constructor = 5,
+    then = 6,
+    length = 7,
+    undefined = 8,
+    nan = 9,
+    infinity = 10,
+    global_this = 11,
+    symbol = 12,
+    object = 13,
+    function = 14,
+    array = 15,
+    promise = 16,
+    this = 17,
+    get = 18,
+    set = 19,
+    await = 20,
+    // Strict-mode reserved words occupy the contiguous range [21..=29].
+    let = 21,
+    static = 22,
+    yield = 23,
+    implements = 24,
+    interface = 25,
+    package = 26,
+    private = 27,
+    protected = 28,
+    public = 29,
+    value_of = 30,
+    to_string = 31,
+    _,
+
+    pub const predefined_count: u32 = 32;
+
+    pub const predefined_texts: [predefined_count][]const u8 = .{
+        "",
+        "arguments",
+        "eval",
+        "default",
+        "prototype",
+        "constructor",
+        "then",
+        "length",
+        "undefined",
+        "NaN",
+        "Infinity",
+        "globalThis",
+        "Symbol",
+        "Object",
+        "Function",
+        "Array",
+        "Promise",
+        "this",
+        "get",
+        "set",
+        "await",
+        "let",
+        "static",
+        "yield",
+        "implements",
+        "interface",
+        "package",
+        "private",
+        "protected",
+        "public",
+        "valueOf",
+        "toString",
+    };
+
+    pub const predefined_hashes: [predefined_count]u64 = blk: {
+        @setEvalBranchQuota(10_000);
+        var hashes: [predefined_count]u64 = undefined;
+        for (predefined_texts, 0..) |s, i| {
+            hashes[i] = std.hash.Wyhash.hash(0, s);
+        }
+        break :blk hashes;
+    };
+
+    pub inline fn raw(self: AtomId) u32 {
+        return @backingInt(self);
+    }
+
+    pub inline fn fromRaw(v: u32) AtomId {
+        return @fromBackingInt(v);
+    }
+
+    pub inline fn fromDynamicIndex(i: usize) AtomId {
+        return @fromBackingInt(@as(u32, @intCast(i)) + predefined_count);
+    }
+
+    pub inline fn isPredefined(self: AtomId) bool {
+        return @backingInt(self) < predefined_count;
+    }
+
+    pub inline fn dynamicIndex(self: AtomId) usize {
+        std.debug.assert(!self.isPredefined());
+        return @backingInt(self) - predefined_count;
+    }
+
+    pub inline fn predefinedText(self: AtomId) ?[]const u8 {
+        const idx = @backingInt(self);
+        return if (idx < predefined_count) predefined_texts[idx] else null;
+    }
+
+    pub inline fn predefinedHash(self: AtomId) ?u64 {
+        const idx = @backingInt(self);
+        return if (idx < predefined_count) predefined_hashes[idx] else null;
+    }
+
+    pub inline fn isStrictModeReserved(self: AtomId) bool {
+        const idx = @backingInt(self);
+        return idx >= @backingInt(AtomId.let) and idx <= @backingInt(AtomId.public);
+    }
+
+    pub fn lookupPredefined(bytes: []const u8) ?AtomId {
+        for (predefined_texts, 0..) |s, i| {
+            if (std.mem.eql(u8, bytes, s)) return @fromBackingInt(@as(u32, @intCast(i)));
+        }
+        return null;
+    }
+
+    const ffizz = .{ .c_macro = "OXC_FLAT_ATOM", .c_case = .upper, .rust_case = .upper };
+};
+
+/// Dynamic interned identifier entry in `Buffer.atoms`.
+/// UTF-8 bytes live at `Buffer.bytes[offset..offset + len]`.
+/// `hash` is `Wyhash(0, bytes)`.
+pub const Atom = extern struct {
+    hash: u64,
+    offset: u32,
+    len: u32,
+};
+
+/// File-level feature flags collected during parsing.
+pub const ParseFlags = packed struct(u32) {
+    has_eval: bool = false,
+    has_with: bool = false,
+    has_decorators: bool = false,
+    has_jsx: bool = false,
+    has_ts_syntax: bool = false,
+    has_ambient: bool = false,
+    has_use_strict: bool = false,
+    _: u25 = 0,
+};
+
+/// Counts and fast-path flags collected during parsing for one-shot pre-allocation.
+pub const ParseStats = extern struct {
+    scopes: u32 = 0,
+    bindings: u32 = 0,
+    references: u32 = 0,
+    flags: ParseFlags = .{},
+};
+
 /// Parallel arrays owned by the parse result.
 /// Node i is (tags[i], data[i], starts[i]); the root is at len - 1.
 /// A subtree of size n ends at its root i and occupies [i + 1 - n, i + 1).
@@ -109,6 +268,9 @@ pub const Buffer = extern struct {
     end_bits: [*]u64,
     bytes: [*]u8,
     bytes_len: usize,
+    /// Dynamic interned identifiers (`AtomId` values >= `AtomId.predefined_count`).
+    atoms: [*]Atom,
+    atoms_len: usize,
     /// Source order. Owner IDs refer to flat indices, not parser IDs.
     comments: [*]Comment,
     comments_len: usize,
@@ -145,6 +307,7 @@ pub const Options = extern struct {
 pub const ParseResult = extern struct {
     buffer: Buffer,
     regex: RegexBuffer,
+    stats: ParseStats,
     allocator: ?*anyopaque,
     diagnostics_ptr: ?[*]const Diagnostic,
     diagnostics_len: usize,
@@ -378,9 +541,10 @@ pub const CommentContent = enum(u8) {
 /// These discriminants are independent of Oxc's AstType.
 ///
 /// To recover an exclusive end, add the following width to starts[i]:
-/// - Before `identifier_name`: data[i].token_len, including recovery spans.
-/// - From `identifier_name` up to but excluding `template_element`: use
-///   data[i].text.offset only if data[i].text.len.in_bytes is false.
+/// - Before `hashbang` (token leaves and `Ident` leaves): `data[i].token_len`,
+///   including recovery spans and escaped identifiers.
+/// - From `hashbang` up to but excluding `template_element` (`Text` leaves):
+///   `data[i].text.offset` only if `data[i].text.len.in_bytes` is false.
 /// For every other node use the compressed end stream described on Buffer.
 pub const Tag = enum(u8) {
     this_expression,
@@ -413,19 +577,20 @@ pub const Tag = enum(u8) {
     js_doc_unknown_type,
     /// Zero-width absent destructuring slot.
     missing_element,
-    /// First Text leaf.
+    /// First Ident leaf (stores `Ident { token_len, atom }`).
     identifier_name,
     identifier_reference,
     binding_identifier,
     label_identifier,
-    hashbang,
     private_identifier,
+    jsx_identifier,
+    /// Original span is just the identifier; its annotation follows as a sibling.
+    ts_index_signature_name,
+    /// First Text leaf (stores `Text { offset, len }`).
+    hashbang,
     string_literal,
     big_int_literal,
-    jsx_identifier,
     jsx_text,
-    /// Original span includes its annotation, which precedes it as a sibling.
-    ts_index_signature_name,
     /// First leaf that always uses the compressed end stream.
     template_element,
     numeric_literal,
@@ -589,17 +754,33 @@ pub const Tag = enum(u8) {
     computed_key,
     /// Wraps a base expression and optional type arguments.
     class_heritage,
+    /// Wraps non-empty arguments of `call_expression`, `new_expression`, or `v8_intrinsic_expression`.
+    argument_list,
+    /// Wraps non-empty decorators of a class, class element, or formal parameter.
+    decorator_list,
+    /// Wraps non-empty `ts_class_implements` clauses of a class.
+    implements_list,
+    /// Wraps non-empty `ts_interface_heritage` clauses of an interface.
+    extends_list,
+    /// Wraps non-empty import/export specifiers.
+    specifier_list,
+    /// Wraps non-empty leading directives of `program`, `function_body`, or `ts_module_block`.
+    directive_list,
 
     pub inline fn isLeaf(self: Tag) bool {
         return @backingInt(self) < @backingInt(Tag.program);
     }
 
     pub inline fn hasTokenLen(self: Tag) bool {
-        return @backingInt(self) < @backingInt(Tag.identifier_name);
+        return @backingInt(self) < @backingInt(Tag.hashbang);
+    }
+
+    pub inline fn isIdent(self: Tag) bool {
+        return @backingInt(self) >= @backingInt(Tag.identifier_name) and @backingInt(self) < @backingInt(Tag.hashbang);
     }
 
     pub inline fn isText(self: Tag) bool {
-        return !self.hasTokenLen() and @backingInt(self) < @backingInt(Tag.template_element);
+        return @backingInt(self) >= @backingInt(Tag.hashbang) and @backingInt(self) < @backingInt(Tag.template_element);
     }
 
     const ffizz = .{
@@ -616,8 +797,10 @@ pub const Tag = enum(u8) {
 pub const Data = extern union {
     /// Common prefix of every interior variant. Never read for a leaf.
     subtree_size: u32,
-    /// Common prefix of Leaf and BooleanLiteral.
+    /// Common prefix of Leaf, BooleanLiteral, and Ident.
     token_len: u32,
+    /// Common view of all Ident variants.
+    ident: Ident,
     /// Common view of all Text variants.
     text: Text,
     this_expression: Leaf,
@@ -648,17 +831,17 @@ pub const Data = extern union {
     ts_big_int_keyword: Leaf,
     js_doc_unknown_type: Leaf,
     missing_element: Leaf,
-    identifier_name: Text,
-    identifier_reference: Text,
-    binding_identifier: Text,
-    label_identifier: Text,
+    identifier_name: Ident,
+    identifier_reference: Ident,
+    binding_identifier: Ident,
+    label_identifier: Ident,
+    private_identifier: Ident,
+    jsx_identifier: Ident,
+    ts_index_signature_name: Ident,
     hashbang: Text,
-    private_identifier: Text,
     string_literal: Text,
     big_int_literal: Text,
-    jsx_identifier: Text,
     jsx_text: Text,
-    ts_index_signature_name: Text,
     template_element: TemplateElement,
     numeric_literal: f64,
     reg_exp_literal: RegExpLiteral,
@@ -722,8 +905,8 @@ pub const Data = extern union {
     function: Function,
     formal_parameters: FormalParameters,
     formal_parameter: FormalParameter,
-    formal_parameter_rest: TypeAnnotation,
-    function_body: Interior,
+    formal_parameter_rest: FormalParameterRest,
+    function_body: Body,
     arrow_function_expression: ArrowFunctionExpression,
     yield_expression: YieldExpression,
     class: Class,
@@ -740,12 +923,12 @@ pub const Data = extern union {
     with_clause: WithClause,
     import_attribute: Interior,
     export_declaration: Interior,
-    export_named_declaration: ModuleSpecifier,
-    export_from_declaration: ModuleSpecifier,
+    export_named_declaration: ExportSpecifiers,
+    export_from_declaration: ExportSpecifiers,
     export_default_declaration: Interior,
     export_all_declaration: ModuleSpecifier,
     export_specifier: ModuleSpecifier,
-    v8_intrinsic_expression: Interior,
+    v8_intrinsic_expression: V8IntrinsicExpression,
     jsx_element: JsxElement,
     jsx_opening_element: TypeArguments,
     jsx_closing_element: Interior,
@@ -780,7 +963,7 @@ pub const Data = extern union {
     ts_type_parameter_declaration: Interior,
     ts_type_alias_declaration: TypeDeclaration,
     ts_class_implements: TypeArguments,
-    ts_interface_declaration: TypeDeclaration,
+    ts_interface_declaration: TsInterfaceDeclaration,
     ts_interface_body: Interior,
     ts_property_signature: TsPropertySignature,
     ts_index_signature: TsIndexSignature,
@@ -792,7 +975,7 @@ pub const Data = extern union {
     ts_external_module_declaration: TsExternalModuleDeclaration,
     ts_namespace_declaration: TsNamespaceDeclaration,
     ts_global_declaration: TsGlobalDeclaration,
-    ts_module_block: Interior,
+    ts_module_block: Body,
     ts_type_literal: Interior,
     ts_infer_type: Interior,
     ts_type_query: TypeArguments,
@@ -816,6 +999,12 @@ pub const Data = extern union {
     js_doc_non_nullable_type: JsDocType,
     computed_key: Interior,
     class_heritage: Interior,
+    argument_list: Interior,
+    decorator_list: Interior,
+    implements_list: Interior,
+    extends_list: Interior,
+    specifier_list: Interior,
+    directive_list: DirectiveList,
 };
 
 /// Original span width in bytes, zero for synthetic recovery nodes.
@@ -826,6 +1015,13 @@ pub const Leaf = extern struct {
 pub const BooleanLiteral = extern struct {
     len: u32,
     value: bool,
+};
+
+/// Interned identifier leaf (`identifier_name`..`ts_index_signature_name`).
+/// `token_len` is at offset 0 so `hasTokenLen()` covers both token leaves and identifiers.
+pub const Ident = extern struct {
+    token_len: u32,
+    atom: AtomId,
 };
 
 /// When len.in_bytes, read bytes[offset..offset+len.len].
@@ -1145,49 +1341,104 @@ pub const GlobalKeyword = packed struct(u32) {
 };
 
 pub const FunctionFlags = packed struct(u8) {
-    is_async: bool,
-    generator: bool,
-    declare: bool,
-    pure: bool,
-    pife: bool,
-    _: u3,
+    is_async: bool = false,
+    generator: bool = false,
+    declare: bool = false,
+    pure: bool = false,
+    pife: bool = false,
+    has_body: bool = false,
+    has_return: bool = false,
+    _: u1 = 0,
+};
+
+pub const ArrowFunctionFlags = packed struct(u8) {
+    is_async: bool = false,
+    expression: bool = false,
+    pure: bool = false,
+    pife: bool = false,
+    has_return: bool = false,
+    _: u3 = 0,
+};
+
+pub const ClassFlags = packed struct(u8) {
+    declare: bool = false,
+    is_abstract: bool = false,
+    has_decorators: bool = false,
+    has_id: bool = false,
+    has_type_parameters: bool = false,
+    has_super: bool = false,
+    has_implements: bool = false,
+    _: u1 = 0,
+};
+
+pub const FormalParameterFlags = packed struct(u8) {
+    readonly: bool = false,
+    optional: bool = false,
+    is_override: bool = false,
+    has_decorators: bool = false,
+    has_type_annotation: bool = false,
+    has_initializer: bool = false,
+    _: u2 = 0,
 };
 
 pub const MethodFlags = packed struct(u8) {
-    is_static: bool,
-    is_override: bool,
-    optional: bool,
-    _: u5,
+    is_static: bool = false,
+    is_override: bool = false,
+    optional: bool = false,
+    has_decorators: bool = false,
+    _: u4 = 0,
 };
 
 pub const PropertyFlags = packed struct(u8) {
-    is_static: bool,
-    is_override: bool,
-    optional: bool,
-    declare: bool,
-    readonly: bool,
-    definite: bool,
-    _: u2,
+    is_static: bool = false,
+    is_override: bool = false,
+    optional: bool = false,
+    declare: bool = false,
+    readonly: bool = false,
+    definite: bool = false,
+    has_decorators: bool = false,
+    has_value: bool = false,
 };
 
 pub const AccessorFlags = packed struct(u8) {
-    is_static: bool,
-    is_override: bool,
-    definite: bool,
-    _: u5,
+    is_static: bool = false,
+    is_override: bool = false,
+    definite: bool = false,
+    has_decorators: bool = false,
+    has_value: bool = false,
+    _: u3 = 0,
+};
+
+pub const ImportFlags = packed struct(u8) {
+    /// Distinguishes `import {} from "x"` from `import "x"`.
+    empty_specifiers: bool = false,
+    has_specifiers: bool = false,
+    has_with_clause: bool = false,
+    _: u5 = 0,
 };
 
 pub const TypeParameterFlags = packed struct(u8) {
-    is_const: bool,
-    is_in: bool,
-    is_out: bool,
-    has_constraint: bool,
-    has_default: bool,
-    _: u3,
+    is_const: bool = false,
+    is_in: bool = false,
+    is_out: bool = false,
+    has_constraint: bool = false,
+    has_default: bool = false,
+    _: u3 = 0,
 };
 
 pub const Interior = extern struct {
     subtree_size: u32,
+};
+
+pub const Body = extern struct {
+    subtree_size: u32,
+    has_directives: bool,
+    has_use_strict: bool,
+};
+
+pub const DirectiveList = extern struct {
+    subtree_size: u32,
+    has_use_strict: bool,
 };
 
 pub const Program = extern struct {
@@ -1219,11 +1470,20 @@ pub const CallExpression = extern struct {
     subtree_size: u32,
     pure: bool,
     optional: bool,
+    has_type_arguments: bool,
+    has_arguments: bool,
 };
 
 pub const NewExpression = extern struct {
     subtree_size: u32,
     pure: bool,
+    has_type_arguments: bool,
+    has_arguments: bool,
+};
+
+pub const V8IntrinsicExpression = extern struct {
+    subtree_size: u32,
+    has_arguments: bool,
 };
 
 pub const UpdateExpression = extern struct {
@@ -1330,21 +1590,25 @@ pub const Function = extern struct {
 pub const FormalParameters = extern struct {
     subtree_size: u32,
     kind: FormalParameterKind,
+    has_rest: bool,
+    is_simple: bool,
 };
 
 pub const FormalParameter = extern struct {
     subtree_size: u32,
     accessibility: Accessibility,
-    readonly: bool,
-    optional: bool,
-    is_override: bool,
+    flags: FormalParameterFlags,
+};
+
+pub const FormalParameterRest = extern struct {
+    subtree_size: u32,
+    has_type_annotation: bool,
+    has_decorators: bool,
 };
 
 pub const ArrowFunctionExpression = extern struct {
     subtree_size: u32,
-    pure: bool,
-    pife: bool,
-    is_async: bool,
+    flags: ArrowFunctionFlags,
 };
 
 pub const YieldExpression = extern struct {
@@ -1355,8 +1619,7 @@ pub const YieldExpression = extern struct {
 pub const Class = extern struct {
     subtree_size: u32,
     kind: ClassType,
-    declare: bool,
-    is_abstract: bool,
+    flags: ClassFlags,
 };
 
 pub const MethodDefinition = extern struct {
@@ -1391,8 +1654,14 @@ pub const ImportDeclaration = extern struct {
     subtree_size: u32,
     kind: ImportOrExportKind,
     phase: ImportPhase,
-    /// Distinguishes `import {} from "x"` from `import "x"`.
-    empty_specifiers: bool,
+    flags: ImportFlags,
+};
+
+pub const ExportSpecifiers = extern struct {
+    subtree_size: u32,
+    kind: ImportOrExportKind,
+    has_specifiers: bool,
+    has_with_clause: bool,
 };
 
 pub const ModuleSpecifier = extern struct {
@@ -1444,6 +1713,13 @@ pub const TsTypeParameter = extern struct {
 pub const TypeDeclaration = extern struct {
     subtree_size: u32,
     has_type_parameters: bool,
+    declare: bool,
+};
+
+pub const TsInterfaceDeclaration = extern struct {
+    subtree_size: u32,
+    has_type_parameters: bool,
+    has_extends: bool,
     declare: bool,
 };
 
@@ -1721,15 +1997,18 @@ pub const RegexIgnoreGroup = extern struct {
 comptime {
     @setEvalBranchQuota(20_000);
     const tags = std.meta.fieldNames(Tag);
-    const members = std.meta.fieldNames(Data)[3..];
-    if (tags.len != 196 or members.len != tags.len) @compileError("expected one Data member per Tag");
-    if (@sizeOf(Data) != 8 or @sizeOf(SourceType) != 4 or @sizeOf(Span) != 8 or @sizeOf(Node) != 4 or @sizeOf(OptNode) != 4)
+    const members = std.meta.fieldNames(Data)[4..];
+    if (tags.len != 202 or members.len != tags.len) @compileError("expected one Data member per Tag");
+    if (@sizeOf(Data) != 8 or @sizeOf(SourceType) != 4 or @sizeOf(Span) != 8 or @sizeOf(Node) != 4 or @sizeOf(OptNode) != 4 or
+        @sizeOf(AtomId) != 4 or @sizeOf(Atom) != 16 or @sizeOf(Ident) != 8 or @offsetOf(Ident, "token_len") != 0 or
+        @sizeOf(ParseFlags) != 4 or @sizeOf(ParseStats) != 16)
         @compileError("unexpected flat ABI");
     for (tags, members) |tag, member| {
         if (!std.mem.eql(u8, tag, member)) @compileError("expected Data member " ++ tag);
         const kind = @field(Tag, tag);
         const T = @FieldType(Data, tag);
-        if (kind.hasTokenLen() != (T == Leaf or T == BooleanLiteral) or kind.isText() != (T == Text))
+        if (kind.isIdent() != (T == Ident) or kind.isText() != (T == Text) or
+            (kind.hasTokenLen() and !kind.isIdent()) != (T == Leaf or T == BooleanLiteral))
             @compileError("incorrect leaf storage group for " ++ tag);
         if (kind.isLeaf()) continue;
         if (@offsetOf(T, "subtree_size") != 0 or @FieldType(T, "subtree_size") != u32) {
@@ -1758,7 +2037,7 @@ const ffizz = .{
     .c_macro_defaults = false,
     // Bump OXC_FLAT_ABI_VERSION for incompatible changes to the flat ABI.
     .c_preamble =
-    \\#define OXC_FLAT_ABI_VERSION 1
+    \\#define OXC_FLAT_ABI_VERSION 2
     \\
     \\/* Override either macro before including this header to choose your own
     \\ * type and enumerator names. The exported function symbols stay the same. */
@@ -1769,6 +2048,8 @@ const ffizz = .{
     \\#define OXC_FLAT_TAG(name) OXC_FLAT_##name
     \\#endif
     \\
+    \\#define OXC_FLAT_ATOM(name) OXC_FLAT_TAG(ATOM_##name)
+    \\#define OXC_FLAT_ATOM_PREDEFINED_COUNT 32u
     \\#define OXC_FLAT_ENUM_SEVERITY(name) OXC_FLAT_TAG(SEVERITY_##name)
     \\#define OXC_FLAT_ENUM_IMPORT_NAME(name) OXC_FLAT_TAG(IMPORT_NAME_##name)
     \\#define OXC_FLAT_ENUM_EXPORT_IMPORT_NAME(name) OXC_FLAT_TAG(EXPORT_IMPORT_NAME_##name)
@@ -1808,6 +2089,7 @@ const ffizz = .{
     \\#define OXC_FLAT_ENUM_CHAR_CLASS_CONTENTS_KIND(name) OXC_FLAT_TAG(CHAR_CLASS_CONTENTS_KIND_##name)
     ,
     .c_epilogue =
+    \\#undef OXC_FLAT_ATOM
     \\#undef OXC_FLAT_ENUM_SEVERITY
     \\#undef OXC_FLAT_ENUM_IMPORT_NAME
     \\#undef OXC_FLAT_ENUM_EXPORT_IMPORT_NAME
@@ -1858,6 +2140,7 @@ const ffizz = .{
     \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
     \\OXC_FLAT_TYPE(ParseResult) oxc_flat_parse_expression(const uint8_t *source_ptr, size_t source_len, const OXC_FLAT_TYPE(Options) *options);
     \\void oxc_flat_free(OXC_FLAT_TYPE(ParseResult) result);
+    \\OXC_FLAT_TYPE(Str) oxc_flat_predefined_atom(OXC_FLAT_TYPE(AtomId) atom);
     \\OXC_FLAT_TYPE(RegexParseResult) oxc_flat_parse_regex(const uint8_t *pattern_ptr, size_t pattern_len, const uint8_t *flags_ptr, size_t flags_len);
     \\void oxc_flat_regex_free(OXC_FLAT_TYPE(RegexParseResult) result);
     \\
@@ -1944,9 +2227,19 @@ const ffizz = .{
     \\#endif
     \\}
     \\
+    \\static inline bool oxc_flat_is_ident(OXC_FLAT_TYPE(Tag) tag) {
+    \\    return (uint8_t)tag >= (uint8_t)OXC_FLAT_TAG(IDENTIFIER_NAME) &&
+    \\           (uint8_t)tag < (uint8_t)OXC_FLAT_TAG(HASHBANG);
+    \\}
+    \\
+    \\static inline bool oxc_flat_is_text(OXC_FLAT_TYPE(Tag) tag) {
+    \\    return (uint8_t)tag >= (uint8_t)OXC_FLAT_TAG(HASHBANG) &&
+    \\           (uint8_t)tag < (uint8_t)OXC_FLAT_TAG(TEMPLATE_ELEMENT);
+    \\}
+    \\
     \\static inline uint32_t oxc_flat_end(const OXC_FLAT_TYPE(Buffer) *buf, OXC_FLAT_TYPE(Node) node) {
     \\    uint8_t tag = (uint8_t)buf->tags[node];
-    \\    if (tag < (uint8_t)OXC_FLAT_TAG(IDENTIFIER_NAME)) {
+    \\    if (tag < (uint8_t)OXC_FLAT_TAG(HASHBANG)) {
     \\        return buf->starts[node] + buf->data[node].token_len;
     \\    }
     \\    if (tag < (uint8_t)OXC_FLAT_TAG(TEMPLATE_ELEMENT) && !buf->data[node].text.len.in_bytes) {
@@ -1960,6 +2253,16 @@ const ffizz = .{
     \\
     \\static inline OXC_FLAT_TYPE(Node) oxc_flat_subtree_start(const OXC_FLAT_TYPE(Buffer) *buf, OXC_FLAT_TYPE(Node) node) {
     \\    return node + 1u - oxc_flat_subtree_size(buf, node);
+    \\}
+    \\
+    \\static inline OXC_FLAT_TYPE(Str) oxc_flat_atom_text(const OXC_FLAT_TYPE(Buffer) *buf, OXC_FLAT_TYPE(AtomId) atom) {
+    \\    uint32_t id = (uint32_t)atom;
+    \\    if (id < OXC_FLAT_ATOM_PREDEFINED_COUNT) {
+    \\        return oxc_flat_predefined_atom(atom);
+    \\    }
+    \\    const OXC_FLAT_TYPE(Atom) *entry = &buf->atoms[id - OXC_FLAT_ATOM_PREDEFINED_COUNT];
+    \\    OXC_FLAT_TYPE(Str) str = { buf->bytes + entry->offset, entry->len };
+    \\    return str;
     \\}
     ,
 };

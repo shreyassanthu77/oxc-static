@@ -161,10 +161,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         match self.flat.tag(expression) {
             Tag::ArrowFunctionExpression => {
                 let mut data = self.flat.data(expression);
-                data.arrow_function_expression.pife = true;
-                if let Some(comments) = no_side_effects_comments {
-                    data.arrow_function_expression.pure = true;
-                    self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+                // SAFETY: `expression` has tag `Tag::ArrowFunctionExpression`.
+                unsafe {
+                    data.arrow_function_expression.flags.set_pife(true);
+                    if let Some(comments) = no_side_effects_comments {
+                        data.arrow_function_expression.flags.set_pure(true);
+                        self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+                    }
                 }
                 self.flat.patch_data(expression, data);
             }

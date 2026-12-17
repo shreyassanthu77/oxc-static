@@ -2,23 +2,25 @@
 
 use std::collections::BTreeMap;
 
+use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::{
     AstKind, AstType,
     ast::{
-        ArrayAssignmentTarget, ArrayPattern, ClassHeritage, Comment, Expression, Program,
-        PropertyKey, TSEnumMemberName, TSIndexSignatureName, TSTemplateLiteralType,
-        TemplateLiteral,
+        Argument, ArrayAssignmentTarget, ArrayPattern, ArrowFunctionBody, ClassHeritage, Comment,
+        Decorator, Directive, ExportSpecifier, Expression, FunctionBody, ImportDeclarationSpecifier,
+        Program, PropertyKey, ReturnStatement, TSClassImplements, TSEnumMemberName,
+        TSIndexSignatureName, TSInterfaceHeritage, TSTemplateLiteralType, TemplateLiteral,
     },
     ast_kind::AST_TYPE_MAX,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_flat_parser::convert;
+use oxc_flat_parser::{atom_table::AtomInterner, convert};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::node::NodeId;
 
 use crate::{
     freeze,
-    types::{self, Buffer, Data, Tag, Text, TextLen},
+    types::{self, Buffer, Data, Ident, Tag, Text, TextLen},
 };
 
 /// The caller must keep the parsed program and its source alive during this call.
@@ -57,9 +59,12 @@ struct Builder<'a> {
     end_bases: Vec<u32>,
     end_bits: Vec<u64>,
     bytes: Vec<u8>,
+    atoms: AtomInterner,
     source: Option<&'a [u8]>,
     // First child index of each open subtree. Never patch an emitted node.
     stack: Vec<usize>,
+    has_return_stack: Vec<bool>,
+    last_body_has_return: bool,
     // Only keep actual IDs referenced by comments. Parser-only trees have none.
     owners: BTreeMap<NodeId, Option<types::Node>>,
 }
@@ -83,6 +88,7 @@ impl Builder<'_> {
         let (tags, len) = freeze(self.tags);
         let (ends, ends_len) = freeze(self.ends);
         let (bytes, bytes_len) = freeze(self.bytes);
+        let (atoms, atoms_len) = freeze(self.atoms.into_atoms());
         let (comments, comments_len) = freeze(comments);
         Buffer {
             tags,
@@ -95,6 +101,8 @@ impl Builder<'_> {
             end_bits: freeze(self.end_bits).0,
             bytes,
             bytes_len,
+            atoms,
+            atoms_len,
             comments,
             comments_len,
         }
@@ -110,7 +118,7 @@ impl Builder<'_> {
         }
         // Tag ranges are checked against the union members in src/lib/flat/types.zig.
         // Use the actual width even for keywords: recovery nodes can be 0..0.
-        let inline_end = if kind < Tag::IdentifierName as u8 {
+        let inline_end = if kind < Tag::Hashbang as u8 {
             data.token_len = span.size();
             true
         } else if kind < Tag::TemplateElement as u8 {
@@ -130,6 +138,50 @@ impl Builder<'_> {
         self.starts.push(span.start);
         self.data.push(data);
         self.tags.push(tag);
+    }
+
+    fn end_of(&self, i: usize) -> u32 {
+        let kind = self.tags[i] as u8;
+        if kind < Tag::Hashbang as u8 {
+            return self.starts[i] + unsafe { self.data[i].token_len };
+        }
+        if kind < Tag::TemplateElement as u8 {
+            let text = unsafe { self.data[i].text };
+            if !text.len.in_bytes() {
+                return self.starts[i] + text.offset;
+            }
+        }
+        let q = i / 64;
+        let r = i % 64;
+        let mask = u64::MAX >> (63 - r);
+        let rank = (self.end_bits[q] & mask).count_ones();
+        self.ends[self.end_bases[q] as usize + rank as usize - 1]
+    }
+
+    fn close_list(&mut self, first: usize, tag: Tag, data: Data) {
+        let len = self.tags.len();
+        if len == first {
+            return;
+        }
+        let mut cur = len;
+        let mut first_child = len - 1;
+        while cur > first {
+            let child = cur - 1;
+            first_child = child;
+            let size = if (self.tags[child] as u8) >= Tag::Program as u8 {
+                unsafe { self.data[child].subtree_size as usize }
+            } else {
+                1
+            };
+            cur -= size;
+        }
+        let span = Span::new(self.starts[first_child], self.end_of(len - 1));
+        self.push(first, span, tag, data);
+    }
+
+    fn ident(&mut self, span: Span, value: &[u8]) -> Ident {
+        let atom = self.atoms.intern(&mut self.bytes, value).unwrap();
+        Ident { token_len: span.size(), atom }
     }
 
     fn hole(&mut self, offset: u32) {
@@ -187,10 +239,69 @@ impl<'a> Visit<'a> for Builder<'a> {
             }
         }
         let mut data = ZERO;
-        data.ts_index_signature_name =
-            self.text(Tag::TsIndexSignatureName, name_span, it.name.as_str().as_bytes());
+        data.ts_index_signature_name = self.ident(name_span, it.name.as_str().as_bytes());
         self.push(first, name_span, Tag::TsIndexSignatureName, data);
         self.visit_ts_type_annotation(&it.type_annotation);
+    }
+
+    fn visit_arguments(&mut self, it: &ArenaVec<'a, Argument<'a>>) {
+        let first = self.tags.len();
+        walk::walk_arguments(self, it);
+        self.close_list(first, Tag::ArgumentList, ZERO);
+    }
+
+    fn visit_decorators(&mut self, it: &ArenaVec<'a, Decorator<'a>>) {
+        let first = self.tags.len();
+        walk::walk_decorators(self, it);
+        self.close_list(first, Tag::DecoratorList, ZERO);
+    }
+
+    fn visit_ts_class_implements_list(&mut self, it: &ArenaVec<'a, TSClassImplements<'a>>) {
+        let first = self.tags.len();
+        walk::walk_ts_class_implements_list(self, it);
+        self.close_list(first, Tag::ImplementsList, ZERO);
+    }
+
+    fn visit_ts_interface_heritages(&mut self, it: &ArenaVec<'a, TSInterfaceHeritage<'a>>) {
+        let first = self.tags.len();
+        walk::walk_ts_interface_heritages(self, it);
+        self.close_list(first, Tag::ExtendsList, ZERO);
+    }
+
+    fn visit_import_declaration_specifiers(
+        &mut self,
+        it: &ArenaVec<'a, ImportDeclarationSpecifier<'a>>,
+    ) {
+        let first = self.tags.len();
+        walk::walk_import_declaration_specifiers(self, it);
+        self.close_list(first, Tag::SpecifierList, ZERO);
+    }
+
+    fn visit_export_specifiers(&mut self, it: &ArenaVec<'a, ExportSpecifier<'a>>) {
+        let first = self.tags.len();
+        walk::walk_export_specifiers(self, it);
+        self.close_list(first, Tag::SpecifierList, ZERO);
+    }
+
+    fn visit_directives(&mut self, it: &ArenaVec<'a, Directive<'a>>) {
+        let first = self.tags.len();
+        walk::walk_directives(self, it);
+        let mut data = ZERO;
+        data.directive_list.has_use_strict = it.iter().any(Directive::is_use_strict);
+        self.close_list(first, Tag::DirectiveList, data);
+    }
+
+    fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+        self.has_return_stack.push(false);
+        walk::walk_function_body(self, it);
+        self.last_body_has_return = self.has_return_stack.pop().unwrap_or(false);
+    }
+
+    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
+        if let Some(top) = self.has_return_stack.last_mut() {
+            *top = true;
+        }
+        walk::walk_return_statement(self, it);
     }
 
     // The generated visitors flatten Option elements, losing the number and
@@ -288,16 +399,16 @@ impl Builder<'_> {
         let mut data = ZERO;
         match kind {
             IdentifierName(n) => {
-                data.identifier_name = self.text(tag, n.span, n.name.as_str().as_bytes())
+                data.identifier_name = self.ident(n.span, n.name.as_str().as_bytes())
             }
             IdentifierReference(n) => {
-                data.identifier_reference = self.text(tag, n.span, n.name.as_str().as_bytes())
+                data.identifier_reference = self.ident(n.span, n.name.as_str().as_bytes())
             }
             BindingIdentifier(n) => {
-                data.binding_identifier = self.text(tag, n.span, n.name.as_str().as_bytes())
+                data.binding_identifier = self.ident(n.span, n.name.as_str().as_bytes())
             }
             LabelIdentifier(n) => {
-                data.label_identifier = self.text(tag, n.span, n.name.as_str().as_bytes())
+                data.label_identifier = self.ident(n.span, n.name.as_str().as_bytes())
             }
             TemplateElement(n) => {
                 data.template_element.offset = self.bytes.len().try_into().unwrap();
@@ -310,7 +421,7 @@ impl Builder<'_> {
             }
             Hashbang(n) => data.hashbang = self.store_text(n.value.as_str().as_bytes()),
             PrivateIdentifier(n) => {
-                data.private_identifier = self.text(tag, n.span, n.name.as_str().as_bytes())
+                data.private_identifier = self.ident(n.span, n.name.as_str().as_bytes())
             }
             BooleanLiteral(n) => data.boolean_literal.value = n.value,
             NumericLiteral(n) => data.numeric_literal = n.value,
@@ -321,11 +432,11 @@ impl Builder<'_> {
                 data.reg_exp_literal.flags = convert::regexp_flags(n.regex.flags);
             }
             JSXIdentifier(n) => {
-                data.jsx_identifier = self.text(tag, n.span, n.name.as_str().as_bytes())
+                data.jsx_identifier = self.ident(n.span, n.name.as_str().as_bytes())
             }
             JSXText(n) => data.jsx_text = self.text(tag, n.span, n.value.as_str().as_bytes()),
             TSIndexSignatureName(n) => {
-                data.ts_index_signature_name = self.text(tag, n.span, n.name.as_str().as_bytes())
+                data.ts_index_signature_name = self.ident(n.span, n.name.as_str().as_bytes())
             }
             Program(n) => data.program.source_type = convert::source_type(n.source_type),
             ObjectProperty(n) => data.object_property.shorthand = n.shorthand,
@@ -341,8 +452,17 @@ impl Builder<'_> {
             CallExpression(n) => {
                 data.call_expression.pure = n.pure;
                 data.call_expression.optional = n.optional;
+                data.call_expression.has_type_arguments = n.type_arguments.is_some();
+                data.call_expression.has_arguments = !n.arguments.is_empty();
             }
-            NewExpression(n) => data.new_expression.pure = n.pure,
+            NewExpression(n) => {
+                data.new_expression.pure = n.pure;
+                data.new_expression.has_type_arguments = n.type_arguments.is_some();
+                data.new_expression.has_arguments = !n.arguments.is_empty();
+            }
+            V8IntrinsicExpression(n) => {
+                data.v8_intrinsic_expression.has_arguments = !n.arguments.is_empty();
+            }
             UpdateExpression(n) => {
                 data.update_expression.operator = convert::update_operator(n.operator);
                 data.update_expression.prefix = n.prefix;
@@ -398,30 +518,56 @@ impl Builder<'_> {
                     .with_generator(n.generator)
                     .with_declare(n.declare)
                     .with_pure(n.pure)
-                    .with_pife(n.pife);
+                    .with_pife(n.pife)
+                    .with_has_body(n.body.is_some())
+                    .with_has_return(n.body.is_some() && self.last_body_has_return);
+            }
+            FunctionBody(n) => {
+                data.function_body.has_directives = !n.directives.is_empty();
+                data.function_body.has_use_strict = n.has_use_strict_directive();
             }
             FormalParameters(n) => {
-                data.formal_parameters.kind = convert::formal_parameter_kind(n.kind)
+                data.formal_parameters.kind = convert::formal_parameter_kind(n.kind);
+                data.formal_parameters.has_rest = n.rest.is_some();
+                data.formal_parameters.is_simple = n.rest.is_none()
+                    && n.items
+                        .iter()
+                        .all(|p| p.pattern.is_binding_identifier() && p.initializer.is_none());
             }
             FormalParameter(n) => {
                 data.formal_parameter.accessibility = convert::accessibility(n.accessibility);
-                data.formal_parameter.readonly = n.readonly;
-                data.formal_parameter.optional = n.optional;
-                data.formal_parameter.is_override = n.r#override;
+                data.formal_parameter.flags = types::FormalParameterFlags::new()
+                    .with_readonly(n.readonly)
+                    .with_optional(n.optional)
+                    .with_is_override(n.r#override)
+                    .with_has_decorators(!n.decorators.is_empty())
+                    .with_has_type_annotation(n.type_annotation.is_some())
+                    .with_has_initializer(n.initializer.is_some());
             }
             FormalParameterRest(n) => {
-                data.formal_parameter_rest.has_type_annotation = n.type_annotation.is_some()
+                data.formal_parameter_rest.has_type_annotation = n.type_annotation.is_some();
+                data.formal_parameter_rest.has_decorators = !n.decorators.is_empty();
             }
             ArrowFunctionExpression(n) => {
-                data.arrow_function_expression.pure = n.pure;
-                data.arrow_function_expression.pife = n.pife;
-                data.arrow_function_expression.is_async = n.r#async;
+                let is_expression = !matches!(n.body, ArrowFunctionBody::FunctionBody(_));
+                data.arrow_function_expression.flags = types::ArrowFunctionFlags::new()
+                    .with_is_async(n.r#async)
+                    .with_expression(is_expression)
+                    .with_pure(n.pure)
+                    .with_pife(n.pife)
+                    .with_has_return(!is_expression && self.last_body_has_return);
             }
             YieldExpression(n) => data.yield_expression.delegate = n.delegate,
             Class(n) => {
                 data.class.kind = convert::class_type(n.r#type);
-                data.class.declare = n.declare;
-                data.class.is_abstract = n.r#abstract;
+                data.class.flags = types::ClassFlags::new()
+                    .with_declare(n.declare)
+                    .with_is_abstract(n.r#abstract)
+                    .with_has_decorators(!n.decorators.is_empty())
+                    .with_has_id(n.id.is_some())
+                    .with_has_type_parameters(n.type_parameters.is_some())
+                    .with_has_super(n.heritage.is_some())
+                    .with_has_implements(!n.implements.is_empty());
             }
             MethodDefinition(n) => {
                 data.method_definition.kind = convert::method_definition_kind(n.kind);
@@ -430,7 +576,8 @@ impl Builder<'_> {
                 data.method_definition.flags = types::MethodFlags::new()
                     .with_is_static(n.r#static)
                     .with_is_override(n.r#override)
-                    .with_optional(n.optional);
+                    .with_optional(n.optional)
+                    .with_has_decorators(!n.decorators.is_empty());
             }
             PropertyDefinition(n) => {
                 data.property_definition.kind = convert::property_definition_type(n.r#type);
@@ -441,7 +588,9 @@ impl Builder<'_> {
                     .with_optional(n.optional)
                     .with_declare(n.declare)
                     .with_readonly(n.readonly)
-                    .with_definite(n.definite);
+                    .with_definite(n.definite)
+                    .with_has_decorators(!n.decorators.is_empty())
+                    .with_has_value(n.value.is_some());
             }
             AccessorProperty(n) => {
                 data.accessor_property.kind = convert::accessor_property_type(n.r#type);
@@ -449,7 +598,9 @@ impl Builder<'_> {
                 data.accessor_property.flags = types::AccessorFlags::new()
                     .with_is_static(n.r#static)
                     .with_is_override(n.r#override)
-                    .with_definite(n.definite);
+                    .with_definite(n.definite)
+                    .with_has_decorators(!n.decorators.is_empty())
+                    .with_has_value(n.value.is_some());
             }
             ImportExpression(n) => {
                 data.import_expression.phase = convert::import_phase(n.phase);
@@ -458,18 +609,24 @@ impl Builder<'_> {
             ImportDeclaration(n) => {
                 data.import_declaration.kind = convert::import_or_export_kind(n.import_kind);
                 data.import_declaration.phase = convert::import_phase(n.phase);
-                data.import_declaration.empty_specifiers =
-                    n.specifiers.as_ref().is_some_and(|s| s.is_empty());
+                data.import_declaration.flags = types::ImportFlags::new()
+                    .with_empty_specifiers(n.specifiers.as_ref().is_some_and(|s| s.is_empty()))
+                    .with_has_specifiers(n.specifiers.as_ref().is_some_and(|s| !s.is_empty()))
+                    .with_has_with_clause(n.with_clause.is_some());
             }
             ImportSpecifier(n) => {
                 data.import_specifier.kind = convert::import_or_export_kind(n.import_kind)
             }
             WithClause(n) => data.with_clause.keyword = convert::with_clause_keyword(n.keyword),
             ExportNamedDeclaration(n) => {
-                data.export_named_declaration.kind = convert::import_or_export_kind(n.export_kind)
+                data.export_named_declaration.kind = convert::import_or_export_kind(n.export_kind);
+                data.export_named_declaration.has_specifiers = !n.specifiers.is_empty();
+                data.export_named_declaration.has_with_clause = false;
             }
             ExportFromDeclaration(n) => {
-                data.export_from_declaration.kind = convert::import_or_export_kind(n.export_kind)
+                data.export_from_declaration.kind = convert::import_or_export_kind(n.export_kind);
+                data.export_from_declaration.has_specifiers = !n.specifiers.is_empty();
+                data.export_from_declaration.has_with_clause = n.with_clause.is_some();
             }
             ExportAllDeclaration(n) => {
                 data.export_all_declaration.kind = convert::import_or_export_kind(n.export_kind)
@@ -514,6 +671,7 @@ impl Builder<'_> {
             }
             TSInterfaceDeclaration(n) => {
                 data.ts_interface_declaration.has_type_parameters = n.type_parameters.is_some();
+                data.ts_interface_declaration.has_extends = !n.extends.is_empty();
                 data.ts_interface_declaration.declare = n.declare;
             }
             TSPropertySignature(n) => {
@@ -551,6 +709,11 @@ impl Builder<'_> {
                     .with_declare(n.declare)
                     .with_global_offset(n.global_span.start - n.span.start)
             }
+            TSModuleBlock(n) => {
+                data.ts_module_block.has_directives = !n.directives.is_empty();
+                data.ts_module_block.has_use_strict =
+                    n.directives.iter().any(oxc_ast::ast::Directive::is_use_strict);
+            }
             TSTypeQuery(n) => data.ts_type_query.has_type_arguments = n.type_arguments.is_some(),
             TSImportType(n) => data.ts_import_type.has_options = n.options.is_some(),
             TSFunctionType(n) => {
@@ -580,11 +743,11 @@ impl Builder<'_> {
     // ASCII: a decoded JSX entity can have the same UTF-8 width as its spelling.
     // An index name also spans its type and requires a source comparison.
     fn text(&mut self, tag: Tag, span: Span, value: &[u8]) -> Text {
-        let prefix = usize::from(matches!(tag, Tag::StringLiteral | Tag::PrivateIdentifier));
+        let prefix = usize::from(tag == Tag::StringLiteral);
         let suffix = usize::from(tag == Tag::StringLiteral);
         let width_matches = span.size() as usize == prefix + value.len() + suffix;
         let plain = match self.source {
-            Some(source) if width_matches || tag == Tag::TsIndexSignatureName => {
+            Some(source) if width_matches => {
                 let start = span.start as usize + prefix;
                 source.get(start..start + value.len()) == Some(value)
             }

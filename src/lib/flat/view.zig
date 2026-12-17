@@ -12,6 +12,7 @@ ends: []const u32 = &.{},
 end_bases: []const u32 = &.{},
 end_bits: []const u64 = &.{},
 bytes: []const u8 = &.{},
+atoms: []const types.Atom = &.{},
 comments: []const types.Comment = &.{},
 regex: Regex.View = .empty,
 
@@ -24,6 +25,43 @@ pub fn root(self: View) types.Node {
 /// Top-down preorder traversal starting at `root_node`.
 pub fn walk(self: View, gpa: std.mem.Allocator, root_node: types.Node) std.mem.Allocator.Error!Walk {
     return Walk.init(gpa, self.tags, self.data, root_node);
+}
+
+/// Build a dense parent-index table (`parents[child] = parent`, `parents[root] = .none`)
+/// in a single O(N) pass over the postorder tree. Caller owns the returned slice.
+pub fn buildParents(self: View, allocator: std.mem.Allocator) std.mem.Allocator.Error![]types.OptNode {
+    const parents = try allocator.alloc(types.OptNode, self.tags.len);
+    if (self.tags.len == 0) return parents;
+    parents[self.tags.len - 1] = .none;
+    for (0..self.tags.len) |i| {
+        if (self.tags[i].isLeaf()) continue;
+        const parent = types.Node.from(i).opt();
+        var it = self.childrenReverse(types.Node.from(i));
+        while (it.next()) |child| {
+            parents[child.index()] = parent;
+        }
+    }
+    return parents;
+}
+
+/// UTF-8 text of an interned identifier atom. Does not require the original source.
+pub fn atomText(self: View, id: types.AtomId) []const u8 {
+    if (id.predefinedText()) |s| return s;
+    const entry = self.atoms[id.dynamicIndex()];
+    return self.bytes[entry.offset..][0..entry.len];
+}
+
+/// Precomputed `Wyhash(0, atomText(id))` for an interned identifier atom.
+pub fn atomHash(self: View, id: types.AtomId) u64 {
+    if (id.predefinedHash()) |h| return h;
+    return self.atoms[id.dynamicIndex()].hash;
+}
+
+/// Return the interned `AtomId` of an identifier leaf node (`tags[n].isIdent()`).
+pub inline fn identAtom(self: View, n: types.Node) types.AtomId {
+    const i = n.index();
+    std.debug.assert(self.tags[i].isIdent());
+    return self.data[i].ident.atom;
 }
 
 pub fn end(self: View, n: types.Node) u32 {
@@ -46,14 +84,14 @@ pub fn span(self: View, n: types.Node) types.Span {
 /// invalid tagged escape. JS strings can contain WTF-8 lone surrogates.
 pub fn decoded(self: View, n: types.Node, source: []const u8) ?[]const u8 {
     const i = n.index();
+    if (self.tags[i].isIdent()) {
+        return self.atomText(self.data[i].ident.atom);
+    }
     if (self.tags[i].isText()) {
         const value = self.data[i].text;
         const len: usize = value.len.len;
         if (value.len.in_bytes) return self.bytes[value.offset..][0..len];
-        const prefix: usize = switch (self.tags[i]) {
-            .private_identifier, .string_literal => 1,
-            else => 0,
-        };
+        const prefix: usize = if (self.tags[i] == .string_literal) 1 else 0;
         const pos = self.starts[i] + prefix;
         if (pos > source.len or len > source.len - pos) return null;
         return source[pos..][0..len];

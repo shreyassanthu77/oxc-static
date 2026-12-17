@@ -41,10 +41,17 @@ test "parseExpression parses valid expressions and returns empty ast on syntax e
     try testing.expectEqual(.call_expression, v.tags[v.root().index()]);
 
     var children = v.childrenReverse(v.root());
-    for ([_][]const u8{ "y + 1", "x", "<T>", "f" }) |expected| {
-        try testing.expectEqualStrings(expected, v.span(children.next().?).text(source));
-    }
+    const arg_list = children.next().?;
+    try testing.expectEqual(.argument_list, v.tags[arg_list.index()]);
+    try testing.expectEqualStrings("x, y + 1", v.span(arg_list).text(source));
+    try testing.expectEqualStrings("<T>", v.span(children.next().?).text(source));
+    try testing.expectEqualStrings("f", v.span(children.next().?).text(source));
     try testing.expect(children.next() == null);
+
+    var args = v.childrenReverse(arg_list);
+    try testing.expectEqualStrings("y + 1", v.span(args.next().?).text(source));
+    try testing.expectEqualStrings("x", v.span(args.next().?).text(source));
+    try testing.expect(args.next() == null);
 
     var bad = Ast.parseExpression(testing.allocator, "1 + * 2", .{});
     defer bad.deinit();
@@ -199,9 +206,10 @@ test "Ast queries: span, decoded, templateRaw and comments" {
             },
             .binding_identifier => {
                 saw_escaped_id = true;
-                try testing.expect(data.binding_identifier.len.in_bytes);
+                try testing.expectEqual(6, data.binding_identifier.token_len);
                 try testing.expectEqualStrings("\\u0061", sp.text(source));
                 try testing.expectEqualStrings("a", v.decoded(n, source).?);
+                try testing.expectEqualStrings("a", v.atomText(data.binding_identifier.atom));
             },
             .string_literal => {
                 const raw = sp.text(source);
@@ -397,7 +405,7 @@ test "cover grammar, non-overlapping TS index signatures, JSX and syntax-error r
         const n = Ast.types.Node.from(i);
         switch (tag) {
             .object_assignment_target => saw_obj_target = true,
-            .arrow_function_expression => if (data.arrow_function_expression.is_async) {
+            .arrow_function_expression => if (data.arrow_function_expression.flags.is_async) {
                 saw_async_arrow = true;
             },
             .jsx_element => saw_jsx = true,
@@ -616,4 +624,213 @@ test "Ast columns are natively mutable, view() is immutable, and deinit leaves e
     ast.deinit();
     try testing.expectEqual(0, ast.tags.len);
     ast.deinit();
+}
+
+test "AtomTable: predefined IDs, dynamic deduplication, escaped idents, and Wyhash parity" {
+    const source = "function f(arguments, x) { return eval(x + \\u0078 + prototype); }";
+    var ast = Ast.parse(testing.allocator, source, .{});
+    defer ast.deinit();
+    const v = ast.view();
+    try testing.expectEqual(0, ast.diagnostics.len);
+
+    // Predefined atoms should not consume dynamic slots; only `f` and `x` are dynamic.
+    try testing.expectEqual(2, v.atoms.len);
+
+    var saw_arguments = false;
+    var saw_eval = false;
+    var saw_prototype = false;
+    var x_atom: ?Ast.types.AtomId = null;
+    var x_occurrences: usize = 0;
+
+    for (v.tags, v.data, 0..) |tag, data, i| {
+        if (!tag.isIdent()) continue;
+        const n = Ast.types.Node.from(i);
+        const atom = v.identAtom(n);
+        const text = v.atomText(atom);
+        try testing.expectEqual(std.hash.Wyhash.hash(0, text), v.atomHash(atom));
+        try testing.expectEqualStrings(text, v.decoded(n, source).?);
+
+        if (atom == .arguments) saw_arguments = true;
+        if (atom == .eval) saw_eval = true;
+        if (atom == .prototype) saw_prototype = true;
+        if (std.mem.eql(u8, text, "x")) {
+            if (x_atom) |prev| {
+                try testing.expectEqual(prev, atom);
+            } else {
+                x_atom = atom;
+            }
+            x_occurrences += 1;
+            if (std.mem.eql(u8, v.span(n).text(source), "\\u0078")) {
+                try testing.expectEqual(6, data.ident.token_len);
+            }
+        }
+    }
+
+    try testing.expect(saw_arguments);
+    try testing.expect(saw_eval);
+    try testing.expect(saw_prototype);
+    try testing.expectEqual(3, x_occurrences);
+    try testing.expect(Ast.types.AtomId.let.isStrictModeReserved());
+    try testing.expect(Ast.types.AtomId.public.isStrictModeReserved());
+    try testing.expect(!Ast.types.AtomId.eval.isStrictModeReserved());
+}
+
+test "optional list wrappers, metadata flags, ParseStats, and buildParents" {
+    const source =
+        \\"use strict";
+        \\import { a, b } from "mod" with { type: "json" };
+        \\import "side-effect";
+        \\export { a } from "mod";
+        \\export { b };
+        \\@dec
+        \\class C<T> extends Base implements I1, I2 {
+        \\  @propDec x = 1;
+        \\  y: number;
+        \\  accessor z = 2;
+        \\  @methDec m(@paramDec p: number, ...rest: number[]) { "use strict"; return p; }
+        \\}
+        \\interface Sub extends A, B {}
+        \\declare function ext(a: number): void;
+        \\const arrowExpr = (a) => a + 1;
+        \\const arrowBlock = (a = 1) => { return a; };
+        \\const calls = [f(), f<number>(1, 2), new C(), new C<string>(3)];
+    ;
+    var ast = Ast.parse(testing.allocator, source, .{ .source_type = .ts });
+    defer ast.deinit();
+    const v = ast.view();
+    try testing.expectEqual(0, ast.diagnostics.len);
+
+    // ParseStats
+    try testing.expect(ast.stats.scopes >= 6);
+    try testing.expect(ast.stats.bindings >= 10);
+    try testing.expect(ast.stats.references >= 6);
+    try testing.expect(ast.stats.flags.has_use_strict);
+    try testing.expect(ast.stats.flags.has_decorators);
+    try testing.expect(ast.stats.flags.has_ts_syntax);
+    try testing.expect(ast.stats.flags.has_ambient);
+    try testing.expect(!ast.stats.flags.has_eval);
+    try testing.expect(!ast.stats.flags.has_with);
+    try testing.expect(!ast.stats.flags.has_jsx);
+
+    // Verify list wrappers and metadata flags.
+    var saw_directive_list = false;
+    var saw_specifier_list = false;
+    var saw_decorator_list = false;
+    var saw_implements_list = false;
+    var saw_extends_list = false;
+    var saw_argument_list = false;
+    var empty_call_seen = false;
+    var full_call_seen = false;
+    var empty_new_seen = false;
+    var full_new_seen = false;
+    var arrow_expr_seen = false;
+    var arrow_block_seen = false;
+    var declare_fn_seen = false;
+    var method_body_strict = false;
+
+    for (v.tags, v.data, 0..) |tag, data, i| {
+        const n = Ast.types.Node.from(i);
+        switch (tag) {
+            .directive_list => {
+                saw_directive_list = true;
+                try testing.expect(data.directive_list.has_use_strict);
+            },
+            .specifier_list => saw_specifier_list = true,
+            .decorator_list => saw_decorator_list = true,
+            .implements_list => saw_implements_list = true,
+            .extends_list => saw_extends_list = true,
+            .argument_list => saw_argument_list = true,
+            .call_expression => {
+                const c = data.call_expression;
+                if (!c.has_arguments and !c.has_type_arguments) empty_call_seen = true;
+                if (c.has_arguments and c.has_type_arguments) full_call_seen = true;
+            },
+            .new_expression => {
+                const ne = data.new_expression;
+                if (!ne.has_arguments and !ne.has_type_arguments) empty_new_seen = true;
+                if (ne.has_arguments and ne.has_type_arguments) full_new_seen = true;
+            },
+            .class => {
+                const f = data.class.flags;
+                try testing.expect(f.has_decorators and f.has_id and f.has_type_parameters and f.has_super and f.has_implements);
+            },
+            .ts_interface_declaration => {
+                try testing.expect(data.ts_interface_declaration.has_extends);
+            },
+            .property_definition => {
+                const f = data.property_definition.flags;
+                if (f.has_decorators) try testing.expect(f.has_value) else try testing.expect(!f.has_value);
+            },
+            .accessor_property => {
+                try testing.expect(data.accessor_property.flags.has_value);
+            },
+            .function => {
+                const f = data.function.flags;
+                if (f.declare) {
+                    declare_fn_seen = true;
+                    try testing.expect(!f.has_body and !f.has_return);
+                } else {
+                    try testing.expect(f.has_body and f.has_return);
+                }
+            },
+            .function_body => {
+                if (data.function_body.has_use_strict) {
+                    try testing.expect(data.function_body.has_directives);
+                    method_body_strict = true;
+                }
+            },
+            .arrow_function_expression => {
+                const f = data.arrow_function_expression.flags;
+                if (f.expression) {
+                    arrow_expr_seen = true;
+                    try testing.expect(!f.has_return);
+                } else {
+                    arrow_block_seen = true;
+                    try testing.expect(f.has_return);
+                }
+            },
+            .formal_parameters => {
+                const fp = data.formal_parameters;
+                if (fp.has_rest) try testing.expect(!fp.is_simple);
+            },
+            .import_declaration => {
+                const id = data.import_declaration;
+                const raw = v.span(n).text(source);
+                if (std.mem.indexOf(u8, raw, "side-effect") != null) {
+                    try testing.expect(!id.flags.has_specifiers and !id.flags.has_with_clause);
+                } else {
+                    try testing.expect(id.flags.has_specifiers and id.flags.has_with_clause);
+                }
+            },
+            else => {},
+        }
+    }
+
+    try testing.expect(saw_directive_list);
+    try testing.expect(saw_specifier_list);
+    try testing.expect(saw_decorator_list);
+    try testing.expect(saw_implements_list);
+    try testing.expect(saw_extends_list);
+    try testing.expect(saw_argument_list);
+    try testing.expect(empty_call_seen);
+    try testing.expect(full_call_seen);
+    try testing.expect(empty_new_seen);
+    try testing.expect(full_new_seen);
+    try testing.expect(arrow_expr_seen);
+    try testing.expect(arrow_block_seen);
+    try testing.expect(declare_fn_seen);
+    try testing.expect(method_body_strict);
+
+    // Verify opt-in buildParents() matches childrenReverse() for every node.
+    const parents = try v.buildParents(testing.allocator);
+    defer testing.allocator.free(parents);
+    try testing.expectEqual(v.tags.len, parents.len);
+    try testing.expect(parents[v.root().index()].isNone());
+    for (0..v.tags.len) |i| {
+        const p = Ast.types.Node.from(i);
+        var it = v.childrenReverse(p);
+        while (it.next()) |child| {
+            try testing.expectEqual(p, parents[child.index()].unwrap().?);
+        }
+    }
 }

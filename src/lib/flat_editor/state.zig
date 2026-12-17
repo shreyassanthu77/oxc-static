@@ -50,8 +50,10 @@ pub fn replace(self: *State, target: types.Node, replacement: Staging.Subtree) !
 
     const tag = self.staging.tags.items[j];
     const data = self.staging.data.items[j];
-    if (inlineEnd(tree.tags[i], tree.data[i]) and inlineEnd(tag, data)) {
-        // Compatible leaf edit: no compressed ends, byte pool or subtree sizes change.
+    if (inlineEnd(tree.tags[i], tree.data[i]) and inlineEnd(tag, data) and
+        !(tag.isIdent() and !data.ident.atom.isPredefined()))
+    {
+        // Compatible leaf edit: no compressed ends, byte pool, atom table or subtree sizes change.
         if (std.debug.runtime_safety) {
             if (self.patched.capacity() == 0) {
                 self.patched = try .initEmpty(tree.allocator, self.tags.len);

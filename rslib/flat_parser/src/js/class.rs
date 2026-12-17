@@ -11,7 +11,7 @@ use crate::{
     diagnostics, flat_builder,
     lexer::Kind,
     modifiers::{ModifierKind, ModifierKinds, Modifiers},
-    types::{AccessorFlags, MethodFlags, PropertyFlags},
+    types::{AccessorFlags, ClassFlags, MethodFlags, PropertyFlags},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -75,26 +75,22 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         modifiers: &Modifiers,
         decorators_mark: Mark,
     ) -> Node {
-        let pre_class_end = self.flat.len() as u32;
+        let dec_list = self
+            .flat
+            .close_list(decorators_mark, Tag::DecoratorList, ZERO)
+            .expect("flat buffer");
         self.expect(Kind::Class);
 
         // Move span start to decorator position if this is a class expression.
         let mut start = start;
-        if r#type == ClassType::ClassExpression && decorators_mark.0 < pre_class_end {
-            let mut cur = pre_class_end;
-            let mut first_dec = None;
-            while cur > decorators_mark.0 {
-                let child = Node(cur - 1);
-                first_dec = Some(child);
-                cur -= self.flat.subtree_size(child);
-            }
-            if let Some(d) = first_dec {
-                start = self.flat.start(d);
-            }
+        if r#type == ClassType::ClassExpression
+            && let Some(list) = dec_list
+        {
+            start = self.flat.start(list);
         }
 
         let cur_kind = self.cur_kind();
-        let _id = if cur_kind == Kind::Ident {
+        let id = if cur_kind == Kind::Ident {
             Some(self.parse_plain_binding_identifier())
         } else if cur_kind.is_binding_identifier()
             && !(cur_kind == Kind::Implements
@@ -110,9 +106,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         } else {
             None
         };
-        let _type_parameters =
+        let type_parameters =
             if self.is_ts { self.parse_ts_type_parameters_with_variance() } else { None };
-        let (_extends, _implements) = self.parse_heritage_clause(Self::parse_class_extends_clause);
+        let (extends_count, has_implements) =
+            self.parse_heritage_clause(Self::parse_class_extends_clause);
         let _body = self.parse_class_body();
 
         let allowed = if self.is_ts {
@@ -129,20 +126,27 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         let mut data = ZERO;
         data.class.kind = crate::convert::class_type(r#type);
-        data.class.declare = modifiers.contains_declare();
-        data.class.is_abstract = modifiers.contains_abstract();
+        data.class.flags = ClassFlags::new()
+            .with_declare(modifiers.contains_declare())
+            .with_is_abstract(modifiers.contains_abstract())
+            .with_has_decorators(dec_list.is_some())
+            .with_has_id(id.is_some())
+            .with_has_type_parameters(type_parameters.is_some())
+            .with_has_super(extends_count > 0)
+            .with_has_implements(has_implements);
         self.flat.close(decorators_mark, Tag::Class, self.end_span(start), data).expect("flat buffer")
     }
 
     pub(crate) fn parse_heritage_clause<F>(
         &mut self,
         mut parse_extends_clause: F,
-    ) -> (usize, Option<Span>)
+    ) -> (usize, bool)
     where
         F: FnMut(&mut Self) -> usize,
     {
         let mut extends_count: Option<usize> = None;
         let mut implements_kw_span: Option<Span> = None;
+        let mut has_implements = false;
 
         loop {
             match self.cur_kind() {
@@ -167,26 +171,37 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     }
                 }
                 Kind::Implements => {
-                    if let Some(implements_span) = implements_kw_span {
-                        self.error(diagnostics::implements_clause_already_seen(
-                            self.cur_token().span(),
-                            implements_span,
-                        ));
+                    let impl_mark = self.flat.mark();
+                    while self.at(Kind::Implements) {
+                        if let Some(implements_span) = implements_kw_span {
+                            self.error(diagnostics::implements_clause_already_seen(
+                                self.cur_token().span(),
+                                implements_span,
+                            ));
+                        }
+                        let kw_span = self.cur_token().span();
+                        if !self.is_ts {
+                            self.error(diagnostics::implements_clause_in_ts(kw_span));
+                        }
+                        let _ = self.parse_ts_implements_clause();
+                        if implements_kw_span.is_none() {
+                            implements_kw_span = Some(kw_span);
+                        }
                     }
-                    let kw_span = self.cur_token().span();
-                    if !self.is_ts {
-                        self.error(diagnostics::implements_clause_in_ts(kw_span));
-                    }
-                    let _ = self.parse_ts_implements_clause();
-                    if implements_kw_span.is_none() {
-                        implements_kw_span = Some(kw_span);
+                    if self
+                        .flat
+                        .close_list(impl_mark, Tag::ImplementsList, ZERO)
+                        .expect("flat buffer")
+                        .is_some()
+                    {
+                        has_implements = true;
                     }
                 }
                 _ => break,
             }
         }
 
-        (extends_count.unwrap_or(0), implements_kw_span)
+        (extends_count.unwrap_or(0), has_implements)
     }
 
     /// `ClassHeritage`
@@ -302,8 +317,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let decorators_flat_cp = self.flat.checkpoint(0);
         let start = self.cur_start();
 
-        let decorator_count = self.parse_decorators();
-        let decorators_end = self.flat.len() as u32;
+        let _decorator_count = self.parse_decorators();
+        let dec_list = self
+            .flat
+            .close_list(elem_mark, Tag::DecoratorList, ZERO)
+            .expect("flat buffer");
         let modifiers = self.parse_modifiers(
             /* permit_const_as_modifier */ true,
             /* stop_on_start_of_class_static_block */ true,
@@ -311,12 +329,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         // static { block }
         if self.at(Kind::Static) && self.lexer.peek_token().kind() == Kind::LCurly {
-            if decorator_count > 0 {
-                self.report_decorators_in_range(
-                    elem_mark,
-                    decorators_end,
-                    diagnostics::decorators_are_not_valid_here,
-                );
+            if let Some(list) = dec_list {
+                self.report_decorator_list(list, diagnostics::decorators_are_not_valid_here);
                 self.flat.rewind(decorators_flat_cp);
             }
             self.verify_modifiers(
@@ -371,12 +385,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         } else if self.is_ts && self.is_index_signature() {
             // Index signatures exist only in TypeScript. As in tsc, `[async x` starts one there,
             // so an `async x => x` computed key is an error in TypeScript.
-            if decorator_count > 0 {
-                self.report_decorators_in_range(
-                    elem_mark,
-                    decorators_end,
-                    diagnostics::decorators_are_not_valid_here,
-                );
+            if let Some(list) = dec_list {
+                self.report_decorator_list(list, diagnostics::decorators_are_not_valid_here);
                 self.flat.rewind(decorators_flat_cp);
             }
 
@@ -406,23 +416,39 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
         };
 
-        if decorator_count > 0 && self.flat.tag(elem) == Tag::MethodDefinition {
-            let method_kind = unsafe { self.flat.data(elem).method_definition.kind };
-            let value = Node(elem.0 - 1);
-            if method_kind == crate::types::MethodDefinitionKind::Constructor {
-                self.report_decorators_in_range(
-                    elem_mark,
-                    decorators_end,
-                    diagnostics::decorators_are_not_valid_here,
-                );
-            } else if self.flat.tag(value) == Tag::Function
-                && self.function_parts(value).body.is_none()
-            {
-                self.report_decorators_in_range(
-                    elem_mark,
-                    decorators_end,
-                    diagnostics::decorator_on_overload,
-                );
+        if let Some(list) = dec_list {
+            match self.flat.tag(elem) {
+                Tag::MethodDefinition => {
+                    let mut data = self.flat.data(elem);
+                    // SAFETY: `elem` has tag `Tag::MethodDefinition`.
+                    unsafe { data.method_definition.flags.set_has_decorators(true) };
+                    self.flat.patch_data(elem, data);
+                    let method_kind = unsafe { data.method_definition.kind };
+                    let value = Node(elem.0 - 1);
+                    if method_kind == crate::types::MethodDefinitionKind::Constructor {
+                        self.report_decorator_list(
+                            list,
+                            diagnostics::decorators_are_not_valid_here,
+                        );
+                    } else if self.flat.tag(value) == Tag::Function
+                        && self.function_parts(value).body.is_none()
+                    {
+                        self.report_decorator_list(list, diagnostics::decorator_on_overload);
+                    }
+                }
+                Tag::PropertyDefinition => {
+                    let mut data = self.flat.data(elem);
+                    // SAFETY: `elem` has tag `Tag::PropertyDefinition`.
+                    unsafe { data.property_definition.flags.set_has_decorators(true) };
+                    self.flat.patch_data(elem, data);
+                }
+                Tag::AccessorProperty => {
+                    let mut data = self.flat.data(elem);
+                    // SAFETY: `elem` has tag `Tag::AccessorProperty`.
+                    unsafe { data.accessor_property.flags.set_has_decorators(true) };
+                    self.flat.patch_data(elem, data);
+                }
+                _ => {}
             }
         }
 
@@ -572,7 +598,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         data.accessor_property.flags = AccessorFlags::new()
             .with_is_static(modifiers.contains(ModifierKind::Static))
             .with_is_override(modifiers.contains(ModifierKind::Override))
-            .with_definite(definite.is_some());
+            .with_definite(definite.is_some())
+            .with_has_value(value.is_some());
         self.flat
             .close(elem_mark, Tag::AccessorProperty, self.end_span(start), data)
             .expect("flat buffer")
@@ -931,7 +958,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             .with_optional(optional_span.is_some())
             .with_declare(modifiers.contains(ModifierKind::Declare))
             .with_readonly(modifiers.contains(ModifierKind::Readonly))
-            .with_definite(definite.is_some());
+            .with_definite(definite.is_some())
+            .with_has_value(initializer.is_some());
         self.flat
             .close(elem_mark, Tag::PropertyDefinition, self.end_span(start), data)
             .expect("flat buffer")
@@ -968,7 +996,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             self.error(diagnostics::setter_with_rest_parameter(self.flat.span(rest)));
         } else if self.is_ts {
             let param = first_param.unwrap();
-            let optional = unsafe { self.flat.data(param).formal_parameter.optional };
+            let optional = unsafe { self.flat.data(param).formal_parameter.flags.optional() };
             if let Some(return_type) = parts.return_type {
                 self.error(diagnostics::a_set_accessor_cannot_have_a_return_type_annotation(
                     self.flat.span(return_type),
@@ -1005,15 +1033,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     /// Whether a `Tag::FormalParameter` has an initializer child.
     fn formal_parameter_has_initializer(&self, param: Node) -> bool {
         debug_assert_eq!(self.flat.tag(param), Tag::FormalParameter);
-        let children = self.direct_children(param);
-        // Children are: `decorators*`, `pattern`, optional `TsTypeAnnotation`, optional `initializer`.
-        let mut iter = children.into_iter().skip_while(|&c| self.flat.tag(c) == Tag::Decorator);
-        let _pattern = iter.next();
-        match iter.next() {
-            None => false,
-            Some(next) if self.flat.tag(next) == Tag::TsTypeAnnotation => iter.next().is_some(),
-            Some(_) => true,
-        }
+        unsafe { self.flat.data(param).formal_parameter.flags.has_initializer() }
     }
 
     /// Resolve a class member's name (falling back to the source text of its key) to an arena

@@ -14,6 +14,7 @@ use crate::{
     diagnostics, flat_builder,
     lexer::Kind,
     modifiers::{Modifier, ModifierKind, Modifiers},
+    types::ImportFlags,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,6 +290,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             self.error(diagnostics::escaped_keyword(token_after_import.span()));
         }
 
+        let specifiers_mark = self.flat.mark();
         let empty_specifiers = if self.at(Kind::Str) {
             if has_default_specifier && !should_parse_specifiers {
                 let (id_span, id_name) = identifier_after_import.unwrap();
@@ -308,16 +310,24 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let count = self.parse_import_declaration_specifiers(default_specifier, import_kind);
             count == 0
         };
+        let has_specifiers = self
+            .flat
+            .close_list(specifiers_mark, Tag::SpecifierList, ZERO)
+            .expect("flat buffer")
+            .is_some();
 
         let source = self.parse_literal_string();
-        let _with_clause = self.parse_import_attributes();
+        let with_clause = self.parse_import_attributes();
         self.asi();
         let span = self.end_span(start);
 
         let mut data = ZERO;
         data.import_declaration.kind = crate::convert::import_or_export_kind(import_kind);
         data.import_declaration.phase = flat_builder::encode_import_phase(phase);
-        data.import_declaration.empty_specifiers = empty_specifiers;
+        data.import_declaration.flags = ImportFlags::new()
+            .with_empty_specifiers(empty_specifiers)
+            .with_has_specifiers(has_specifiers)
+            .with_has_with_clause(with_clause.is_some());
         let import_decl =
             self.flat.close(mark, Tag::ImportDeclaration, span, data).expect("flat buffer");
 
@@ -732,12 +742,17 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             })
         });
         self.expect(Kind::RCurly);
-        let source = if self.eat(Kind::From) {
+        let has_specifiers = self
+            .flat
+            .close_list(mark, Tag::SpecifierList, ZERO)
+            .expect("flat buffer")
+            .is_some();
+        let (source, has_with_clause) = if self.eat(Kind::From) {
             let source = self.parse_literal_string();
-            let _with_clause = self.parse_import_attributes();
-            Some(source)
+            let with_clause = self.parse_import_attributes();
+            (Some(source), with_clause.is_some())
         } else {
-            None
+            (None, false)
         };
 
         // ExportDeclaration : export NamedExports ;
@@ -804,9 +819,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mut data = ZERO;
         if source.is_some() {
             data.export_from_declaration.kind = crate::convert::import_or_export_kind(export_kind);
+            data.export_from_declaration.has_specifiers = has_specifiers;
+            data.export_from_declaration.has_with_clause = has_with_clause;
             self.flat.close(mark, Tag::ExportFromDeclaration, span, data).expect("flat buffer")
         } else {
             data.export_named_declaration.kind = crate::convert::import_or_export_kind(export_kind);
+            data.export_named_declaration.has_specifiers = has_specifiers;
+            data.export_named_declaration.has_with_clause = false;
             self.flat.close(mark, Tag::ExportNamedDeclaration, span, data).expect("flat buffer")
         }
     }
@@ -906,7 +925,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         unsafe {
             match self.flat.tag(decl) {
                 Tag::VariableDeclaration => data.variable_declaration.declare,
-                Tag::Class => data.class.declare,
+                Tag::Class => data.class.flags.declare(),
                 Tag::Function => {
                     data.function.flags.declare()
                         || (default && data.function.kind == crate::types::FunctionType::TsDeclareFunction)

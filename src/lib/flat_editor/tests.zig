@@ -426,6 +426,59 @@ test "parse program replacement and synthetic directive decoding" {
     try testing.expectEqualStrings("b", rv.decoded(find(&result, .binding_identifier), source).?);
 }
 
+test "atom table deduplicates across original and staged identifiers and preserves predefined in-place patches" {
+    const source = "foo + bar + baz";
+    var original = Ast.parseExpression(gpa, source, .{});
+    defer original.deinit();
+
+    // Predefined atom replacement on an identifier stays in-place without compaction.
+    {
+        var copy = Ast.parseExpression(gpa, source, .{});
+        defer copy.deinit();
+        const ptr = copy.tags.ptr;
+        var ed = Editor.take(&copy);
+        defer ed.deinit();
+        const eval_id = try ed.text(.identifier_reference, "eval");
+        try ed.replace(.from(0), eval_id);
+        var res = try ed.finish();
+        defer res.deinit();
+        try testing.expect(ptr == res.tags.ptr);
+        try testing.expectEqual(Ast.types.AtomId.eval, res.view().identAtom(.from(0)));
+        try testing.expectEqualStrings("eval", res.view().atomText(res.view().identAtom(.from(0))));
+    }
+
+    // Dynamic atoms merge with original atoms without duplicates.
+    var editor = Editor.take(&original);
+    defer editor.deinit();
+    const repl = try editor.parseExpression("foo + freshName", .{});
+    try editor.replace(.from(1), repl); // replace `bar`
+
+    var result = try editor.finish();
+    defer result.deinit();
+    const rv = result.view();
+
+    // `foo` in original (node 0) and `foo` in staged replacement share the exact same AtomId.
+    const orig_foo = rv.identAtom(.from(0));
+    var saw_dup_foo = false;
+    var saw_fresh = false;
+    for (rv.tags, 0..) |tag, i| {
+        if (!tag.isIdent()) continue;
+        const n = Ast.types.Node.from(i);
+        const atom = rv.identAtom(n);
+        const text = rv.atomText(atom);
+        try testing.expectEqual(std.hash.Wyhash.hash(0, text), rv.atomHash(atom));
+        if (i != 0 and std.mem.eql(u8, text, "foo")) {
+            try testing.expectEqual(orig_foo, atom);
+            saw_dup_foo = true;
+        }
+        if (std.mem.eql(u8, text, "freshName")) saw_fresh = true;
+    }
+    try testing.expect(saw_dup_foo);
+    try testing.expect(saw_fresh);
+    // Original atoms: foo, bar, baz (3) + freshName (1) = 4 (no duplicate for `foo`).
+    try testing.expectEqual(4, rv.atoms.len);
+}
+
 fn expectSameTreeShape(expected: Ast.View, actual: Ast.View) !void {
     try testing.expectEqualSlices(Ast.types.Tag, expected.tags, actual.tags);
     for (0..expected.tags.len) |i| {

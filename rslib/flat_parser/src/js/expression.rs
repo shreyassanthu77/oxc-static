@@ -313,10 +313,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         (span, self.ident(name))
     }
 
-    /// Create an [`Ident`], respecting [`ParseOptions::enable_ident_hashes`].
+    /// Create an unhashed transient [`Ident`] (identifier interning happens in `FlatBuilder`).
     #[inline]
     pub(crate) fn ident(&self, name: &'a str) -> Ident<'a> {
-        if self.options.enable_ident_hashes { Ident::from(name) } else { Ident::new_unhashed(name) }
+        Ident::new_unhashed(name)
     }
 
     pub(crate) fn check_identifier(&mut self, kind: Kind, ctx: Context) {
@@ -867,13 +867,21 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         let opening_span = self.cur_token().span();
         self.expect(Kind::LParen);
+        let args_mark = self.flat.mark();
         let (_, _) = self.context(Context::In, Context::Decorator, |p| {
             p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
                 let _arg = p.parse_v8_intrinsic_argument();
             })
         });
+        let has_arguments = self
+            .flat
+            .close_list(args_mark, Tag::ArgumentList, ZERO)
+            .expect("flat buffer")
+            .is_some();
         self.expect(Kind::RParen);
-        self.flat_close(mark, Tag::V8IntrinsicExpression, self.end_span(start), ZERO)
+        let mut data = ZERO;
+        data.v8_intrinsic_expression.has_arguments = has_arguments;
+        self.flat_close(mark, Tag::V8IntrinsicExpression, self.end_span(start), data)
     }
 
     fn parse_v8_intrinsic_argument(&mut self) -> Node {
@@ -1183,7 +1191,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let rhs_start = self.cur_start();
         let is_import = self.at(Kind::Import);
         let mut optional = false;
-        let (callee, _type_arguments) = {
+        let (callee, type_arguments) = {
             let lhs = self.parse_primary_expression();
             self.parse_member_expression_rest(
                 rhs_mark,
@@ -1203,14 +1211,23 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let opening_span = self.cur_token().span();
 
         // parse `new ident` without arguments
-        if self.eat(Kind::LParen) {
+        let has_arguments = if self.eat(Kind::LParen) {
+            let args_mark = self.flat.mark();
             let (_, _) = self.context_add(Context::In, |p| {
                 p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
                     let _arg = p.parse_call_argument();
                 })
             });
+            let has_args = self
+                .flat
+                .close_list(args_mark, Tag::ArgumentList, ZERO)
+                .expect("flat buffer")
+                .is_some();
             self.expect(Kind::RParen);
-        }
+            has_args
+        } else {
+            false
+        };
 
         if is_import && self.is_import_expression_or_member_access_on_import_expression(callee) {
             self.error(diagnostics::new_dynamic_import(self.end_span(rhs_start)));
@@ -1225,6 +1242,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         let mut data = ZERO;
         data.new_expression.pure = false;
+        data.new_expression.has_type_arguments = type_arguments.is_some();
+        data.new_expression.has_arguments = has_arguments;
         self.flat_close(mark, Tag::NewExpression, span, data)
     }
 
@@ -1281,8 +1300,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
 
             if type_arguments.is_some() || self.at(Kind::LParen) {
-                let _ = type_arguments.take();
-                lhs = self.parse_call_arguments(mark, lhs_start, question_dot);
+                let has_type_arguments = type_arguments.take().is_some();
+                lhs = self.parse_call_arguments(mark, lhs_start, question_dot, has_type_arguments);
                 continue;
             }
 
@@ -1299,18 +1318,32 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     #[expect(clippy::inline_always)]
     #[inline(always)]
-    fn parse_call_arguments(&mut self, mark: Mark, lhs_start: u32, optional: bool) -> Node {
+    fn parse_call_arguments(
+        &mut self,
+        mark: Mark,
+        lhs_start: u32,
+        optional: bool,
+        has_type_arguments: bool,
+    ) -> Node {
         let opening_span = self.cur_token().span();
         self.expect(Kind::LParen);
+        let args_mark = self.flat.mark();
         let (_, _) = self.context(Context::In, Context::Decorator, |p| {
             p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
                 let _arg = p.parse_call_argument();
             })
         });
+        let has_arguments = self
+            .flat
+            .close_list(args_mark, Tag::ArgumentList, ZERO)
+            .expect("flat buffer")
+            .is_some();
         self.expect(Kind::RParen);
         let mut data = ZERO;
         data.call_expression.optional = optional;
         data.call_expression.pure = false;
+        data.call_expression.has_type_arguments = has_type_arguments;
+        data.call_expression.has_arguments = has_arguments;
         self.flat_close(mark, Tag::CallExpression, self.end_span(lhs_start), data)
     }
 
@@ -1980,7 +2013,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
             Tag::ArrowFunctionExpression => {
                 let mut data = self.flat.data(node);
-                data.arrow_function_expression.pure = true;
+                // SAFETY: `node` has tag `Tag::ArrowFunctionExpression`.
+                unsafe { data.arrow_function_expression.flags.set_pure(true) };
                 self.flat.patch_data(node, data);
                 true
             }

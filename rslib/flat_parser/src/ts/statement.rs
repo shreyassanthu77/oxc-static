@@ -329,12 +329,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             self.check_no_const_type_parameters(type_parameters);
         }
 
+        let mut seen_extends = false;
         let mut has_extends = false;
         let mut implements_kw_span: Option<Span> = None;
         loop {
             match self.cur_kind() {
                 Kind::Extends => {
-                    let duplicate_extends = has_extends;
+                    let duplicate_extends = seen_extends;
                     if duplicate_extends {
                         self.error(diagnostics::extends_clause_already_seen(
                             self.cur_token().span(),
@@ -350,8 +351,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         let _ = self.parse_ts_interface_extends_clause();
                         self.flat.rewind(cp);
                     } else {
+                        let extends_mark = self.flat.mark();
                         let _ = self.parse_ts_interface_extends_clause();
-                        has_extends = true;
+                        has_extends = self
+                            .flat
+                            .close_list(extends_mark, Tag::ExtendsList, ZERO)
+                            .expect("flat buffer fits")
+                            .is_some();
+                        seen_extends = true;
                     }
                 }
                 Kind::Implements => {
@@ -391,6 +398,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
         let mut data = ZERO;
         data.ts_interface_declaration.has_type_parameters = type_parameters.is_some();
+        data.ts_interface_declaration.has_extends = has_extends;
         data.ts_interface_declaration.declare = modifiers.contains_declare();
         self.flat
             .close(mark, Tag::TsInterfaceDeclaration, self.end_span(start), data)
@@ -749,12 +757,15 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let start = self.cur_start();
         self.expect(Kind::LCurly);
         // Remove TopLevel context for module block
-        self.context_remove(Context::TopLevel, |p| {
-            p.parse_directives_and_statements(in_ts_namespace_body);
+        let (has_directives, has_use_strict) = self.context_remove(Context::TopLevel, |p| {
+            p.parse_directives_and_statements(in_ts_namespace_body)
         });
         self.expect(Kind::RCurly);
+        let mut data = ZERO;
+        data.ts_module_block.has_directives = has_directives;
+        data.ts_module_block.has_use_strict = has_use_strict;
         self.flat
-            .close(mark, Tag::TsModuleBlock, self.end_span(start), ZERO)
+            .close(mark, Tag::TsModuleBlock, self.end_span(start), data)
             .expect("flat buffer fits")
     }
 

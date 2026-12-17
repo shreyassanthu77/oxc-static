@@ -13,7 +13,7 @@ use oxc_syntax::precedence::Precedence;
 use super::{FunctionKind, Tristate};
 use crate::{
     Context, Mark, Node, ParserConfig as Config, ParserImpl, Tag, ZERO,
-    cursor::ParserCheckpoint, diagnostics, lexer::Kind,
+    cursor::ParserCheckpoint, diagnostics, lexer::Kind, types::ArrowFunctionFlags,
 };
 
 struct ArrowFunctionHead {
@@ -461,9 +461,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
             // Like `expect`, leave the cursor at the end of the file after a fatal error.
             self.bump_any();
+            let has_arguments = self
+                .flat
+                .close_list(args_mark, Tag::ArgumentList, ZERO)
+                .expect("flat buffer")
+                .is_some();
             let mut data = ZERO;
             data.call_expression.optional = false;
             data.call_expression.pure = false;
+            data.call_expression.has_type_arguments = false;
+            data.call_expression.has_arguments = has_arguments;
             return Some((self.flat_close(mark, Tag::CallExpression, self.end_span(start), data), false));
         }
 
@@ -498,15 +505,24 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         self.commit_cover_errors(deferred_cover_len);
 
+        let has_arguments = self
+            .flat
+            .close_list(args_mark, Tag::ArgumentList, ZERO)
+            .expect("flat buffer")
+            .is_some();
         let mut data = ZERO;
         data.call_expression.optional = false;
         data.call_expression.pure = false;
+        data.call_expression.has_type_arguments = false;
+        data.call_expression.has_arguments = has_arguments;
         Some((self.flat_close(mark, Tag::CallExpression, self.end_span(start), data), false))
     }
 
     fn close_simple_arrow_params(&mut self, mark: Mark, span: Span) {
         let mut data = ZERO;
         data.formal_parameters.kind = crate::types::FormalParameterKind::ArrowFormalParameters;
+        data.formal_parameters.has_rest = false;
+        data.formal_parameters.is_simple = true;
         self.flat_close(mark, Tag::FormalParameters, span, data);
     }
 
@@ -813,20 +829,22 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         &mut self,
         r#async: bool,
         allow_return_type_in_arrow_function: bool,
-    ) -> Node {
+    ) -> (Node, bool, bool) {
         let ctx = self.ctx;
         self.ctx = ctx.and_await(r#async).and_yield(false);
 
-        let body = if self.at(Kind::LCurly) {
-            self.context_add(Context::In, Self::parse_function_body)
+        let result = if self.at(Kind::LCurly) {
+            let (body, has_return) = self.context_add(Context::In, Self::parse_function_body);
+            (body, false, has_return)
         } else {
-            self.context_remove(Context::TopLevel, |p| {
+            let body = self.context_remove(Context::TopLevel, |p| {
                 p.parse_assignment_expression_or_higher_impl(allow_return_type_in_arrow_function)
-            })
+            });
+            (body, true, false)
         };
 
         self.ctx = ctx;
-        body
+        result
     }
 
     /// Parse `=> ConciseBody` after the parameters and return type.
@@ -849,11 +867,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         allow_return_type_in_arrow_function: bool,
     ) -> Node {
         let ArrowFunctionHead { mark, r#async, start, .. } = arrow_function_head;
-        let _body = self.parse_arrow_function_body(r#async, allow_return_type_in_arrow_function);
+        let (_body, is_expression, has_return) =
+            self.parse_arrow_function_body(r#async, allow_return_type_in_arrow_function);
         let mut data = ZERO;
-        data.arrow_function_expression.is_async = r#async;
-        data.arrow_function_expression.pure = false;
-        data.arrow_function_expression.pife = false;
+        data.arrow_function_expression.flags = ArrowFunctionFlags::new()
+            .with_is_async(r#async)
+            .with_expression(is_expression)
+            .with_has_return(has_return);
         self.flat_close(mark, Tag::ArrowFunctionExpression, self.end_span(start), data)
     }
 }

@@ -22,6 +22,14 @@ pub fn compact(s: *State) !void {
     @memcpy(out.bytes[0..tree.bytes.len], tree.bytes);
     @memcpy(out.bytes[tree.bytes.len..], staging.bytes.items);
 
+    var atom_remap: []types.AtomId = &.{};
+    defer if (atom_remap.len != 0) gpa.free(atom_remap);
+    if (staging.atoms.items.len != 0) {
+        const merged = try mergeAtoms(gpa, tree.atoms, tree.bytes.len, staging.atoms.items, out.bytes);
+        out.atoms = merged.atoms;
+        atom_remap = merged.remap;
+    }
+
     if (staging.regex.tags.items.len != 0) {
         out.regex = try mergeRegex(gpa, tree.regex, staging);
         // Relocate embedded OptRegexNode headers for `in_bytes` regex literals once.
@@ -49,7 +57,7 @@ pub fn compact(s: *State) !void {
     while (src < s.tags.len) {
         if (s.tags[src] == State.marker) {
             const link = s.links[src];
-            try copyStagedSubtree(gpa, tree.bytes.len, tree.regex.tags.len, staging, &out, &end_writer, &deltas, src, link, &dst);
+            try copyStagedSubtree(gpa, tree.bytes.len, tree.regex.tags.len, atom_remap, staging, &out, &end_writer, &deltas, src, link, &dst);
             src += link.size;
         } else {
             const end = std.mem.findScalarPos(u8, s.tags, src, State.marker) orelse s.tags.len;
@@ -95,6 +103,7 @@ fn copyStagedSubtree(
     gpa: Allocator,
     orig_bytes_len: usize,
     orig_regex_len: usize,
+    atom_remap: []const types.AtomId,
     staging: *const Staging,
     out: *OwnedColumns,
     end_writer: *EndWriter,
@@ -115,7 +124,11 @@ fn copyStagedSubtree(
     for (sub.start..sub.end, base_dst..) |i, d| {
         const tag = staging.tags.items[i];
         var row_data = staging.data.items[i];
-        if (tag.isText() and row_data.text.len.in_bytes) row_data.text.offset += pool_base;
+        if (tag.isIdent() and !row_data.ident.atom.isPredefined()) {
+            row_data.ident.atom = atom_remap[row_data.ident.atom.dynamicIndex()];
+        } else if (tag.isText() and row_data.text.len.in_bytes) {
+            row_data.text.offset += pool_base;
+        }
         if (tag == .template_element) row_data.template_element.offset += pool_base;
         if (tag == .reg_exp_literal) {
             if (row_data.reg_exp_literal.in_bytes) {
@@ -135,6 +148,7 @@ const OwnedColumns = struct {
     data: []types.Data,
     starts: []u32,
     bytes: []u8,
+    atoms: ?[]types.Atom = null,
     regex: ?Ast.Regex = null,
 
     fn alloc(gpa: Allocator, len: usize, pool_len: usize) !OwnedColumns {
@@ -153,6 +167,7 @@ const OwnedColumns = struct {
         gpa.free(self.data);
         gpa.free(self.starts);
         gpa.free(self.bytes);
+        if (self.atoms) |atoms| gpa.free(atoms);
         if (self.regex) |regex| freeRegex(gpa, regex);
     }
 
@@ -166,6 +181,10 @@ const OwnedColumns = struct {
         gpa.free(tree.end_bits);
         gpa.free(tree.ends);
         gpa.free(tree.bytes);
+        if (self.atoms) |atoms| {
+            gpa.free(tree.atoms);
+            tree.atoms = atoms;
+        }
 
         tree.tags = self.tags;
         tree.data = self.data;
@@ -187,6 +206,8 @@ const OwnedColumns = struct {
             .ends_len = ends.ends.len,
             .bytes = self.bytes.ptr,
             .bytes_len = self.bytes.len,
+            .atoms = if (self.atoms) |atoms| atoms.ptr else tree.raw.?.buffer.atoms,
+            .atoms_len = tree.atoms.len,
             .comments = tree.raw.?.buffer.comments,
             .comments_len = tree.comments.len,
         };
@@ -253,6 +274,59 @@ const EndWriter = struct {
         return .{ .bases = self.bases, .bits = self.bits, .ends = owned_ends };
     }
 };
+
+const MergedAtoms = struct {
+    atoms: []types.Atom,
+    remap: []types.AtomId,
+};
+
+fn mergeAtoms(
+    gpa: Allocator,
+    orig: []const types.Atom,
+    orig_bytes_len: usize,
+    extra: []const types.Atom,
+    merged_bytes: []const u8,
+) !MergedAtoms {
+    const remap = try gpa.alloc(types.AtomId, extra.len);
+    errdefer gpa.free(remap);
+
+    var atoms: std.ArrayList(types.Atom) = .empty;
+    errdefer atoms.deinit(gpa);
+    try atoms.ensureTotalCapacity(gpa, orig.len + extra.len);
+    atoms.appendSliceAssumeCapacity(orig);
+
+    const pool_base: u32 = @intCast(orig_bytes_len);
+    const max_dynamic = std.math.maxInt(u32) - types.AtomId.predefined_count;
+    for (extra, 0..) |entry, k| {
+        const new_off = entry.offset + pool_base;
+        const slice = merged_bytes[new_off..][0..entry.len];
+        var found: ?types.AtomId = null;
+        for (orig, 0..) |orig_entry, idx| {
+            if (orig_entry.hash == entry.hash and orig_entry.len == entry.len and
+                std.mem.eql(u8, merged_bytes[orig_entry.offset..][0..orig_entry.len], slice))
+            {
+                found = .fromDynamicIndex(idx);
+                break;
+            }
+        }
+        if (found) |id| {
+            remap[k] = id;
+        } else {
+            if (atoms.items.len >= max_dynamic) return error.TooManyNodes;
+            atoms.appendAssumeCapacity(.{
+                .hash = entry.hash,
+                .offset = new_off,
+                .len = entry.len,
+            });
+            remap[k] = .fromDynamicIndex(atoms.items.len - 1);
+        }
+    }
+
+    return .{
+        .atoms = try atoms.toOwnedSlice(gpa),
+        .remap = remap,
+    };
+}
 
 fn mergeRegex(gpa: Allocator, orig: Ast.Regex, staging: *const Staging) !Ast.Regex {
     const extra_tags = staging.regex.tags.items;

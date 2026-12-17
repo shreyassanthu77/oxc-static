@@ -1913,7 +1913,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 } else if let Some(param) = first_param
                     && self.flat.tag(param) == Tag::FormalParameter
                     // SAFETY: `param` has tag `FormalParameter`.
-                    && unsafe { self.flat.data(param).formal_parameter }.optional
+                    && unsafe { self.flat.data(param).formal_parameter.flags.optional() }
                 {
                     self.error(diagnostics::setter_with_optional_parameter(self.flat.span(param)));
                 }
