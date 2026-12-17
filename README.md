@@ -328,15 +328,15 @@ The `-linux` archives contain bare ELF objects. x86/x86-64 builds enable SSE4.1 
 **Peak** is maximum live bytes allocated during parsing; **Retained** is what remains after parsing finishes (including the regular parser's arena and module record). Savings show the percentage reduction from regular to flat.
 
 <!-- BEGIN memory benchmark -->
-`v0.163.0-patch3` · `x86_64-linux` · All sizes in KiB
+`v0.163.0-patch4` · `x86_64-linux` · All sizes in KiB
 
 | Input | Source | Regular peak | Flat peak | Peak savings | Regular retained | Flat retained | Retained savings |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Lodash](https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.js) | 531.3 | 2050.7 | 631.8 | 69.2% | 2031.9 | 534.3 | 73.7% |
-| [Lodash (minified)](https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js) | 71.3 | 2050.7 | 612.5 | 70.1% | 2031.9 | 474.9 | 76.6% |
-| [TypeScript parser.ts](https://raw.githubusercontent.com/microsoft/TypeScript/v5.9.3/src/compiler/parser.ts) | 526.9 | 4080.1 | 1380.0 | 66.2% | 4079.9 | 983.0 | 75.9% |
-| [React index.d.ts](https://cdn.jsdelivr.net/npm/@types/react@19.1.9/index.d.ts) | 168.9 | 1007.9 | 552.5 | 45.2% | 1007.9 | 252.4 | 75.0% |
-| [TanStack Router link.tsx](https://raw.githubusercontent.com/TanStack/router/v1.120.5/packages/react-router/src/link.tsx) | 14.8 | 112.1 | 88.9 | 20.7% | 112.0 | 42.3 | 62.2% |
+| [Lodash](https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.js) | 531.3 | 2050.7 | 1063.5 | 48.1% | 2031.9 | 538.9 | 73.5% |
+| [Lodash (minified)](https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js) | 71.3 | 2050.7 | 578.5 | 71.8% | 2031.9 | 483.7 | 76.2% |
+| [TypeScript parser.ts](https://raw.githubusercontent.com/microsoft/TypeScript/v5.9.3/src/compiler/parser.ts) | 526.9 | 4080.1 | 1407.7 | 65.5% | 4079.9 | 1021.9 | 75.0% |
+| [React index.d.ts](https://cdn.jsdelivr.net/npm/@types/react@19.1.9/index.d.ts) | 168.9 | 1007.9 | 583.4 | 42.1% | 1007.9 | 286.7 | 71.6% |
+| [TanStack Router link.tsx](https://raw.githubusercontent.com/TanStack/router/v1.120.5/packages/react-router/src/link.tsx) | 14.8 | 112.1 | 96.8 | 13.6% | 112.0 | 46.6 | 58.4% |
 <!-- END memory benchmark -->
 
 Run `zig build bench-memory` (or `-Dlocal=true` for a local checkout). [`build/bench-memory.zig`](build/bench-memory.zig) downloads checksum-pinned inputs via `curl` and tracks live bytes through Zig's allocator hooks, excluding the source buffer, allocator overhead, and semantic analysis. CI updates this table on each release.
