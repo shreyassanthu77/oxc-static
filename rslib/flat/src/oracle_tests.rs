@@ -2619,6 +2619,22 @@ fn oracle_fuzz_mutation() {
 }
 
 #[test]
+fn deep_member_chain_comment() {
+    // Parsing the chain is iterative. Comment attachment must be too.
+    // Avoid the recursive upstream AST visitor for this stress case.
+    let source = format!("a /* hi */ .b{}", ".c".repeat(20_000));
+    let alloc = Allocator::new();
+    let result = oxc_flat_parser::Parser::new(&alloc, &source, SourceType::mjs()).parse();
+    let buffer = OwnedBuffer(result.buffer);
+    unsafe { crate::free_regex_buffer(result.regex) };
+    assert!(!result.panicked);
+    assert_eq!(buffer.comments().len(), 1);
+    let comment = &buffer.comments()[0];
+    assert_eq!(comment.node.0, 0);
+    assert_eq!(comment.placement, crate::types::CommentPlacement::Trailing);
+}
+
+#[test]
 fn oracle_comment_attachment_0164() {
     let mjs = SourceType::mjs();
     let ts = SourceType::ts();
@@ -2667,6 +2683,17 @@ fn oracle_comment_attachment_0164() {
         ("js", mjs, "foo(); // x\n/* y */ bar();"),
         ("js", mjs, "f(a /* c */, b);"),
         ("js", mjs, "f(a, /* c */ b);"),
+        ("js", mjs, "f(/*a*/ x, // b\n /*c*/ y, /*d*/ z /*e*/);"),
+        ("js", mjs, "new F(/*a*/ x[/*b*/ key], /*c*/ { x: /*d*/ y });"),
+        ("js", mjs, "f(/*a*/ (x), /*b*/ [/*c*/ a, /*d*/ b], /*e*/ ...rest);"),
+        ("js", mjs, "f(/*a*/ /*#__PURE__*/ g(), /*b*/ /*#__PURE__*/ x);"),
+        ("js", mjs, "const [/*a*/, /*b*/, /*c*/ x, /*d*/,] = arr;"),
+        ("js", mjs, "[/*a*/, /*b*/ x, /*c*/, /*d*/ y] = arr;"),
+        ("js", mjs, "a /* hi */ .b.c;"),
+        ("js", mjs, "({x = f(/*a*/ y)} = obj);"),
+        ("ts", ts, "function f(/*a*/ this: T, /*b*/ x: U) {}"),
+        ("ts", ts, "interface I { [key: /*a*/ string]: /*b*/ number }"),
+        ("ts", ts, "declare module 'm' with { type: `${f(/*a*/ x)}` } {}"),
         ("js", mjs, "const {a /* c */, b} = x;"),
         ("js", mjs, "const [a, /* c */ b] = x;"),
         ("js", mjs, "const {\n  // lead\n  a,\n  // trail\n  b,\n} = x;"),

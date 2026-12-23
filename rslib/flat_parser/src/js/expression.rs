@@ -721,7 +721,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mut last_elem: Option<Node> = None;
         let (_, comma_start) = self.context_add(Context::In, |p| {
             p.parse_delimited_list(Kind::RBrack, Kind::Comma, opening_span, |p| {
-                last_elem = Some(p.parse_array_expression_element());
+                last_elem = Some(
+                    p.parse_after_delimiter(opening_span.end, Self::parse_array_expression_element),
+                );
             })
         });
         if let Some(comma_start) = comma_start
@@ -919,7 +921,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let args_mark = self.flat.mark();
         let (_, _) = self.context(Context::In, Context::Decorator, |p| {
             p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
-                let _arg = p.parse_v8_intrinsic_argument();
+                p.parse_after_delimiter(opening_span.end, Self::parse_v8_intrinsic_argument);
             })
         });
         let has_arguments = self
@@ -1190,7 +1192,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         optional: bool,
     ) -> Node {
         self.bump_any(); // advance `[`
-        let _property = self.context_add(Context::In, Self::parse_expr);
+        self.parse_after_delimiter(self.prev_token_end, |p| {
+            p.context_add(Context::In, Self::parse_expr)
+        });
         self.expect(Kind::RBrack);
         let mut data = ZERO;
         data.computed_member_expression.optional = optional;
@@ -1245,7 +1249,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let args_mark = self.flat.mark();
             let (_, _) = self.context_add(Context::In, |p| {
                 p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
-                    let _arg = p.parse_call_argument();
+                    p.parse_after_delimiter(opening_span.end, Self::parse_call_argument);
                 })
             });
             let has_args = self
@@ -1325,7 +1329,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let args_mark = self.flat.mark();
         let (_, _) = self.context(Context::In, Context::Decorator, |p| {
             p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
-                let _arg = p.parse_call_argument();
+                p.parse_after_delimiter(opening_span.end, Self::parse_call_argument);
             })
         });
         let has_arguments = self

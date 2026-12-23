@@ -55,7 +55,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let kind = self.cur_kind();
         let shorthand = if kind == Kind::Colon {
             self.bump_any(); // `:`
-            let _value = self.parse_assignment_expression_or_higher();
+            self.parse_after_delimiter(
+                self.prev_token_end,
+                Self::parse_assignment_expression_or_higher,
+            );
             false
         } else if matches!(kind, Kind::LParen | Kind::LAngle) {
             let _method =
@@ -71,7 +74,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 // the flat buffer so `ObjectProperty` retains its 2-child shape `(key, value)`.
                 let flat_cp =
                     self.flat.checkpoint(self.lexer.trivia_builder.comments.len() as u32);
+                let comment_cp = self.comment_checkpoint();
                 let _initializer = self.parse_assignment_expression_or_higher();
+                self.discard_comments(comment_cp);
                 self.flat.rewind(flat_cp);
                 let value = self.flat_push_text(Tag::IdentifierReference, span, name.as_str(), 0);
                 let cover = CoverInitializedName { span: self.end_span(start), node: value };
@@ -156,7 +161,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             if self.eat(Kind::Eq) {
                 let flat_cp =
                     self.flat.checkpoint(self.lexer.trivia_builder.comments.len() as u32);
+                let comment_cp = self.comment_checkpoint();
                 let _initializer = self.parse_assignment_expression_or_higher();
+                self.discard_comments(comment_cp);
                 self.flat.rewind(flat_cp);
                 let value = self.flat_push_text(Tag::IdentifierReference, key_span, key_name, 0);
                 let cover = CoverInitializedName { span: self.end_span(start), node: value };
@@ -166,7 +173,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
         } else {
             self.expect(Kind::Colon);
-            let _value = self.parse_assignment_expression_or_higher();
+            self.parse_after_delimiter(
+                self.prev_token_end,
+                Self::parse_assignment_expression_or_higher,
+            );
         }
         let mut data = ZERO;
         data.object_property.shorthand = shorthand;

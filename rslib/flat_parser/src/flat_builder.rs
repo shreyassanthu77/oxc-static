@@ -604,6 +604,7 @@ impl<'a> FlatBuilder<'a> {
                 let owner = comment
                     .node_id
                     .get()
+                    .filter(|&id| id != crate::comment_attachment::PROGRAM_OWNER)
                     .map_or(root, |id| Node(id.raw().get()));
                 convert::comment(comment, owner)
             })

@@ -721,6 +721,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 let cp = self.flat.checkpoint(0);
                 let template = self.parse_template_literal(false);
                 let span = self.flat.span(template);
+                self.orphan_comments(span);
                 self.flat.rewind(cp);
                 self.error(diagnostics::ts_import_attribute_value_must_be_string_literal(span));
                 // Recover with a placeholder since attribute values can only be string literals.
