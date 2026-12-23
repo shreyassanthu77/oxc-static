@@ -2753,6 +2753,7 @@ fn oracle_parser_semantics_0164() {
         ("ts", ts, "class C { readonly x!: number; }"),
         ("ts", ts, "class C { x\n! = 1; }"),
         ("ts", ts, "class C { x!: number; }"),
+        ("dts", SourceType::d_ts(), "declare class A { @dec m(): void; ; # x: string; }"),
         // Type-argument trailing commas
         ("ts", ts, "type T = Foo<A,>;"),
         ("ts", ts, "const x = f<A,>();"),

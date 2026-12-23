@@ -284,7 +284,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 // Skip empty class element `;`
                 if p.eat(Kind::Semicolon) {
                     while p.eat(Kind::Semicolon) {}
-                    if p.at(Kind::RCurly) {
+                    // Recheck the list guard after skipping empty elements so a
+                    // lexer error stays in the lexer diagnostic stream.
+                    if p.at(Kind::RCurly) || p.has_fatal_error() {
                         return false;
                     }
                 }
