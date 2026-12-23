@@ -548,6 +548,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         &mut self,
         elem_mark: Mark,
         start: u32,
+        key: ClassElementKey<'a>,
         definite: Option<u32>,
         modifiers: &Modifiers,
     ) -> Node {
@@ -586,6 +587,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 )
             },
         );
+        self.check_property_modifiers(key, modifiers, value, type_annotation.is_some());
         if let Some(definite_token_start) = definite
             && !modifiers.contains(ModifierKind::Declare)
         {
@@ -838,7 +840,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     self.error(diagnostics::static_prototype(span));
                 }
             }
-            return self.parse_class_accessor_property(elem_mark, start, definite, modifiers);
+            return self.parse_class_accessor_property(elem_mark, start, name, definite, modifiers);
         }
 
         self.parse_property_declaration(elem_mark, start, name, optional_span, definite, modifiers)
