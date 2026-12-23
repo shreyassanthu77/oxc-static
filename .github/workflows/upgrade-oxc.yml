@@ -97,7 +97,7 @@ jobs:
       needs.check.outputs.should_run == 'true' &&
       (github.event_name == 'schedule' || github.actor == github.repository_owner)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     permissions:
       id-token: write
       contents: read
@@ -176,7 +176,7 @@ jobs:
           set +e
           OPENCODE_DISABLE_AUTOUPDATE=1 \
           OPENCODE_DISABLE_FREE_MODELS=1 \
-          timeout --signal=TERM --kill-after=30s 35m \
+          timeout --signal=TERM --kill-after=30s 90m \
             opencode run \
               --standalone \
               --archived \
