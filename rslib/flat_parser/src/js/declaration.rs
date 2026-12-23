@@ -43,7 +43,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     pub(crate) fn parse_using_statement(&mut self, stmt_ctx: StatementContext) -> Node {
-        let decl = self.parse_using_declaration(stmt_ctx);
+        let decl = self.parse_using_declaration(stmt_ctx, /* in_for_head */ false);
         debug_assert!(
             unsafe { self.flat.data(decl).variable_declaration.kind }
                 != crate::types::VariableDeclarationKind::Var
@@ -218,7 +218,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     /// Section 14.3.1 Let, Const, and Using Declarations
     /// UsingDeclaration[In, Yield, Await] :
     /// using [no LineTerminator here] [lookahead ≠ await] BindingList[?In, ?Yield, ?Await, ~Pattern] ;
-    pub(crate) fn parse_using_declaration(&mut self, statement_ctx: StatementContext) -> Node {
+    pub(crate) fn parse_using_declaration(
+        &mut self,
+        statement_ctx: StatementContext,
+        in_for_head: bool,
+    ) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
 
@@ -258,7 +262,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             });
         }
 
-        if !is_for {
+        // A single-statement loop body also has StatementContext::For.
+        // Only a declaration in the header leaves the separator to the loop.
+        if !in_for_head {
             self.asi();
         }
 

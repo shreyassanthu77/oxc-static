@@ -197,6 +197,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 saw_param_syntax = true;
                 break;
             }
+            self.reject_async_modifier(start, expr);
             self.set_fatal_error(diagnostics::expect_closing_or_separator(
                 Kind::RParen,
                 Kind::Comma,
@@ -222,7 +223,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     return (arrow, true);
                 }
                 self.state.cover_depth += 1;
-                let expr = self.parse_parenthesized_expression();
+                let expr = self.parse_parenthesized_expression(/* cover_retry */ true);
                 self.state.cover_depth -= 1;
                 if self.fatal_error.is_some() {
                     self.state.deferred_cover_errors.truncate(deferred_cover_len);
@@ -231,9 +232,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 }
                 return (expr, false);
             }
-            // Like `expect`, leave the cursor at the end of the file after a fatal error.
+            // An abandoned cover list is not its final expression: annotations
+            // preceding `(` must not be applied to an incomplete child.
             self.bump_any();
-            return (last_expr.unwrap_or_else(|| self.dummy_node()), false);
+            return (self.dummy_node(), false);
         }
 
         let inner_end = self.prev_token_end;
@@ -278,7 +280,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             ) {
                 return (arrow, true);
             }
-            return (self.parse_parenthesized_expression(), false);
+            return (self.parse_parenthesized_expression(/* cover_retry */ true), false);
         }
 
         self.commit_cover_errors(deferred_cover_len);
@@ -378,6 +380,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         next.is_binding_identifier() && !matches!(next, Kind::As | Kind::Satisfies)
     }
 
+    // `async x` can start a nested arrow expression, but `async` is never
+    // a parameter modifier. Don't reinterpret a failed expression as one.
+    fn reject_async_modifier(&mut self, start: u32, node: Node) {
+        if self.is_ts
+            && self.cur_kind().is_binding_identifier()
+            && self.flat.tag(node) == Tag::IdentifierReference
+            && self.flat.text_str(node) == "async"
+        {
+            self.state.not_parenthesized_arrow.insert(start);
+        }
+    }
+
     /// `CoverCallExpressionAndAsyncArrowHead`[Yield, Await] :
     ///     `MemberExpression`[?Yield, ?Await] `Arguments`[?Yield, ?Await]
     ///
@@ -399,6 +413,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.flat_push_text(Tag::IdentifierReference, async_span, async_name.as_str(), 0);
         let args_mark = self.flat.mark();
         self.bump_any(); // `(`
+        let outer_mentions_await = std::mem::take(&mut self.state.mentions_await);
 
         let ctx = self.ctx;
         self.ctx = ctx.and_in(true).and_decorator(false);
@@ -440,6 +455,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 saw_param_syntax = true;
                 break;
             }
+            self.reject_async_modifier(start, arg);
             self.set_fatal_error(diagnostics::expect_closing_or_separator(
                 Kind::RParen,
                 Kind::Comma,
@@ -454,6 +470,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.state.cover_depth -= 1;
         self.ctx = ctx;
 
+        let retry_await = !ctx.has_await() && self.state.mentions_await;
+        self.state.mentions_await |= outer_mentions_await;
         let rewind_to_async = |p: &mut Self| {
             p.state.deferred_cover_errors.truncate(deferred_cover_len);
             p.clear_cover_state_from(lparen);
@@ -466,7 +484,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         if self.fatal_error.is_some() {
             self.state.deferred_cover_errors.truncate(deferred_cover_len);
-            if self.is_ts && !self.state.not_parenthesized_arrow.contains(&start) {
+            // `await` may be an identifier in a call but reserved in async parameters.
+            if (self.is_ts || retry_await) && !self.state.not_parenthesized_arrow.contains(&start) {
                 rewind_to_async(self);
                 if let Some(arrow) = self.parse_possible_parenthesized_arrow_function_expression(
                     allow_return_type_in_arrow_function,
@@ -477,17 +496,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
             // Like `expect`, leave the cursor at the end of the file after a fatal error.
             self.bump_any();
-            let has_arguments = self
-                .flat
-                .close_list(args_mark, Tag::ArgumentList, ZERO)
-                .expect("flat buffer")
-                .is_some();
-            let mut data = ZERO;
-            data.call_expression.optional = false;
-            data.call_expression.pure = false;
-            data.call_expression.has_type_arguments = false;
-            data.call_expression.has_arguments = has_arguments;
-            return Some((self.flat_close(mark, Tag::CallExpression, self.end_span(start), data), false));
+            return Some((self.dummy_node(), false));
         }
 
         if !saw_param_syntax {

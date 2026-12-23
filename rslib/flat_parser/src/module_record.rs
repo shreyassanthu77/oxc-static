@@ -8,6 +8,12 @@ use oxc_syntax::module_record::*;
 
 use crate::diagnostics;
 
+struct DuplicateExport<'a> {
+    name: Str<'a>,
+    old_span: Span,
+    new_span: Span,
+}
+
 pub struct ModuleRecordBuilder<'a> {
     allocator: &'a Allocator,
     source_type: SourceType,
@@ -16,7 +22,7 @@ pub struct ModuleRecordBuilder<'a> {
     dynamic_imports: BufferedVec<ArenaVec<'a, DynamicImport>, 4>,
     import_metas: BufferedVec<ArenaVec<'a, Span>, 4>,
     export_entries: BufferedVec<ArenaVec<'a, ExportEntry<'a>>, 4>,
-    exported_bindings_duplicated: ArenaVec<'a, NameSpan<'a>>,
+    exported_bindings_duplicated: ArenaVec<'a, DuplicateExport<'a>>,
     /// All `default` exports, including those with non-UTF-8 module requests.
     /// Needed for diagnostics even when full module records are disabled.
     skipped_default_exports: ArenaVec<'a, Span>,
@@ -54,12 +60,8 @@ impl<'a> ModuleRecordBuilder<'a> {
         // resolved before resolving export entries.
         module_record.import_entries = import_entries.into_vec();
         Self::resolve_export_entries(allocator, &mut module_record, export_entries.into_vec());
-        let errors = Self::errors(
-            source_type,
-            &module_record,
-            &exported_bindings_duplicated,
-            &skipped_default_exports,
-        );
+        let errors =
+            Self::errors(source_type, &exported_bindings_duplicated, &skipped_default_exports);
         module_record.dynamic_imports = dynamic_imports.into_vec();
         module_record.import_metas = import_metas.into_vec();
         (module_record, errors)
@@ -151,7 +153,7 @@ impl<'a> ModuleRecordBuilder<'a> {
             .chain(
                 exported_bindings_duplicated
                     .into_iter()
-                    .map(|binding| (binding.name, binding.span)),
+                    .map(|binding| (binding.name, binding.old_span)),
             )
             .collect::<Vec<_>>();
         bindings.sort_unstable_by_key(|(_, span)| span.start);
@@ -163,8 +165,7 @@ impl<'a> ModuleRecordBuilder<'a> {
 
     fn errors(
         source_type: SourceType,
-        module_record: &ModuleRecord<'a>,
-        exported_bindings_duplicated: &[NameSpan<'a>],
+        exported_bindings_duplicated: &[DuplicateExport<'a>],
         skipped_default_exports: &[Span],
     ) -> Vec<OxcDiagnostic> {
         let mut errors = vec![];
@@ -172,15 +173,14 @@ impl<'a> ModuleRecordBuilder<'a> {
         // Skip checking for exports in TypeScript
         if !source_type.is_typescript() {
             // It is a Syntax Error if the ExportedNames of ModuleItemList contains any duplicate entries.
-            for name_span in exported_bindings_duplicated {
-                if name_span.name == "default" {
+            for duplicate in exported_bindings_duplicated {
+                if duplicate.name == "default" {
                     continue;
                 }
-                let old_span = module_record.exported_bindings[&name_span.name];
                 errors.push(diagnostics::duplicate_export(
-                    &name_span.name,
-                    name_span.span,
-                    old_span,
+                    &duplicate.name,
+                    duplicate.old_span,
+                    duplicate.new_span,
                 ));
             }
 
@@ -213,8 +213,13 @@ impl<'a> ModuleRecordBuilder<'a> {
     }
 
     fn add_export_binding(&mut self, name: Str<'a>, span: Span) {
-        if let Some(old_node) = self.module_record.exported_bindings.insert(name, span) {
-            self.exported_bindings_duplicated.push(NameSpan::new(name, old_node));
+        if let Some(old_span) = self.module_record.exported_bindings.insert(name, span) {
+            // The map only retains the last binding. Keep both spans for each pair.
+            self.exported_bindings_duplicated.push(DuplicateExport {
+                name,
+                old_span,
+                new_span: span,
+            });
         }
     }
 

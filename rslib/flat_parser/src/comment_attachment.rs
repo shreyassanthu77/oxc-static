@@ -265,6 +265,7 @@ struct Frame {
     first: u32,
     cursor: u32,
     following: Option<(Node, u32)>,
+    template_cutoff: u32,
 }
 
 impl Frame {
@@ -277,7 +278,23 @@ impl Frame {
         {
             first = flat.subtree_start(Node(owner.0 - 1));
         }
-        Self { owner, first, cursor: owner.0, following: None }
+        Self { owner, first, cursor: owner.0, following: None, template_cutoff: u32::MAX }
+    }
+
+    /// Upstream visits one type after each quasi. If recovery parsed several
+    /// types in a substitution, the extra types and all subsequent types are
+    /// visited after a later quasi and skipped as overlapping its span.
+    fn prepare_template(&mut self, flat: &FlatBuilder) {
+        let mut cursor = self.cursor;
+        while cursor > self.first {
+            let node = Node(cursor - 1);
+            cursor = flat.subtree_start(node);
+            if cursor > self.first && flat.tag(node) != Tag::TemplateElement
+                && flat.tag(Node(cursor - 1)) != Tag::TemplateElement
+            {
+                self.template_cutoff = node.0;
+            }
+        }
     }
 
     fn next_child(&mut self, flat: &FlatBuilder) -> Option<(Self, Span)> {
@@ -285,6 +302,10 @@ impl Frame {
             self.cursor -= 1;
             let node = Node(self.cursor);
             let tag = flat.tag(node);
+            if node.0 >= self.template_cutoff && tag != Tag::TemplateElement {
+                self.cursor = flat.subtree_start(node);
+                continue;
+            }
             // These wrappers don't exist in the source AST. Skip just the
             // wrapper, exposing its children in the current frame.
             if matches!(
@@ -349,7 +370,7 @@ impl FlatWalker<'_> {
                 frames.pop();
                 continue;
             }
-            let Some((child, mut span)) = frame.next_child(flat) else {
+            let Some((mut child, mut span)) = frame.next_child(flat) else {
                 let from = if frame.owner == program { 0 } else { start };
                 self.assign_gap(frame, None, from, &mut end);
                 frames.pop();
@@ -371,6 +392,9 @@ impl FlatWalker<'_> {
             self.assign_gap(frame, Some(owner), span.end, &mut end);
             frame.following = Some((owner, span.start));
             if end > 0 && self.comments[end - 1].span.start >= span.start {
+                if flat.tag(owner) == Tag::TsTemplateLiteralType {
+                    child.prepare_template(flat);
+                }
                 frames.push(child);
             }
         }

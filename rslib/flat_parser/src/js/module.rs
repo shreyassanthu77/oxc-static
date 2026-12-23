@@ -541,7 +541,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mark = self.flat.mark();
         self.expect(Kind::Namespace);
         let id = self.parse_binding_identifier();
-        self.flat.patch_tag(id, Tag::IdentifierName);
+        // A missing name produces a recovery placeholder, not an identifier.
+        if self.flat.tag(id) == Tag::BindingIdentifier {
+            self.flat.patch_tag(id, Tag::IdentifierName);
+        }
         self.asi();
         if self.ctx.has_top_level() {
             self.module_record_builder.set_module_syntax();

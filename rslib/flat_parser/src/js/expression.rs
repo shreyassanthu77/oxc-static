@@ -420,7 +420,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             Kind::New => self.parse_new_expression(),
             Kind::Super => self.parse_super(),
             Kind::Import => self.parse_import_meta_or_call(),
-            Kind::LParen => self.parse_parenthesized_expression(),
+            Kind::LParen => self.parse_parenthesized_expression(/* cover_retry */ false),
             Kind::Slash | Kind::SlashEq => self.parse_literal_regexp(),
             Kind::At => self.parse_decorated_expression(),
             Kind::LAngle if self.source_type.is_jsx() && !self.is_ts => self.parse_jsx_expression(),
@@ -474,7 +474,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.lexer.trivia_builder.comments[index].attached_to = self.flat.start(call);
     }
 
-    pub(super) fn parse_parenthesized_expression(&mut self) -> Node {
+    pub(super) fn parse_parenthesized_expression(&mut self, cover_retry: bool) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
         let opening_span = self.cur_token().span();
@@ -542,6 +542,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         };
         self.expect(Kind::RParen);
 
+        if cover_retry && self.fatal_error.is_some() {
+            return self.dummy_node();
+        }
         if let Some(index) = no_inline {
             self.retarget_no_inline_comment(index, expression);
         }
@@ -2056,13 +2059,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         cover_element_head: bool,
     ) -> Node {
         let operator = map_assignment_operator(self.cur_kind());
-        if matches!(
-            self.flat.tag(lhs),
-            Tag::TsAsExpression | Tag::TsSatisfiesExpression | Tag::TsTypeAssertion
-        ) && self.flat.start(lhs) == start
-        {
-            self.error(diagnostics::invalid_assignment(self.flat.span(lhs)));
-        }
+        self.check_ts_assignment_target(lhs, start);
         let is_destructuring_literal =
             matches!(self.flat.tag(lhs), Tag::ObjectExpression | Tag::ArrayExpression);
         if let Some(span) = left_parenthesized_span
@@ -2114,6 +2111,17 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mut data = ZERO;
         data.assignment_expression.operator = crate::convert::assignment_operator(operator);
         self.flat_close(mark, Tag::AssignmentExpression, self.end_span(start), data)
+    }
+
+    /// Assignment to a TypeScript assertion requires parentheses.
+    pub(super) fn check_ts_assignment_target(&mut self, lhs: Node, start: u32) {
+        if matches!(
+            self.flat.tag(lhs),
+            Tag::TsAsExpression | Tag::TsSatisfiesExpression | Tag::TsTypeAssertion
+        ) && self.flat.start(lhs) == start
+        {
+            self.error(diagnostics::invalid_assignment(self.flat.span(lhs)));
+        }
     }
 
     /// Section 13.16 Sequence Expression

@@ -2625,6 +2625,43 @@ fn oracle_fuzz_mutation() {
 }
 
 #[test]
+fn oracle_fuzz_regressions_0164() {
+    let ts = SourceType::ts();
+    let js = SourceType::mjs();
+    for (ty, source) in [
+        (SourceType::d_ts(), "export as namespace"),
+        (SourceType::d_ts(), "export as namespace {"),
+        (SourceType::d_ts(), "export as namespace GlobalLib;"),
+        (js, "for (;;) using k outer;"),
+        (js, "for (;;) using ak;"),
+        (js, "for (using x of xs) {}"),
+        (js, "export var [a, a, a] = xs;"),
+        (js, "export { a }; export { a }; export { a };"),
+        (js, "({...{ await }}=x)"),
+        (js, "({await} = obj)"),
+        (js, "/*#__PURE__*/(1, new Foo(1, "),
+        (ts, "/*@__NO_SIDE_EFFECTS__*/ (function f() {"),
+        (js, "/*#__PURE__*/ async(1,"),
+        (SourceType::script(), "throw /*#__PURE__*/ async(class V extends await #bad);"),
+        (ts, "const x = async (a = () => {}) => ( async ber) => a(b);"),
+        (ts, "async (async ber) => ber"),
+        (ts, "type T = `pre_${!unique symbol}_post`;"),
+        (ts, "type T = `a${K a b}b${T}c`;"),
+        (ts, "type T = `a${K /*c*/ extra}b${/*d*/ T}c`;"),
+        (ts, "type T = `a${K}b${T}c`;"),
+        (ts, "([a as b = 1, ...c] = x)"),
+        (ts, "([(a as b) = 1] = x)"),
+    ] {
+        for parens in [true, false] {
+            check_program_with_options("fuzz regression", source, ty, parens, DiagnosticCheck::Exact);
+        }
+    }
+    check_expression_with_options(
+        "destructuring default", "([a as b = 1, ...c] = x)", ts, false, DiagnosticCheck::Exact,
+    );
+}
+
+#[test]
 fn deep_member_chain_comment() {
     // Parsing the chain is iterative. Comment attachment must be too.
     // Avoid the recursive upstream AST visitor for this stress case.

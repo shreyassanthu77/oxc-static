@@ -387,11 +387,17 @@ impl<'a> Visit<'a> for Builder<'a> {
     fn visit_ts_template_literal_type(&mut self, it: &TSTemplateLiteralType<'a>) {
         let kind = AstKind::TSTemplateLiteralType(self.alloc(it));
         self.enter_node(kind);
-        for (i, quasi) in it.quasis.iter().enumerate() {
-            self.visit_template_element(quasi);
-            if let Some(ty) = it.types.get(i) {
+        // Recovery can emit multiple types in a single substitution. Merge by
+        // source position so no type is dropped or moved past the next quasi.
+        let mut types = it.types.iter().peekable();
+        for quasi in &it.quasis {
+            while let Some(ty) = types.next_if(|ty| ty.span().start < quasi.span.start) {
                 self.visit_ts_type(ty);
             }
+            self.visit_template_element(quasi);
+        }
+        for ty in types {
+            self.visit_ts_type(ty);
         }
         self.leave_node(kind);
     }

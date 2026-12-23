@@ -333,9 +333,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         );
         let kind = self.cur_kind();
 
-        // Check for shorthand property: `a` or `a = default`.
-        let is_ident_ref = kind == Kind::Ident
-            || kind.is_identifier_reference(self.ctx.has_yield(), self.ctx.has_await());
+        // Match object literal shorthand during cover reparsing. Reserved
+        // await/yield still get their identifier diagnostic instead of a fatal `:`.
+        let is_ident_ref = kind.is_identifier_reference(self.ctx.has_yield(), self.ctx.has_await())
+            || (matches!(kind, Kind::Await | Kind::Yield) && self.state.cover_depth > 0);
         if is_ident_ref {
             let next = self.lexer.peek_token().kind();
             if matches!(next, Kind::Comma | Kind::RCurly | Kind::Eq) {
@@ -382,6 +383,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
         let target = self.cover_assignment_target(lhs, lhs_cp);
         if self.cur_kind().is_assignment_operator() {
+            // The rewind erased the diagnostic from the original assignment.
+            self.check_ts_assignment_target(target, start);
             let op = map_assignment_operator(self.cur_kind());
             self.bump_any(); // `=` (or invalid compound operator)
             let _init = self.parse_assignment_expression_or_higher();
