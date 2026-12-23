@@ -498,6 +498,12 @@ fn oracle_arrow_parameter_diagnostics() {
         "(this: T, x: number) => x",
         "(this: T, x? = 1) => x",
         "(this, a + b) => 1",
+        "async (readonly a = x =>",
+        "(public a = x =>",
+        "async (a, private b = x =>",
+        "async (readonly as T, publicValue satisfies U)",
+        "(readonly satisfies T)",
+        "async (async x => x)",
     ] {
         check_program("typed arrow parameters", source, SourceType::ts());
         check_expression("typed arrow parameters", source, SourceType::ts());

@@ -166,7 +166,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mut saw_param_syntax = false;
 
         while !self.at(Kind::RParen) && self.fatal_error.is_none() {
-            if self.at(Kind::Dot3) {
+            if self.at(Kind::Dot3) || self.starts_modified_parameter() {
                 saw_param_syntax = true;
                 break;
             }
@@ -366,6 +366,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         None
     }
 
+    /// Two adjacent identifiers like `readonly x` commit a cover list to
+    /// parameters, even if the head is malformed. Keep `async x => x` and
+    /// TypeScript's `as` and `satisfies` operators on the expression path.
+    fn starts_modified_parameter(&mut self) -> bool {
+        let kind = self.cur_kind();
+        if !kind.is_modifier_kind() || kind == Kind::Async {
+            return false;
+        }
+        let next = self.lexer.peek_token().kind();
+        next.is_binding_identifier() && !matches!(next, Kind::As | Kind::Satisfies)
+    }
+
     /// `CoverCallExpressionAndAsyncArrowHead`[Yield, Await] :
     ///     `MemberExpression`[?Yield, ?Await] `Arguments`[?Yield, ?Await]
     ///
@@ -396,6 +408,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
         let mut saw_param_syntax = false;
         while !self.at(Kind::RParen) && self.fatal_error.is_none() {
+            if self.starts_modified_parameter() {
+                saw_param_syntax = true;
+                break;
+            }
             let arg = if self.at(Kind::Dot3) {
                 self.parse_spread_element()
             } else {
