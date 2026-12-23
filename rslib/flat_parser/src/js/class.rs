@@ -152,6 +152,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             match self.cur_kind() {
                 Kind::Extends => {
                     let duplicate_extends = extends_count.is_some();
+                    let comment_cp = duplicate_extends.then(|| self.comment_checkpoint());
                     if duplicate_extends {
                         self.error(diagnostics::extends_clause_already_seen(
                             self.cur_token().span(),
@@ -165,6 +166,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     if duplicate_extends {
                         let flat_cp = self.flat.checkpoint(0);
                         let _ = parse_extends_clause(self);
+                        self.discard_comments(comment_cp.unwrap());
                         self.flat.rewind(flat_cp);
                     } else {
                         extends_count = Some(parse_extends_clause(self));
@@ -214,10 +216,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let start = self.cur_start();
             let heritage_mark = self.flat.mark();
             let flat_cp = if emitted > 0 { Some(self.flat.checkpoint(0)) } else { None };
+            let comment_cp = (emitted > 0).then(|| self.comment_checkpoint());
 
             let extend = self.parse_lhs_expression_or_higher();
             if self.fatal_error.is_some() {
                 if let Some(cp) = flat_cp {
+                    if let Some(ccp) = comment_cp {
+                        self.discard_comments(ccp);
+                    }
                     self.flat.rewind(cp);
                 }
                 break;
@@ -254,6 +260,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     |ta| self.flat.span(extend).merge(self.flat.span(ta)),
                 );
                 if let Some(cp) = flat_cp {
+                    if let Some(ccp) = comment_cp {
+                        self.discard_comments(ccp);
+                    }
                     self.flat.rewind(cp);
                 }
                 self.error(diagnostics::classes_can_only_extend_single_class(span));
@@ -803,7 +812,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             );
         }
 
-        let is_definite = self.eat(Kind::Bang);
+        let is_definite = !self.cur_token().is_on_new_line() && self.eat(Kind::Bang);
         let definite = is_definite.then_some(self.prev_token_end - 1);
 
         if let (Some(optional_span), Some(definite_start)) = (optional_span, definite) {
@@ -921,22 +930,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 self.error(diagnostics::static_prototype(span));
             }
         }
-        if r#abstract && self.flat.tag(name.node) == Tag::PrivateIdentifier {
-            let modifier = modifiers.get(ModifierKind::Abstract).unwrap();
-            self.error(diagnostics::abstract_with_private_identifier(modifier.span()));
-        }
-        if r#abstract && initializer.is_some() {
-            let (prop_name, span) = self.abstract_member_name(name);
-            self.error(diagnostics::abstract_property_cannot_have_initializer(prop_name, span));
-        }
-        if self.ctx.has_ambient()
-            && let Some(initializer) = initializer
-            && !(modifiers.contains(ModifierKind::Readonly) && type_annotation.is_none())
-        {
-            self.error(diagnostics::initializers_not_allowed_in_ambient_contexts(
-                self.flat.span(initializer),
-            ));
-        }
+        self.check_property_modifiers(name, modifiers, initializer, type_annotation.is_some());
         if let Some(definite_token_start) = definite {
             let definite_span = Span::sized(definite_token_start, 1);
             if initializer.is_some() {
@@ -963,6 +957,37 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.flat
             .close(elem_mark, Tag::PropertyDefinition, self.end_span(start), data)
             .expect("flat buffer")
+    }
+
+    fn check_property_modifiers(
+        &mut self,
+        key: ClassElementKey<'a>,
+        modifiers: &Modifiers,
+        initializer: Option<Node>,
+        has_type_annotation: bool,
+    ) {
+        if self.flat.tag(key.node) == Tag::PrivateIdentifier
+            && let Some(modifier) = modifiers
+                .get(ModifierKind::Abstract)
+                .or_else(|| modifiers.get(ModifierKind::Declare))
+        {
+            self.error(diagnostics::modifier_with_private_identifier(
+                modifier.kind,
+                modifier.span(),
+            ));
+        }
+        let Some(initializer) = initializer else { return };
+        if modifiers.contains(ModifierKind::Abstract) {
+            let (prop_name, span) = self.abstract_member_name(key);
+            self.error(diagnostics::abstract_property_cannot_have_initializer(prop_name, span));
+        }
+        if self.ctx.has_ambient()
+            && (has_type_annotation || !modifiers.contains(ModifierKind::Readonly))
+        {
+            self.error(diagnostics::initializers_not_allowed_in_ambient_contexts(
+                self.flat.span(initializer),
+            ));
+        }
     }
 
     #[cold]
@@ -1055,7 +1080,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         value: Node,
     ) {
         if method_type.is_abstract() && self.flat.tag(key.node) == Tag::PrivateIdentifier {
-            self.error(diagnostics::abstract_with_private_identifier(self.flat.span(key.node)));
+            self.error(diagnostics::modifier_with_private_identifier(
+                ModifierKind::Abstract,
+                self.flat.span(key.node),
+            ));
         }
 
         let parts = self.function_parts(value);

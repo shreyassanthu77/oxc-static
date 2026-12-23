@@ -268,6 +268,16 @@ fn assert_buffers_equal(label: &str, source: &str, flat: &OwnedBuffer, oracle: &
         "[{label}] comment count mismatch for source:\n{source}"
     );
     for (idx, (fc, oc)) in f_comments.iter().zip(o_comments.iter()).enumerate() {
+        if fc.node != oc.node {
+            let d = |b: &OwnedBuffer, n: crate::types::Node| {
+                let i = n.0 as usize;
+                (n, b.tags()[i], b.starts()[i], b.end(i))
+            };
+            panic!(
+                "[{label}] comment {idx} owner mismatch for source:\n{source}\nflat: {:?}\noracle: {:?}",
+                d(flat, fc.node), d(oracle, oc.node)
+            );
+        }
         assert_eq!(
             (
                 fc.span.start,
@@ -341,6 +351,7 @@ fn check_program_with_options(
     let oxc_ret = oxc_parser::Parser::new(&oxc_alloc, source, source_type)
         .with_options(oxc_parser::ParseOptions {
             preserve_parens,
+            build_module_record: true,
             ..Default::default()
         })
         .parse();
@@ -359,7 +370,7 @@ fn check_program_with_options(
         return;
     }
     let flat = &flat_ret.module_record;
-    let upstream = &oxc_ret.module_record;
+    let upstream = oxc_ret.module_record.as_ref().expect("module record built");
     assert_eq!(flat.has_module_syntax, upstream.has_module_syntax, "{label}: {source}");
     assert_eq!(flat.import_entries, upstream.import_entries, "{label}: {source}");
     assert_eq!(flat.local_export_entries, upstream.local_export_entries, "{label}: {source}");
@@ -2604,5 +2615,156 @@ fn oracle_fuzz_mutation() {
         );
         let check = if is_expr { check_expression_with_options } else { check_program_with_options };
         check(&label, &mutated, st, preserve_parens, DiagnosticCheck::Count);
+    }
+}
+
+#[test]
+fn oracle_comment_attachment_0164() {
+    let mjs = SourceType::mjs();
+    let ts = SourceType::ts();
+    let tsx = SourceType::tsx();
+    let cases: &[(&str, SourceType, &str)] = &[
+        // Pure / no-side-effects annotations on calls, members, containers and assertions
+        ("js", mjs, "/*#__PURE__*/ (a().b);"),
+        ("js", mjs, "/*#__PURE__*/ (a().b).c;"),
+        ("js", mjs, "/*#__PURE__*/ (new Foo().b);"),
+        ("js", mjs, "/*#__PURE__*/ (a(), b());"),
+        ("js", mjs, "/*#__PURE__*/ ((a().b));"),
+        ("js", mjs, "/*#__PURE__*/ (a?.().b);"),
+        ("js", mjs, "/*#__PURE__*/ (a().b)!;"),
+        ("js", mjs, "x = /*#__PURE__*/ (a().b);"),
+        ("js", mjs, "class C extends /*#__PURE__*/ (a().b) {}"),
+        ("js", mjs, "/*#__PURE__*/ (a?.().b!);"),
+        ("js", mjs, "/*#__PURE__*/ (a?.b.c!);"),
+        ("js", mjs, "/*#__PURE__*/ a().b().c;"),
+        ("js", mjs, "/*#__PURE__*/ foo()?.a.b;"),
+        ("js", mjs, "/*#__PURE__*/ foo?.().a.b;"),
+        ("js", mjs, "/*#__PURE__*/ (test()).a.b;"),
+        ("ts", ts, "/*#__PURE__*/ (a());"),
+        ("ts", ts, "/*#__PURE__*/ ((a()));"),
+        ("ts", ts, "/*#__PURE__*/ (a?.());"),
+        ("ts", ts, "/*#__PURE__*/ (a?.b());"),
+        ("ts", ts, "/*#__PURE__*/ (a() as any);"),
+        ("ts", ts, "/*#__PURE__*/ (a().b)();"),
+        ("ts", ts, "x = /*#__PURE__*/ (a());"),
+        ("ts", ts, "class C extends /*#__PURE__*/ (a()) {}"),
+        ("ts", ts, "/*#__PURE__*/ (a?.()!);"),
+        ("ts", ts, "/*#__PURE__*/ (a?.b()!);"),
+        ("ts", ts, "/*#__PURE__*/ <any>a();"),
+        ("ts", ts, "/*#__PURE__*/ <any>(a());"),
+        ("ts", ts, "/*#__PURE__*/ <any>a().b;"),
+        ("ts", ts, "/*#__PURE__*/ <any>(a()).b;"),
+        ("ts", ts, "/*#__PURE__*/ <any><unknown>a().b;"),
+        ("ts", ts, "/*#__PURE__*/ (a().b as any);"),
+        ("ts", ts, "/*#__PURE__*/ (a().b)!;"),
+        // No-inline annotations
+        ("js", mjs, "/* @__NOINLINE__ */ f();"),
+        ("js", mjs, "/* #__NOINLINE__ */ (f())();"),
+        ("js", mjs, "/*#__NOINLINE__*/ (f())?.();"),
+        ("js", mjs, "/*#__NOINLINE__*/ f()?.();"),
+        ("js", mjs, "/*#__NOINLINE__*/ (f());"),
+        // General comment placement around statements, lists, patterns and types
+        ("js", mjs, "foo(); // x\n/* y */ bar();"),
+        ("js", mjs, "f(a /* c */, b);"),
+        ("js", mjs, "f(a, /* c */ b);"),
+        ("js", mjs, "const {a /* c */, b} = x;"),
+        ("js", mjs, "const [a, /* c */ b] = x;"),
+        ("js", mjs, "const {\n  // lead\n  a,\n  // trail\n  b,\n} = x;"),
+        ("js", mjs, "function f(/* c */ a, b /* d */) {}"),
+        ("js", mjs, "/*#__PURE__*/ (/* a */ (x) /* b */) /* c */ = y;"),
+        ("ts", ts, "[/* a */ a]: string;"),
+        ("ts", ts, "interface I { [/* a */ k: string]: /* b */ number; }"),
+        ("ts", ts, "class C { /* a */ @dec /* b */ m() {} }"),
+        ("ts", ts, "enum E { /* a */ A = /* b */ 1, /* c */ B }"),
+        ("ts", ts, "type T = /* a */ A<B> /* b */ & C;"),
+        ("json", tsx, "const x = <div>{/* c */}</div>;"),
+        ("js", mjs, "/*#__PURE__*/ (a().b)\n.c;"),
+        ("js", mjs, "f(/*#__PURE__*/ g());"),
+        ("js", mjs, "f(a, /*#__PURE__*/ g());"),
+        // Fatal parse comments become dangling on Program
+        ("js", mjs, "foo(/* x */"),
+    ];
+    for &(label, source_type, source) in cases {
+        check_program(label, source, source_type);
+        if !source.contains("</") {
+            check_program_with_options(
+                label,
+                source,
+                source_type,
+                false,
+                DiagnosticCheck::Exact,
+            );
+        }
+    }
+}
+
+#[test]
+fn oracle_parser_semantics_0164() {
+    let mjs = SourceType::mjs();
+    let ts = SourceType::ts();
+    let tsx = SourceType::tsx();
+    let cases: &[(&str, SourceType, &str)] = &[
+        // TypeScript enum numeric member names
+        ("ts", ts, "enum E { '1' }"),
+        ("ts", ts, "enum E { '-1' }"),
+        ("ts", ts, "enum E { '1.0' }"),
+        ("ts", ts, "enum E { '1e3' }"),
+        ("ts", ts, "enum E { '1a', '01', 'NaN' }"),
+        ("ts", ts, "enum E { `1` }"),
+        // Parameter initializers in signatures
+        ("ts", ts, "declare function f(a = 1): void;"),
+        ("ts", ts, "interface I { m(a = 1): void; }"),
+        ("ts", ts, "declare class C { constructor(a = 1); }"),
+        ("ts", ts, "type F = (a = 1) => void;"),
+        ("ts", ts, "interface I { new(a = 1): never; }"),
+        // TypeScript class implements and property modifiers
+        ("ts", ts, "class C implements this {}"),
+        ("ts", ts, "class C implements true {}"),
+        ("ts", ts, "class C implements A, null {}"),
+        ("ts", ts, "class C { declare #x = 1; abstract #y = 2; }"),
+        ("ts", ts, "class C { abstract #x; }"),
+        ("ts", ts, "class C { readonly x!: number; }"),
+        ("ts", ts, "class C { x\n! = 1; }"),
+        ("ts", ts, "class C { x!: number; }"),
+        // Type-argument trailing commas
+        ("ts", ts, "type T = Foo<A,>;"),
+        ("ts", ts, "const x = f<A,>();"),
+        ("ts", ts, "const x = new Foo<A,>;"),
+        ("ts", ts, "type T = Foo<A,B,>;"),
+        // Type predicate reserved / qualified names
+        ("ts", ts, "type F = (x: any) => string is number;"),
+        ("ts", ts, "type F = (x: any) => typeof is string;"),
+        ("ts", ts, "type F = (x: any) => asserts await is string;"),
+        ("ts", ts, "type F = (x: any) => asserts string is number;"),
+        // Index signature names
+        ("ts", ts, "interface I { [string]: number }"),
+        ("ts", ts, "interface I { [\"k\"]: number }"),
+        // Namespace / module declaration placement
+        ("ts", ts, "namespace N { export const x = 1; }"),
+        ("ts", ts, "namespace N { import x from 'm'; }"),
+        ("ts", ts, "namespace N { export { x } from 'm'; }"),
+        ("ts", ts, "namespace N { import x = require('m'); }"),
+        ("ts", ts, "declare module 'm' { import x from 'x'; export {}; }"),
+        ("ts", ts, "declare global { import x from 'x'; }"),
+        ("ts", ts, "export {}; await interface I {}"),
+        // Import source and escaped export `as`
+        ("js", mjs, "import source from 'source';"),
+        ("js", mjs, "import source from from 'source';"),
+        ("js", mjs, "import source source from 'source';"),
+        ("js", mjs, "import source * as ns from 'source';"),
+        ("js", mjs, "import source { x } from 'source';"),
+        ("ts", ts, "export { type as as } from 'm';"),
+        ("ts", ts, "export { type as as as } from 'm';"),
+        ("ts", ts, "export { a \\u0061s b } from 'm';"),
+        ("ts", ts, "export { type as \\u0061s as } from 'm';"),
+        // Optional chaining / TS assertion assignment changes
+        ("ts", ts, "a as T = b;"),
+        ("ts", ts, "a satisfies T = b;"),
+        ("ts", ts, "a<T> = b;"),
+        ("ts", ts, "f<T>();\nnew C<T>;\na?.b<T>();\na?.b<T>.c;"),
+        ("tsx", tsx, "const x = <div>{a?.b<T>()}</div>;"),
+    ];
+    for &(label, source_type, source) in cases {
+        check_program(label, source, source_type);
     }
 }

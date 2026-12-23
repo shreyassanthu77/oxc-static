@@ -749,6 +749,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             } else {
                 self.error(error);
             }
+            self.unassign_comments(span);
         }
 
         let return_type = if self.is_ts { self.parse_ts_return_type_annotation() } else { None };

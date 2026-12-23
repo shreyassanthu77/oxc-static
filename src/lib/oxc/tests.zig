@@ -146,7 +146,7 @@ test "OptJSStr niche (tagged template cooked None vs Some) and OptU64 quantifier
     const stmts = res.program.body.slice();
     try std.testing.expectEqual(@as(usize, 4), stmts.len);
 
-    // tag`\unicode` -> cooked is None (has_lone_surrogate == 2 niche)
+    // tag`\unicode` -> cooked is None (null pointer niche)
     const t1 = stmts[0].unpack().expression_statement.expression.unpack().tagged_template_expression;
     const q1 = &t1.quasi.quasis.slice()[0];
     try std.testing.expectEqualStrings("\\unicode", q1.value.raw.slice());

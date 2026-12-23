@@ -22,7 +22,7 @@ num-bigint = "0.5.0"
 num-traits = "0.2.19"
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
-oxc_data_structures = { version = "0.163.0", features = [
+oxc_data_structures = { version = "0.164.0", features = [
     "assert_unchecked",
     "branch_hints",
     "brands",
@@ -30,8 +30,8 @@ oxc_data_structures = { version = "0.163.0", features = [
     "fieldless_enum",
 ] }
 oxc_diagnostics.workspace = true
-oxc_ecmascript = "0.163.0"
-oxc_regular_expression = { version = "0.163.0", optional = true }
+oxc_ecmascript = "0.164.0"
+oxc_regular_expression = { version = "0.164.0", optional = true }
 oxc_span.workspace = true
 oxc_str.workspace = true
 oxc_syntax.workspace = true

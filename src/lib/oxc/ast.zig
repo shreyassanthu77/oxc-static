@@ -50,10 +50,32 @@ pub const OptStr = extern struct {
     }
 };
 
-pub const JSStr = extern struct {
+pub const JSStr = if (@sizeOf(usize) == 8) extern struct {
+    ptr: [*]const u8,
+    /// Lower 32 bits = length, upper 32 bits = lone surrogate flag.
+    len_and_flags: u64,
+
+    pub fn len(self: JSStr) u32 {
+        return @truncate(self.len_and_flags);
+    }
+
+    pub fn hasLoneSurrogate(self: JSStr) bool {
+        return (self.len_and_flags >> 32) != 0;
+    }
+
+    pub fn slice(self: JSStr) []const u8 {
+        const n = self.len();
+        if (n == 0) return &.{};
+        return self.ptr[0..n];
+    }
+} else extern struct {
     ptr: [*]const u8,
     len: u32,
-    has_lone_surrogate: bool,
+    flags: u32,
+
+    pub fn hasLoneSurrogate(self: JSStr) bool {
+        return self.flags != 0;
+    }
 
     pub fn slice(self: JSStr) []const u8 {
         if (self.len == 0) return &.{};
@@ -61,19 +83,27 @@ pub const JSStr = extern struct {
     }
 };
 
-pub const OptJSStr = extern struct {
+pub const OptJSStr = if (@sizeOf(usize) == 8) extern struct {
     ptr: ?[*]const u8,
-    len: u32,
-    /// Niche-encoded `Option<JSStr>`: `0` = false, `1` = true, `2` = None (other fields uninitialized).
-    has_lone_surrogate: u8,
+    len_and_flags: u64,
 
     pub fn get(self: OptJSStr) ?JSStr {
-        if (self.has_lone_surrogate == 2) return null;
-        return .{
-            .ptr = self.ptr.?,
-            .len = self.len,
-            .has_lone_surrogate = self.has_lone_surrogate != 0,
-        };
+        const ptr = self.ptr orelse return null;
+        return .{ .ptr = ptr, .len_and_flags = self.len_and_flags };
+    }
+
+    pub fn slice(self: OptJSStr) ?[]const u8 {
+        const js = self.get() orelse return null;
+        return js.slice();
+    }
+} else extern struct {
+    ptr: ?[*]const u8,
+    len: u32,
+    flags: u32,
+
+    pub fn get(self: OptJSStr) ?JSStr {
+        const ptr = self.ptr orelse return null;
+        return .{ .ptr = ptr, .len = self.len, .flags = self.flags };
     }
 
     pub fn slice(self: OptJSStr) ?[]const u8 {
@@ -1855,8 +1885,8 @@ pub const ClassType = enum(u8) {
 
 pub const Comment = extern struct {
     span: Span,
-    node_id: Id,
     attached_to: u32,
+    node_id: OptId,
     placement: CommentPlacement,
     kind: CommentKind,
     position: CommentPosition,
@@ -1879,6 +1909,7 @@ pub const CommentContent = enum(u8) {
     turbopack = 11,
     coverage_ignore_file = 12,
     property_key = 13,
+    no_inline = 14,
 };
 
 pub const CommentKind = enum(u8) {
@@ -4160,6 +4191,7 @@ pub const Program = extern struct {
     hashbang: OptPtrNiche(Hashbang, "value"),
     directives: Vec(Directive),
     body: Vec(Statement),
+    next_node_id: *u32,
     source_type: SourceType,
 };
 

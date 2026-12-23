@@ -68,7 +68,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     // Normally reported during reparse, unless a later parameter
                     // failed validation and we won't reach the formal parser.
                     if error.is_some() {
-                        self.error(diagnostics::ts_arrow_function_this_parameter(self.flat.span(node)));
+                        let span = self.flat.span(node);
+                        self.error(diagnostics::ts_arrow_function_this_parameter(span));
+                        self.unassign_comments(span);
                     }
                     continue;
                 }
@@ -167,6 +169,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     if let Some(comments) = no_side_effects_comments {
                         data.arrow_function_expression.flags.set_pure(true);
                         self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+                        self.attach_annotation_comments(comments.0, comments.1.get(), expression);
                     }
                 }
                 self.flat.patch_data(expression, data);
@@ -179,6 +182,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     if let Some(comments) = no_side_effects_comments {
                         data.function.flags.set_pure(true);
                         self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+                        self.attach_annotation_comments(comments.0, comments.1.get(), expression);
                     }
                 }
                 self.flat.patch_data(expression, data);

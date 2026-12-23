@@ -93,7 +93,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         // Add Return context, remove TopLevel context
         let (has_directives, has_use_strict) =
             self.context(Context::Return, Context::TopLevel | Context::Decorator, |p| {
-                p.parse_directives_and_statements(/* in_ts_namespace_body */ false)
+                p.parse_directives_and_statements(StatementContext::StatementList)
             });
 
         let has_return = std::mem::replace(&mut self.cur_function_has_return, prev_has_return);
@@ -139,6 +139,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             .flat
             .close(params_mark, Tag::FormalParameters, self.end_span(start), data)
             .expect("flat buffer");
+        if params_kind == FormalParameterKind::Signature {
+            self.check_signature_parameters(formal_parameters);
+        }
         (this_param, formal_parameters)
     }
 
@@ -178,7 +181,27 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             .flat
             .close(params_mark, Tag::FormalParameters, self.end_span(start), data)
             .expect("flat buffer");
+        if params_kind == FormalParameterKind::Signature {
+            self.check_signature_parameters(formal_parameters);
+        }
         (this_param_span, formal_parameters)
+    }
+
+    fn check_signature_parameters(&mut self, params: Node) {
+        let first = self.flat.subtree_start(params);
+        let mut cur = params.0;
+        while cur > first {
+            let child = Node(cur - 1);
+            if self.flat.tag(child) == Tag::FormalParameter {
+                let flags = unsafe { self.flat.data(child).formal_parameter.flags };
+                if flags.has_initializer() && !flags.optional() {
+                    self.error(diagnostics::parameter_initializer_in_signature(
+                        self.flat.span(child),
+                    ));
+                }
+            }
+            cur -= self.flat.subtree_size(child);
+        }
     }
 
     #[expect(clippy::inline_always)]
@@ -521,7 +544,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             .and_new_target(true)
             .and_top_level(false);
         let _type_parameters = self.parse_ts_type_parameters();
-        let (_this_param, _params) = self.parse_formal_parameters(func_kind, param_kind);
+        let (_this_param, params) = self.parse_formal_parameters(func_kind, param_kind);
         let _return_type = if self.is_ts { self.parse_ts_return_type_annotation() } else { None };
         let (body, has_return) = if self.at(Kind::LCurly) || func_kind == FunctionKind::Expression {
             let (b, hr) = self.parse_function_body();
@@ -534,6 +557,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let span = self.end_span(start);
             self.set_fatal_error(diagnostics::expect_function_body(span));
             return self.flat.close(mark, Tag::Function, span, ZERO).expect("flat buffer");
+        }
+        if body.is_none() {
+            self.check_signature_parameters(params);
         }
         let function_type = match func_kind {
             FunctionKind::Declaration | FunctionKind::DefaultExport => {
@@ -735,7 +761,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     | Kind::RBrack
                     | Kind::Colon
                     | Kind::Comma
-            );
+            ) || (self.at(Kind::In) && !self.ctx.has_in());
             if !not_assignment_expr || delegate {
                 self.ctx = self.ctx.and_yield(true);
                 let _argument = self.parse_assignment_expression_or_higher();

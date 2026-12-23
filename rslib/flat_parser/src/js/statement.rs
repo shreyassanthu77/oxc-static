@@ -59,8 +59,12 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             spans.push(self.flat.span(child));
             cur -= self.flat.subtree_size(child);
         }
+        let unassign = diag as *const () == diagnostics::decorators_are_not_valid_here as *const ();
         for span in spans.into_iter().rev() {
             self.error(diag(span));
+            if unassign {
+                self.unassign_comments(span);
+            }
         }
     }
 
@@ -87,11 +91,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     /// Returns `(has_directives, has_use_strict)`.
     pub(crate) fn parse_directives_and_statements(
         &mut self,
-        in_ts_namespace_body: bool,
+        stmt_ctx: StatementContext,
     ) -> (bool, bool) {
-        let is_top_level = self.ctx.has_top_level();
-        let stmt_ctx =
-            if is_top_level { StatementContext::Program } else { StatementContext::StatementList };
+        let is_top_level = stmt_ctx == StatementContext::Program;
+        let in_ts_namespace_body = stmt_ctx == StatementContext::TSNamespace;
         let is_ambient_block = (is_top_level || in_ts_namespace_body) && self.ctx.has_ambient();
         let mut reported_ambient_statement = false;
 
@@ -326,18 +329,19 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         comments: (u32, NonZeroU32),
         stmt: Node,
     ) {
-        if self.set_pure_on_function_stmt(stmt) {
+        if let Some(node) = self.set_pure_on_function_stmt(stmt) {
             self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+            self.attach_annotation_comments(comments.0, comments.1.get(), node);
         }
     }
 
-    fn set_pure_on_function_stmt(&mut self, stmt: Node) -> bool {
+    fn set_pure_on_function_stmt(&mut self, stmt: Node) -> Option<Node> {
         match self.flat.tag(stmt) {
             Tag::Function => {
                 let mut data = self.flat.data(stmt);
                 unsafe { data.function.flags.set_pure(true) };
                 self.flat.patch_data(stmt, data);
-                true
+                Some(stmt)
             }
             Tag::ExportDefaultDeclaration => {
                 let decl = Node(stmt.0 - 1);
@@ -346,15 +350,15 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         let mut data = self.flat.data(decl);
                         unsafe { data.function.flags.set_pure(true) };
                         self.flat.patch_data(decl, data);
-                        true
+                        Some(decl)
                     }
                     Tag::ArrowFunctionExpression => {
                         let mut data = self.flat.data(decl);
                         unsafe { data.arrow_function_expression.flags.set_pure(true) };
                         self.flat.patch_data(decl, data);
-                        true
+                        Some(decl)
                     }
-                    _ => false,
+                    _ => None,
                 }
             }
             Tag::ExportDeclaration => {
@@ -364,7 +368,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         let mut data = self.flat.data(decl);
                         unsafe { data.function.flags.set_pure(true) };
                         self.flat.patch_data(decl, data);
-                        true
+                        Some(decl)
                     }
                     Tag::VariableDeclaration
                         if unsafe { self.flat.data(decl).variable_declaration.kind }
@@ -372,7 +376,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     {
                         self.set_pure_on_const_var_decl(decl)
                     }
-                    _ => false,
+                    _ => None,
                 }
             }
             Tag::VariableDeclaration
@@ -381,14 +385,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             {
                 self.set_pure_on_const_var_decl(stmt)
             }
-            _ => false,
+            _ => None,
         }
     }
 
-    fn set_pure_on_const_var_decl(&mut self, var_decl: Node) -> bool {
+    fn set_pure_on_const_var_decl(&mut self, var_decl: Node) -> Option<Node> {
         let children = self.direct_children(var_decl);
         let Some(&first) = children.first() else {
-            return false;
+            return None;
         };
         if self.flat.tag(first) == Tag::VariableDeclarator
             && unsafe { self.flat.data(first).variable_declarator.has_init }
@@ -396,7 +400,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let init = Node(first.0 - 1);
             self.set_pure_on_function_expr(init)
         } else {
-            false
+            None
         }
     }
 

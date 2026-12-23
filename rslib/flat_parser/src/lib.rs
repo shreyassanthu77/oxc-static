@@ -10,6 +10,7 @@ pub mod types;
 
 pub mod atom_table;
 pub mod config;
+mod comment_attachment;
 mod context;
 pub mod convert;
 mod cursor;
@@ -446,6 +447,12 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
 
         parser.check_unfinished_errors();
 
+        if has_fatal_error {
+            parser.attach_comments_to_dummy_program(program);
+        } else {
+            parser.attach_remaining_comments(program);
+        }
+
         let mut is_flow_language = false;
         let mut errors = Diagnostics::new();
         // only check for `@flow` if the file failed to parse.
@@ -567,7 +574,7 @@ impl<'a, C: ParserConfig> ParserImpl<'a, C> {
         self.parse_hashbang();
         self.ctx |= Context::TopLevel;
         let (_has_directives, has_use_strict) =
-            self.parse_directives_and_statements(/* in_ts_namespace_body */ false);
+            self.parse_directives_and_statements(StatementContext::Program);
         self.flat.set_program_flags(has_use_strict, self.source_type.is_typescript_definition());
 
         let span = Span::new(0, self.source_text.len() as u32);

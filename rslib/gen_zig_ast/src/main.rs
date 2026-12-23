@@ -562,6 +562,7 @@ fn rust_to_zig_type(
             return "Id".into();
         }
         "NonZeroU32" => return "u32".into(),
+        "NodeIdCounter" => return "*u32".into(),
         _ => {}
     }
 
@@ -806,10 +807,32 @@ pub const OptStr = extern struct {
     }
 };
 
-pub const JSStr = extern struct {
+pub const JSStr = if (@sizeOf(usize) == 8) extern struct {
+    ptr: [*]const u8,
+    /// Lower 32 bits = length, upper 32 bits = lone surrogate flag.
+    len_and_flags: u64,
+
+    pub fn len(self: JSStr) u32 {
+        return @truncate(self.len_and_flags);
+    }
+
+    pub fn hasLoneSurrogate(self: JSStr) bool {
+        return (self.len_and_flags >> 32) != 0;
+    }
+
+    pub fn slice(self: JSStr) []const u8 {
+        const n = self.len();
+        if (n == 0) return &.{};
+        return self.ptr[0..n];
+    }
+} else extern struct {
     ptr: [*]const u8,
     len: u32,
-    has_lone_surrogate: bool,
+    flags: u32,
+
+    pub fn hasLoneSurrogate(self: JSStr) bool {
+        return self.flags != 0;
+    }
 
     pub fn slice(self: JSStr) []const u8 {
         if (self.len == 0) return &.{};
@@ -817,19 +840,27 @@ pub const JSStr = extern struct {
     }
 };
 
-pub const OptJSStr = extern struct {
+pub const OptJSStr = if (@sizeOf(usize) == 8) extern struct {
     ptr: ?[*]const u8,
-    len: u32,
-    /// Niche-encoded `Option<JSStr>`: `0` = false, `1` = true, `2` = None (other fields uninitialized).
-    has_lone_surrogate: u8,
+    len_and_flags: u64,
 
     pub fn get(self: OptJSStr) ?JSStr {
-        if (self.has_lone_surrogate == 2) return null;
-        return .{
-            .ptr = self.ptr.?,
-            .len = self.len,
-            .has_lone_surrogate = self.has_lone_surrogate != 0,
-        };
+        const ptr = self.ptr orelse return null;
+        return .{ .ptr = ptr, .len_and_flags = self.len_and_flags };
+    }
+
+    pub fn slice(self: OptJSStr) ?[]const u8 {
+        const js = self.get() orelse return null;
+        return js.slice();
+    }
+} else extern struct {
+    ptr: ?[*]const u8,
+    len: u32,
+    flags: u32,
+
+    pub fn get(self: OptJSStr) ?JSStr {
+        const ptr = self.ptr orelse return null;
+        return .{ .ptr = ptr, .len = self.len, .flags = self.flags };
     }
 
     pub fn slice(self: OptJSStr) ?[]const u8 {
@@ -1362,6 +1393,7 @@ fn rust_to_c_type(
         "Str" => return "OxcStr".into(),
         "JSStr" => return "OxcJSStr".into(),
         "Ident" => return "OxcIdent".into(),
+        "NodeIdCounter" => return "uint32_t *".into(),
         _ => {}
     }
 
@@ -1537,18 +1569,26 @@ typedef struct OxcStr {
 
 typedef struct OxcJSStr {
     const uint8_t *ptr;
+#if defined(OXC_32BIT)
     uint32_t len;
-    bool has_lone_surrogate;
+    uint32_t flags;
+#else
+    uint64_t len_and_flags; /* lower 32 bits = length, upper 32 bits = lone surrogate flag */
+#endif
 } OxcJSStr;
 
 typedef struct OxcOptJSStr {
-    const uint8_t *ptr;
+    const uint8_t *ptr; /* NULL when Option<JSStr> is None */
+#if defined(OXC_32BIT)
     uint32_t len;
-    uint8_t has_lone_surrogate; /* 0 = false, 1 = true, 2 = None (ptr/len uninitialized) */
+    uint32_t flags;
+#else
+    uint64_t len_and_flags;
+#endif
 } OxcOptJSStr;
 
 static inline bool oxc_opt_js_str_is_some(OxcOptJSStr s) {
-    return s.has_lone_surrogate != 2;
+    return s.ptr != NULL;
 }
 
 typedef struct OxcIdent {

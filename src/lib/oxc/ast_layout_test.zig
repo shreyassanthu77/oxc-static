@@ -274,8 +274,8 @@ test "AST layout assertions" {
             if (@sizeOf(ast.Comment) != 24) @compileError("Comment size mismatch");
             if (@alignOf(ast.Comment) != 8) @compileError("Comment align mismatch");
             if (@offsetOf(ast.Comment, "span") != 0) @compileError("Comment.span offset mismatch");
-            if (@offsetOf(ast.Comment, "node_id") != 8) @compileError("Comment.node_id offset mismatch");
-            if (@offsetOf(ast.Comment, "attached_to") != 12) @compileError("Comment.attached_to offset mismatch");
+            if (@offsetOf(ast.Comment, "attached_to") != 8) @compileError("Comment.attached_to offset mismatch");
+            if (@offsetOf(ast.Comment, "node_id") != 12) @compileError("Comment.node_id offset mismatch");
             if (@offsetOf(ast.Comment, "placement") != 16) @compileError("Comment.placement offset mismatch");
             if (@offsetOf(ast.Comment, "kind") != 17) @compileError("Comment.kind offset mismatch");
             if (@offsetOf(ast.Comment, "position") != 18) @compileError("Comment.position offset mismatch");
@@ -858,7 +858,7 @@ test "AST layout assertions" {
             if (@offsetOf(ast.PrivateInExpression, "node_id") != 8) @compileError("PrivateInExpression.node_id offset mismatch");
             if (@offsetOf(ast.PrivateInExpression, "left") != 16) @compileError("PrivateInExpression.left offset mismatch");
             if (@offsetOf(ast.PrivateInExpression, "right") != 48) @compileError("PrivateInExpression.right offset mismatch");
-            if (@sizeOf(ast.Program) != 144) @compileError("Program size mismatch");
+            if (@sizeOf(ast.Program) != 152) @compileError("Program size mismatch");
             if (@alignOf(ast.Program) != 8) @compileError("Program align mismatch");
             if (@offsetOf(ast.Program, "span") != 0) @compileError("Program.span offset mismatch");
             if (@offsetOf(ast.Program, "node_id") != 8) @compileError("Program.node_id offset mismatch");
@@ -868,7 +868,8 @@ test "AST layout assertions" {
             if (@offsetOf(ast.Program, "hashbang") != 56) @compileError("Program.hashbang offset mismatch");
             if (@offsetOf(ast.Program, "directives") != 88) @compileError("Program.directives offset mismatch");
             if (@offsetOf(ast.Program, "body") != 112) @compileError("Program.body offset mismatch");
-            if (@offsetOf(ast.Program, "source_type") != 136) @compileError("Program.source_type offset mismatch");
+            if (@offsetOf(ast.Program, "next_node_id") != 136) @compileError("Program.next_node_id offset mismatch");
+            if (@offsetOf(ast.Program, "source_type") != 144) @compileError("Program.source_type offset mismatch");
             if (@sizeOf(ast.PropertyDefinition) != 88) @compileError("PropertyDefinition size mismatch");
             if (@alignOf(ast.PropertyDefinition) != 8) @compileError("PropertyDefinition align mismatch");
             if (@offsetOf(ast.PropertyDefinition, "span") != 0) @compileError("PropertyDefinition.span offset mismatch");
@@ -1817,8 +1818,8 @@ test "AST layout assertions" {
             if (@sizeOf(ast.Comment) != 24) @compileError("Comment 32-bit size mismatch");
             if (@alignOf(ast.Comment) != 4) @compileError("Comment 32-bit align mismatch");
             if (@offsetOf(ast.Comment, "span") != 0) @compileError("Comment.span 32-bit offset mismatch");
-            if (@offsetOf(ast.Comment, "node_id") != 8) @compileError("Comment.node_id 32-bit offset mismatch");
-            if (@offsetOf(ast.Comment, "attached_to") != 12) @compileError("Comment.attached_to 32-bit offset mismatch");
+            if (@offsetOf(ast.Comment, "attached_to") != 8) @compileError("Comment.attached_to 32-bit offset mismatch");
+            if (@offsetOf(ast.Comment, "node_id") != 12) @compileError("Comment.node_id 32-bit offset mismatch");
             if (@offsetOf(ast.Comment, "placement") != 16) @compileError("Comment.placement 32-bit offset mismatch");
             if (@offsetOf(ast.Comment, "kind") != 17) @compileError("Comment.kind 32-bit offset mismatch");
             if (@offsetOf(ast.Comment, "position") != 18) @compileError("Comment.position 32-bit offset mismatch");
@@ -2401,7 +2402,7 @@ test "AST layout assertions" {
             if (@offsetOf(ast.PrivateInExpression, "node_id") != 8) @compileError("PrivateInExpression.node_id 32-bit offset mismatch");
             if (@offsetOf(ast.PrivateInExpression, "left") != 12) @compileError("PrivateInExpression.left 32-bit offset mismatch");
             if (@offsetOf(ast.PrivateInExpression, "right") != 36) @compileError("PrivateInExpression.right 32-bit offset mismatch");
-            if (@sizeOf(ast.Program) != 96) @compileError("Program 32-bit size mismatch");
+            if (@sizeOf(ast.Program) != 100) @compileError("Program 32-bit size mismatch");
             if (@alignOf(ast.Program) != 4) @compileError("Program 32-bit align mismatch");
             if (@offsetOf(ast.Program, "span") != 0) @compileError("Program.span 32-bit offset mismatch");
             if (@offsetOf(ast.Program, "node_id") != 8) @compileError("Program.node_id 32-bit offset mismatch");
@@ -2411,7 +2412,8 @@ test "AST layout assertions" {
             if (@offsetOf(ast.Program, "hashbang") != 40) @compileError("Program.hashbang 32-bit offset mismatch");
             if (@offsetOf(ast.Program, "directives") != 60) @compileError("Program.directives 32-bit offset mismatch");
             if (@offsetOf(ast.Program, "body") != 76) @compileError("Program.body 32-bit offset mismatch");
-            if (@offsetOf(ast.Program, "source_type") != 92) @compileError("Program.source_type 32-bit offset mismatch");
+            if (@offsetOf(ast.Program, "next_node_id") != 92) @compileError("Program.next_node_id 32-bit offset mismatch");
+            if (@offsetOf(ast.Program, "source_type") != 96) @compileError("Program.source_type 32-bit offset mismatch");
             if (@sizeOf(ast.PropertyDefinition) != 56) @compileError("PropertyDefinition 32-bit size mismatch");
             if (@alignOf(ast.PropertyDefinition) != 4) @compileError("PropertyDefinition 32-bit align mismatch");
             if (@offsetOf(ast.PropertyDefinition, "span") != 0) @compileError("PropertyDefinition.span 32-bit offset mismatch");

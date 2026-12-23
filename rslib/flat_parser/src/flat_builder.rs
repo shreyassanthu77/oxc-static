@@ -488,6 +488,25 @@ impl<'a> FlatBuilder<'a> {
         Span::new(self.start(node), self.end(node))
     }
 
+    /// Return the cooked UTF-8 value of a `TemplateElement` leaf, if cooked is present and valid UTF-8.
+    #[inline]
+    pub(crate) fn template_element_cooked(&self, node: Node) -> Option<&str> {
+        let i = node.0 as usize;
+        debug_assert_eq!(self.tags[i], Tag::TemplateElement);
+        let data = unsafe { self.data[i].template_element };
+        if !data.has_cooked {
+            return None;
+        }
+        let read = |offset: usize| -> Option<(usize, usize)> {
+            let bytes: [u8; 4] = self.bytes.get(offset..offset + 4)?.try_into().ok()?;
+            Some((offset + 4, u32::from_ne_bytes(bytes) as usize))
+        };
+        let offset = data.offset as usize;
+        let (raw_start, raw_len) = read(offset)?;
+        let (cooked_start, cooked_len) = read(raw_start + raw_len)?;
+        std::str::from_utf8(&self.bytes[cooked_start..cooked_start + cooked_len]).ok()
+    }
+
     /// Return the UTF-8 text of an `Ident` or `Text` leaf node (`IdentifierName..TemplateElement`).
     #[inline]
     pub fn text_str(&self, node: Node) -> &str {
@@ -579,8 +598,16 @@ impl<'a> FlatBuilder<'a> {
         } else {
             Node((self.tags.len() - 1) as u32)
         };
-        let comments: Vec<types::Comment> =
-            comments.iter().map(|comment| convert::comment(comment, root)).collect();
+        let comments: Vec<types::Comment> = comments
+            .iter()
+            .map(|comment| {
+                let owner = comment
+                    .node_id
+                    .get()
+                    .map_or(root, |id| Node(id.raw().get()));
+                convert::comment(comment, owner)
+            })
+            .collect();
         let (tags, len) = freeze(self.tags);
         let (ends, ends_len) = freeze(self.ends);
         let (bytes, bytes_len) = freeze(self.bytes);

@@ -7,6 +7,8 @@
 //! saw an `await` identifier and re-parse from there in `Module` mode, falling
 //! back to `Script` mode if the module retry fails without finding module syntax.
 
+use oxc_span::Span;
+
 use crate::{
     Node, ParserConfig as Config, ParserImpl, StatementContext, Tag, cursor::ParserCheckpoint,
     diagnostics,
@@ -99,6 +101,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     fn rewind_to_statement(&mut self, cp: &StatementCheckpoint<'a>) {
+        self.unassign_comments(Span::new(cp.parser.prev_token_end(), u32::MAX));
         self.rewind(cp.parser);
         self.module_record_builder.clear_exports();
         self.lexer.deferred_module_errors.truncate(cp.deferred_module_errors_len);

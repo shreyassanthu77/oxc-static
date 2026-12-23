@@ -32,8 +32,7 @@ pub unsafe extern "C" fn oxc_flat_from_program(program: *const Program<'_>) -> B
         owners: program
             .comments
             .iter()
-            .map(|c| c.node_id.get())
-            .filter(|&id| id != NodeId::DUMMY)
+            .filter_map(|c| c.node_id.get())
             .map(|id| (id, None))
             .collect(),
         ..Builder::default()
@@ -80,8 +79,11 @@ impl Builder<'_> {
         let comments: Vec<types::Comment> = comments
             .iter()
             .map(|comment| {
-                let id = comment.node_id.get();
-                let owner = self.owners.get(&id).copied().flatten().unwrap_or(root);
+                let owner = comment
+                    .node_id
+                    .get()
+                    .and_then(|id| self.owners.get(&id).copied().flatten())
+                    .unwrap_or(root);
                 convert::comment(comment, owner)
             })
             .collect();

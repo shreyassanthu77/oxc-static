@@ -111,9 +111,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         // Example: const { ...a: b } = {}; // Error: rest element cannot have property name
         if self.is_ts && self.at(Kind::Colon) {
             let flat_cp = self.flat.checkpoint(0);
+            let comment_cp = self.comment_checkpoint();
             let type_annotation = self.parse_ts_type_annotation();
             if let Some(ty) = type_annotation {
                 let ty_span = self.flat.span(ty);
+                self.discard_comments(comment_cp);
                 self.flat.rewind(flat_cp);
                 self.error(diagnostics::rest_element_property_name(ty_span));
             }

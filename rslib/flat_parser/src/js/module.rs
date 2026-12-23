@@ -245,27 +245,18 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 // `import source something ...`
                 let token = self.cur_token();
                 let identifier_after_source = self.eat_known_binding_ident();
-                if token.kind() == Kind::From {
-                    // `import source from ...`
-                    if self.at(Kind::From) {
-                        // `import source from from ...`
-                        identifier_after_import = Some(identifier_after_source);
-                        phase = Some(ImportPhase::Source);
-                        has_default_specifier = true;
-                    } else if self.at(Kind::Str) {
-                        // `import source from 'source'`
-                        if token.escaped() {
-                            self.error(diagnostics::escaped_keyword(token.span()));
-                        }
-                        has_default_specifier = true;
-                        should_parse_specifiers = false;
+                if token.kind() == Kind::From && !self.at(Kind::From) {
+                    // `import source from 'source'`
+                    if token.escaped() {
+                        self.error(diagnostics::escaped_keyword(token.span()));
                     }
+                    self.expect_without_advance(Kind::Str);
+                    should_parse_specifiers = false;
                 } else {
                     self.expect_without_advance(Kind::From);
                     // `import source something from ...`
                     identifier_after_import = Some(identifier_after_source);
                     phase = Some(ImportPhase::Source);
-                    has_default_specifier = true;
                 }
             } else if self.at(Kind::Star) {
                 // `import source * as ns from 'source'`
@@ -549,7 +540,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     pub(crate) fn parse_ts_export_namespace(&mut self, start: u32) -> Node {
         let mark = self.flat.mark();
         self.expect(Kind::Namespace);
-        let _id = self.parse_identifier_name();
+        let id = self.parse_binding_identifier();
+        self.flat.patch_tag(id, Tag::IdentifierName);
         self.asi();
         if self.ctx.has_top_level() {
             self.module_record_builder.set_module_syntax();
@@ -561,21 +553,26 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Check the parse goal and placement of the `import` / `export` declaration at the current token.
     pub(crate) fn check_module_declaration(&mut self, stmt_ctx: StatementContext) {
-        // TypeScript cannot tell script from module by syntax,
-        // and permits module declarations in namespaces and ambient modules.
+        let statement = if self.at(Kind::Import) { "import statement" } else { "export statement" };
+        let span = self.cur_token().span();
+        if !matches!(
+            stmt_ctx,
+            StatementContext::Program | StatementContext::TSNamespace | StatementContext::TSModule
+        ) {
+            self.error(diagnostics::top_level(statement, span));
+            return;
+        }
+
+        // TypeScript cannot tell script from module by syntax.
         if self.is_ts {
             return;
         }
-        let statement = if self.at(Kind::Import) { "import statement" } else { "export statement" };
-        let span = self.cur_token().span();
-        if stmt_ctx != StatementContext::Program {
-            self.error(diagnostics::top_level(statement, span));
-        } else if self.source_type.is_script() || self.source_type.is_commonjs() {
+        if self.source_type.is_script() || self.source_type.is_commonjs() {
             self.error(diagnostics::module_code(statement, span));
         } else if self.source_type.is_unambiguous()
             && !self.module_record_builder.has_module_syntax()
         {
-            // Reported if no module syntax makes the source a module, e.g. `import a = b` in JS.
+            // Reported if no module syntax makes the source a module, e.g. `import a = B` in JS.
             self.error_on_script(diagnostics::module_code(statement, span));
         }
     }
@@ -923,13 +920,19 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let data = self.flat.data(decl);
         // SAFETY: read only the payload selected by the declaration tag.
         unsafe {
-            match self.flat.tag(decl) {
+            let tag = self.flat.tag(decl);
+            if default {
+                return match tag {
+                    Tag::Function => data.function.flags.declare(),
+                    Tag::Class => data.class.flags.declare(),
+                    Tag::TsInterfaceDeclaration => true,
+                    _ => false,
+                };
+            }
+            match tag {
                 Tag::VariableDeclaration => data.variable_declaration.declare,
                 Tag::Class => data.class.flags.declare(),
-                Tag::Function => {
-                    data.function.flags.declare()
-                        || (default && data.function.kind == crate::types::FunctionType::TsDeclareFunction)
-                }
+                Tag::Function => data.function.flags.declare(),
                 Tag::TsEnumDeclaration => data.ts_enum_declaration.declare,
                 Tag::TsNamespaceDeclaration => data.ts_namespace_declaration.declare,
                 Tag::TsInterfaceDeclaration | Tag::TsTypeAliasDeclaration => true,
@@ -1094,6 +1097,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         unsafe { data.function.flags.set_pure(true) };
                         self.flat.patch_data(func, data);
                         self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+                        self.attach_annotation_comments(comments.0, comments.1.get(), func);
                     }
                     return func;
                 }
@@ -1120,6 +1124,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 unsafe { data.function.flags.set_pure(true) };
                 self.flat.patch_data(func, data);
                 self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+                self.attach_annotation_comments(comments.0, comments.1.get(), func);
             }
             return func;
         }
@@ -1209,7 +1214,6 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mut check_identifier_token = self.cur_token();
 
         let mut kind = ImportOrExportKind::Value;
-        let mut can_parse_as_keyword = true;
         let mut property_name: Option<ParsedModuleExportName<'a>> = None;
         let Some(mut name) = self.eat_module_export_name() else {
             return (
@@ -1234,13 +1238,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             // import { type as as as } from "mod"; - isTypeOnly: true,    name: as,    propertyName: as
             if self.at(Kind::As) {
                 // { type as ...? }
+                let mut as_keyword = self.cur_token();
                 let (first_as_span, first_as_name) = self.eat_known_identifier_name();
                 if self.at(Kind::As) {
                     // { type as as ...? }
+                    let second_as_token = self.cur_token();
                     let (second_as_span, second_as_name) = self.eat_known_identifier_name();
                     if self.can_parse_module_export_name() {
                         // { type as as something }
                         // { type as as "something" }
+                        as_keyword = second_as_token;
                         kind = ImportOrExportKind::Type;
                         property_name =
                             Some(ParsedModuleExportName::Identifier(first_as_span, first_as_name));
@@ -1248,18 +1255,15 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         if let Some(parsed) = self.eat_module_export_name() {
                             name = parsed;
                         }
-                        can_parse_as_keyword = false;
                     } else {
                         // { type as as }
                         property_name = Some(name);
                         name = ParsedModuleExportName::Identifier(second_as_span, second_as_name);
-                        can_parse_as_keyword = false;
                     }
                 } else if self.can_parse_module_export_name() {
                     // { type as something }
                     // { type as "something" }
                     property_name = Some(name);
-                    can_parse_as_keyword = false;
                     check_identifier_token = self.cur_token();
                     if let Some(parsed) = self.eat_module_export_name() {
                         name = parsed;
@@ -1268,6 +1272,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     // { type as }
                     kind = ImportOrExportKind::Type;
                     name = ParsedModuleExportName::Identifier(first_as_span, first_as_name);
+                }
+                if property_name.is_some() && as_keyword.escaped() {
+                    self.error(diagnostics::escaped_keyword(as_keyword.span()));
                 }
             } else if self.can_parse_module_export_name() {
                 // { type something ...? }
@@ -1280,7 +1287,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             }
         }
 
-        if can_parse_as_keyword && self.eat(Kind::As) {
+        if property_name.is_none() && self.eat(Kind::As) {
             property_name = Some(name);
             check_identifier_token = self.cur_token();
             name = self.eat_module_export_name().unwrap_or_else(|| {

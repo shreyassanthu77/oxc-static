@@ -182,7 +182,8 @@ test "Ast queries: span, decoded, templateRaw and comments" {
 
     try testing.expectEqual(1, ast.comments.len);
     try testing.expectEqualStrings("// leading", ast.comments[0].span.text(source));
-    try testing.expectEqual(v.root(), ast.comments[0].node);
+    try testing.expectEqual(Ast.types.Tag.directive, v.tags[ast.comments[0].node.index()]);
+    try testing.expectEqual(Ast.types.CommentPlacement.leading, ast.comments[0].placement);
 
     var saw_directive = false;
     var saw_escaped_id = false;

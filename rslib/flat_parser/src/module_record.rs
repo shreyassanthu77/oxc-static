@@ -173,6 +173,9 @@ impl<'a> ModuleRecordBuilder<'a> {
         if !source_type.is_typescript() {
             // It is a Syntax Error if the ExportedNames of ModuleItemList contains any duplicate entries.
             for name_span in exported_bindings_duplicated {
+                if name_span.name == "default" {
+                    continue;
+                }
                 let old_span = module_record.exported_bindings[&name_span.name];
                 errors.push(diagnostics::duplicate_export(
                     &name_span.name,
