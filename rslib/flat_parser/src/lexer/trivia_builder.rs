@@ -101,21 +101,29 @@ impl DerefMut for Comments<'_> {
 }
 
 #[derive(Debug)]
+#[repr(C)]
 pub struct TriviaBuilder<'a> {
-    /// Comments in source order.
-    pub(crate) comments: Comments<'a>,
-
-    pub(crate) irregular_whitespaces: Vec<Span>,
-
-    // states
-    /// index of processed comments
-    processed: usize,
-
     /// Previous token, used to attach trailing comments to its end.
     previous_token: Token,
 
     /// Annotation ranges preceding the current token, also saved by lexer checkpoints.
     annotation_comments: AnnotationComments,
+
+    /// Comments in source order.
+    pub(crate) comments: Comments<'a>,
+
+    pub(crate) irregular_whitespaces: Vec<Span>,
+
+    /// Number of comments lexed before the first comment preceding the current token, if the
+    /// token follows a comment.
+    pub(crate) token_comments_start: u32,
+
+    // states
+    /// index of processed comments
+    processed: usize,
+
+    /// Number of comments not yet assigned to an AST node.
+    pub(crate) unassigned_comments: u32,
 }
 
 /// Trivia state saved by lexer checkpoints.
@@ -123,6 +131,7 @@ pub struct TriviaBuilder<'a> {
 pub(super) struct TriviaCheckpoint {
     pub(super) comments_len: usize,
     pub(super) irregular_whitespaces_len: usize,
+    token_comments_start: u32,
     previous_token: Token,
     annotation_comments: AnnotationComments,
 }
@@ -144,7 +153,9 @@ impl<'a> TriviaBuilder<'a> {
         Self {
             comments: Comments::new_in(allocator),
             irregular_whitespaces: vec![],
+            token_comments_start: 0,
             processed: 0,
+            unassigned_comments: 0,
             previous_token,
             annotation_comments: AnnotationComments::default(),
         }
@@ -160,6 +171,7 @@ impl<'a> TriviaBuilder<'a> {
         TriviaCheckpoint {
             comments_len: self.comments.len(),
             irregular_whitespaces_len: self.irregular_whitespaces.len(),
+            token_comments_start: self.token_comments_start,
             previous_token: self.previous_token,
             annotation_comments: self.annotation_comments,
         }
@@ -168,8 +180,17 @@ impl<'a> TriviaBuilder<'a> {
     /// Discard trivia lexed after `checkpoint`. It is lexed again, maybe differently:
     /// a speculative parse can lex JSX text as a comment.
     pub(super) fn rewind(&mut self, checkpoint: TriviaCheckpoint) {
-        self.comments.truncate(checkpoint.comments_len);
+        if self.comments.len() != checkpoint.comments_len {
+            #[expect(clippy::cast_possible_truncation, reason = "Comment counts fit within u32")]
+            let discarded_unassigned = self.comments[checkpoint.comments_len..]
+                .iter()
+                .filter(|comment| comment.node_id.get().is_none())
+                .count() as u32;
+            self.unassigned_comments -= discarded_unassigned;
+            self.comments.truncate(checkpoint.comments_len);
+        }
         self.irregular_whitespaces.truncate(checkpoint.irregular_whitespaces_len);
+        self.token_comments_start = checkpoint.token_comments_start;
         self.processed = self.comments.len();
         self.previous_token = checkpoint.previous_token;
         self.annotation_comments = checkpoint.annotation_comments;
@@ -342,8 +363,10 @@ impl<'a> TriviaBuilder<'a> {
     fn push_comment(&mut self, comment: Comment) {
         // Set annotation flags here (not when working out the content) so the index is correct
         // even when a duplicate from parser lookahead/rewind was skipped.
+        debug_assert_eq!(comment.node_id.get(), None);
         self.set_annotation_flags(comment.content, self.comments.len());
         self.comments.push(comment);
+        self.unassigned_comments += 1;
     }
 
     // For block comments only. This function is not called after line comments because the lexer skips
@@ -525,6 +548,7 @@ impl<'a> TriviaBuilder<'a> {
                 | CommentContent::NoSideEffects
                 | CommentContent::NoSideEffectsNotApplied
                 | CommentContent::PropertyKey
+                | CommentContent::NoInline
         )
     }
 
@@ -614,10 +638,17 @@ fn annotation_content(
     source_text: &str,
 ) -> Option<CommentContent> {
     let rest = &bytes[start..];
-    if (rest.starts_with(b"@__KEY__") || rest.starts_with(b"#__KEY__") || !rest[0].is_ascii())
-        && is_property_key_annotation(content_span.source_text(source_text))
+    if rest.starts_with(b"@__KEY__")
+        || rest.starts_with(b"#__KEY__")
+        || rest.starts_with(b"@__NOINLINE__")
+        || rest.starts_with(b"#__NOINLINE__")
+        || !rest[0].is_ascii()
     {
-        return Some(CommentContent::PropertyKey);
+        return match content_span.source_text(source_text).trim().strip_prefix(['@', '#'])? {
+            "__KEY__" => Some(CommentContent::PropertyKey),
+            "__NOINLINE__" => Some(CommentContent::NoInline),
+            _ => None,
+        };
     }
 
     // Fast path: check first non-whitespace byte
@@ -711,11 +742,6 @@ static ANNOTATION_START_TABLE: [bool; 256] = {
     }
     table
 };
-
-#[inline]
-fn is_property_key_annotation(source: &str) -> bool {
-    matches!(source.trim().strip_prefix(['@', '#']), Some("__KEY__"))
-}
 
 fn is_coverage_ignore_file(source: &[u8]) -> bool {
     fn starts_with_directive(source: &[u8], directive: &[u8]) -> bool {

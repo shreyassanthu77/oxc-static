@@ -653,6 +653,7 @@ pub enum CommentContent {
     Turbopack = 11,
     CoverageIgnoreFile = 12,
     PropertyKey = 13,
+    NoInline = 14,
 }
 
 /// Always-leaf tags precede `program`. An interior tag can have zero children.

@@ -60,6 +60,7 @@ fn make_parse_options(opts: &FfiParseOptions) -> ParseOptions {
         preserve_parens: opts.preserve_parens,
         allow_v8_intrinsics: opts.allow_v8_intrinsics,
         enable_ident_hashes: opts.enable_ident_hashes,
+        build_module_record: true,
     }
 }
 
@@ -83,7 +84,7 @@ pub unsafe extern "C" fn oxc_parse(
         .parse();
 
     let program = allocator_ref.alloc(ret.program);
-    let module_record = allocator_ref.alloc(FfiModuleRecord::from_module_record(ret.module_record));
+    let module_record = allocator_ref.alloc(FfiModuleRecord::from_module_record(ret.module_record.expect("module record requested")));
     let (diagnostics_ptr, diagnostics_len) = flatten_diagnostics(allocator_ref, &ret.diagnostics);
 
     FfiParseResult {

@@ -1,8 +1,9 @@
 use std::{borrow::Cow, num::NonZeroU32};
 
 use cow_utils::CowUtils;
-use oxc_ast::ast::{
-    AssignmentOperator, BinaryOperator, ImportPhase, LogicalOperator, RegExpFlags,
+use oxc_ast::{
+    Comment,
+    ast::{AssignmentOperator, BinaryOperator, ImportPhase, LogicalOperator, RegExpFlags},
 };
 use oxc_span::Span;
 use oxc_str::{Ident, JSStr};
@@ -429,10 +430,55 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
     }
 
+    #[inline]
+    fn leading_no_inline_comment(&self) -> Option<usize> {
+        if !self.cur_token().follows_comment() {
+            return None;
+        }
+        let trivia = &self.lexer.trivia_builder;
+        let start = trivia.token_comments_start as usize;
+        trivia.comments[start..]
+            .iter()
+            .rposition(Comment::is_no_inline_annotation)
+            .map(|i| start + i)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn retarget_no_inline_comment(&mut self, index: usize, expr: Node) {
+        // In `(f())()` and `(f())?.()` the opening parenthesis starts the outer call.
+        if self.at(Kind::LParen)
+            || (self.at(Kind::QuestionDot)
+                && matches!(
+                    self.lexer.peek_token().kind(),
+                    Kind::LParen | Kind::LAngle | Kind::ShiftLeft
+                ))
+        {
+            return;
+        }
+        let inner = self.get_inner_expression(expr);
+        let call = match self.flat.tag(inner) {
+            Tag::CallExpression => inner,
+            Tag::ChainExpression => {
+                if self.flat.subtree_size(inner) <= 1 {
+                    return;
+                }
+                let child = Node(inner.0 - 1);
+                if self.flat.tag(child) != Tag::CallExpression {
+                    return;
+                }
+                child
+            }
+            _ => return,
+        };
+        self.lexer.trivia_builder.comments[index].attached_to = self.flat.start(call);
+    }
+
     pub(super) fn parse_parenthesized_expression(&mut self) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
         let opening_span = self.cur_token().span();
+        let no_inline = self.leading_no_inline_comment();
         // Capture annotation flags before bumping `(` since bump resets them
         let no_side_effects_comments =
             self.lexer.trivia_builder.previous_token_no_side_effects_comments();
@@ -496,6 +542,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         };
         self.expect(Kind::RParen);
 
+        if let Some(index) = no_inline {
+            self.retarget_no_inline_comment(index, expression);
+        }
         self.finish_parenthesized_expression(mark, start, expression, no_side_effects_comments)
     }
 
@@ -672,7 +721,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mut last_elem: Option<Node> = None;
         let (_, comma_start) = self.context_add(Context::In, |p| {
             p.parse_delimited_list(Kind::RBrack, Kind::Comma, opening_span, |p| {
-                last_elem = Some(p.parse_array_expression_element());
+                last_elem = Some(
+                    p.parse_after_delimiter(opening_span.end, Self::parse_array_expression_element),
+                );
             })
         });
         if let Some(comma_start) = comma_start
@@ -870,7 +921,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let args_mark = self.flat.mark();
         let (_, _) = self.context(Context::In, Context::Decorator, |p| {
             p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
-                let _arg = p.parse_v8_intrinsic_argument();
+                p.parse_after_delimiter(opening_span.end, Self::parse_v8_intrinsic_argument);
             })
         });
         let has_arguments = self
@@ -895,41 +946,39 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     /// Section 13.3 Left-Hand-Side Expression
     pub(crate) fn parse_lhs_expression_or_higher(&mut self) -> Node {
-        self.with_pure_comments(Self::parse_lhs_expression_or_higher_impl)
+        let pure_comments = self.lexer.trivia_builder.previous_token_pure_comments();
+        self.parse_lhs_expression_with_pure_comments(pure_comments)
     }
 
     #[expect(clippy::inline_always)]
     #[inline(always)]
-    fn parse_lhs_expression_or_higher_impl(&mut self) -> Node {
+    fn parse_lhs_expression_with_pure_comments(
+        &mut self,
+        pure_comments: Option<(u32, NonZeroU32)>,
+    ) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
         // `MemberExpression`
         let primary = self.parse_primary_expression();
-        self.parse_lhs_expression_rest(mark, start, primary)
+        let lhs = self.parse_lhs_expression_rest(mark, start, primary);
+        if let Some(comments) = pure_comments {
+            self.apply_pure_comments_to_call(comments, lhs, primary);
+        }
+        lhs
     }
 
     #[inline]
     fn parse_lhs_expression_rest(&mut self, mark: Mark, start: u32, primary: Node) -> Node {
         let mut in_optional_chain = false;
-        let (member_expression, type_arguments) = self.parse_member_expression_rest(
+        let (lhs, type_arguments) = self.parse_member_expression_rest(
             mark,
             start,
             primary,
             &mut in_optional_chain,
-            /* allow_optional_chain */ true,
+            /* allow_calls */ true,
             /* split_trailing_instantiation */ false,
         );
-        let lhs = if matches!(self.cur_kind(), Kind::LParen | Kind::QuestionDot) {
-            self.parse_call_expression_rest(
-                mark,
-                start,
-                member_expression,
-                type_arguments,
-                &mut in_optional_chain,
-            )
-        } else {
-            member_expression
-        };
+        debug_assert!(type_arguments.is_none());
         if !in_optional_chain {
             return lhs;
         }
@@ -940,13 +989,14 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.map_to_chain_expression(mark, span, lhs)
     }
 
+    /// Parse a TS type assertion `<T>expr`, applying pure comments before `<` to the result.
     #[expect(clippy::inline_always)]
     #[inline(always)]
-    fn with_pure_comments(&mut self, parse: impl FnOnce(&mut Self) -> Node) -> Node {
+    fn parse_ts_type_assertion_with_pure_comments(&mut self) -> Node {
         let pure_comments = self.lexer.trivia_builder.previous_token_pure_comments();
-        let expr = parse(self);
+        let expr = self.parse_ts_type_assertion();
         if let Some(comments) = pure_comments {
-            self.apply_pure_comments_to_call(comments, expr);
+            self.apply_pure_comments_to_call(comments, expr, Node(u32::MAX));
         }
         expr
     }
@@ -999,7 +1049,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         lhs_start: u32,
         mut lhs: Node,
         in_optional_chain: &mut bool,
-        allow_optional_chain: bool,
+        allow_calls: bool,
         split_trailing_instantiation: bool,
     ) -> (Node, Option<Node>) {
         loop {
@@ -1013,34 +1063,12 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     self.error_if_unparenthesized_instantiation_expression(lhs, lhs_start);
                     lhs = self.parse_static_member_expression(mark, lhs_start, lhs, false);
                 }
-                Kind::QuestionDot if allow_optional_chain => {
-                    let is_member = self.eat_if_next(|next| {
-                        let next_kind = next.kind();
-                        next_kind == Kind::LBrack
-                            || next_kind.is_identifier_or_keyword()
-                            || next_kind.is_template_start_of_tagged_template()
-                    });
-                    if is_member {
-                        *in_optional_chain = true;
-                        if self.cur_kind().is_identifier_or_keyword() {
-                            // ?.something
-                            self.error_if_unparenthesized_instantiation_expression(lhs, lhs_start);
-                            lhs = self.parse_static_member_expression(mark, lhs_start, lhs, true);
-                        } else if self.at(Kind::LBrack) {
-                            // ?.[
-                            lhs = self.parse_computed_member_expression(mark, lhs_start, true);
-                        } else {
-                            // ?.template`...`
-                            lhs = self.parse_tagged_template(
-                                mark,
-                                lhs_start,
-                                *in_optional_chain,
-                                false,
-                            );
-                        }
-                    } else {
-                        return (lhs, None);
-                    }
+                Kind::LParen if allow_calls => {
+                    lhs = self.parse_call_arguments(mark, lhs_start, false, false);
+                }
+                Kind::QuestionDot if allow_calls => {
+                    *in_optional_chain = true;
+                    lhs = self.parse_optional_chain_segment(mark, lhs_start, lhs);
                 }
                 Kind::LBrack if !self.ctx.has_decorator() => {
                     lhs = self.parse_computed_member_expression(mark, lhs_start, false);
@@ -1062,7 +1090,11 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     if let Some(arguments) = self.parse_type_arguments_in_expression() {
                         if !self.has_fatal_error() {
                             if self.at(Kind::LParen) {
-                                return (lhs, Some(arguments));
+                                if !allow_calls {
+                                    return (lhs, Some(arguments));
+                                }
+                                lhs = self.parse_call_arguments(mark, lhs_start, false, true);
+                                continue;
                             }
                             if self.cur_kind().is_template_start_of_tagged_template() {
                                 lhs = self.parse_tagged_template(
@@ -1160,7 +1192,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         optional: bool,
     ) -> Node {
         self.bump_any(); // advance `[`
-        let _property = self.context_add(Context::In, Self::parse_expr);
+        self.parse_after_delimiter(self.prev_token_end, |p| {
+            p.context_add(Context::In, Self::parse_expr)
+        });
         self.expect(Kind::RBrack);
         let mut data = ZERO;
         data.computed_member_expression.optional = optional;
@@ -1198,7 +1232,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 rhs_start,
                 lhs,
                 &mut optional,
-                /* allow_optional_chain */ false,
+                /* allow_calls */ false,
                 /* split_trailing_instantiation */ true,
             )
         };
@@ -1215,7 +1249,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let args_mark = self.flat.mark();
             let (_, _) = self.context_add(Context::In, |p| {
                 p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
-                    let _arg = p.parse_call_argument();
+                    p.parse_after_delimiter(opening_span.end, Self::parse_call_argument);
                 })
             });
             let has_args = self
@@ -1247,73 +1281,38 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         self.flat_close(mark, Tag::NewExpression, span, data)
     }
 
-    /// Section 13.3 Call Expression
-    fn parse_call_expression_rest(
+    /// Parse one optional chain segment starting at `?.`.
+    fn parse_optional_chain_segment(
         &mut self,
         mark: Mark,
         lhs_start: u32,
-        mut lhs: Node,
-        mut type_arguments: Option<Node>,
-        in_optional_chain: &mut bool,
+        lhs: Node,
     ) -> Node {
-        debug_assert!(
-            matches!(self.cur_kind(), Kind::LParen | Kind::QuestionDot),
-            "parse_call_expression_rest is only entered on `(` or `?.`",
-        );
-        let mut rescan_members = false;
-        while self.fatal_error.is_none() {
-            if rescan_members {
-                (lhs, type_arguments) = self.parse_member_expression_rest(
-                    mark,
-                    lhs_start,
-                    lhs,
-                    in_optional_chain,
-                    /* allow_optional_chain */ true,
-                    /* split_trailing_instantiation */ false,
-                );
-            }
-            rescan_members = true;
-            let question_dot_span = self.at(Kind::QuestionDot).then(|| self.cur_token().span());
-            let question_dot = question_dot_span.is_some();
-            if question_dot {
-                self.bump_any();
-                *in_optional_chain = true;
-            }
-
-            if question_dot {
-                if self.is_ts && matches!(self.cur_kind(), Kind::LAngle | Kind::ShiftLeft) {
-                    if let Some(args) = self.parse_type_arguments_in_expression() {
-                        type_arguments = Some(args);
-                    } else {
-                        self.lexer.rewrite_last_collected_token(self.token);
-                    }
-                }
-                if self.cur_kind().is_template_start_of_tagged_template() {
-                    lhs = self.parse_tagged_template(
-                        mark,
-                        lhs_start,
-                        question_dot,
-                        type_arguments.take().is_some(),
-                    );
-                    continue;
-                }
-            }
-
-            if type_arguments.is_some() || self.at(Kind::LParen) {
-                let has_type_arguments = type_arguments.take().is_some();
-                lhs = self.parse_call_arguments(mark, lhs_start, question_dot, has_type_arguments);
-                continue;
-            }
-
-            if let Some(span) = question_dot_span {
-                let error = diagnostics::identifier_expected_after_question_dot(span);
-                return self.fatal_error_node(error);
-            }
-
-            break;
+        let question_dot_span = self.cur_token().span();
+        self.bump_any();
+        if self.cur_kind().is_identifier_or_keyword() {
+            self.error_if_unparenthesized_instantiation_expression(lhs, lhs_start);
+            return self.parse_static_member_expression(mark, lhs_start, lhs, true);
+        }
+        if self.at(Kind::LBrack) {
+            return self.parse_computed_member_expression(mark, lhs_start, true);
         }
 
-        lhs
+        let mut type_arguments = false;
+        if self.is_ts && matches!(self.cur_kind(), Kind::LAngle | Kind::ShiftLeft) {
+            type_arguments = self.parse_type_arguments_in_expression().is_some();
+            if !type_arguments {
+                // Rewinding restores the current token but can leave `<` in the token stream for `<<`.
+                self.lexer.rewrite_last_collected_token(self.token);
+            }
+        }
+        if self.cur_kind().is_template_start_of_tagged_template() {
+            return self.parse_tagged_template(mark, lhs_start, true, type_arguments);
+        }
+        if type_arguments || self.at(Kind::LParen) {
+            return self.parse_call_arguments(mark, lhs_start, true, type_arguments);
+        }
+        self.fatal_error_node(diagnostics::identifier_expected_after_question_dot(question_dot_span))
     }
 
     #[expect(clippy::inline_always)]
@@ -1330,7 +1329,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let args_mark = self.flat.mark();
         let (_, _) = self.context(Context::In, Context::Decorator, |p| {
             p.parse_delimited_list(Kind::RParen, Kind::Comma, opening_span, |p| {
-                let _arg = p.parse_call_argument();
+                p.parse_after_delimiter(opening_span.end, Self::parse_call_argument);
             })
         });
         let has_arguments = self
@@ -1428,7 +1427,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             kind if kind.is_unary_operator() => self.parse_unary_expression(),
             Kind::LAngle if !self.source_type.is_jsx() => {
                 if self.is_ts {
-                    self.with_pure_comments(Self::parse_ts_type_assertion)
+                    self.parse_ts_type_assertion_with_pure_comments()
                 } else {
                     self.parse_jsx_in_non_jsx_error()
                 }
@@ -1515,7 +1514,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             primary
         };
         if let Some(comments) = pure_comments {
-            self.apply_pure_comments_to_call(comments, lhs);
+            self.apply_pure_comments_to_call(comments, lhs, primary);
         }
         self.parse_postfix_update_expression(mark, start, lhs, lhs_cp)
     }
@@ -1771,12 +1770,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     Kind::LParen => {
                         let pure_comments =
                             self.lexer.trivia_builder.previous_token_pure_comments();
+                        let no_inline = self.leading_no_inline_comment();
                         let (expression, is_arrow) = self
                             .parse_parenthesized_expression_or_arrow_function(
                                 allow_return_type_in_arrow_function,
                                 no_side_effects_comments,
                             );
                         if !is_arrow {
+                            if let Some(index) = no_inline {
+                                self.retarget_no_inline_comment(index, expression);
+                            }
                             break 'parse_lhs self.parse_cover_expression_rest(
                                 mark,
                                 start,
@@ -1925,9 +1928,15 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     #[cold]
     #[inline(never)]
-    fn apply_pure_comments_to_call(&mut self, comments: (u32, NonZeroU32), expr: Node) {
-        if self.set_pure_on_call_or_new_expr(expr) {
+    fn apply_pure_comments_to_call(
+        &mut self,
+        comments: (u32, NonZeroU32),
+        expr: Node,
+        primary: Node,
+    ) {
+        if let Some(node) = self.set_pure_on_call_or_new_expr(expr, primary) {
             self.lexer.trivia_builder.mark_pure_comments_applied(comments);
+            self.attach_annotation_comments(comments.0, comments.1.get(), node);
         }
     }
 
@@ -1938,87 +1947,101 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         comments: (u32, NonZeroU32),
         expr: Node,
     ) {
-        if self.set_pure_on_function_expr(expr) {
+        if let Some(node) = self.set_pure_on_function_expr(expr) {
             self.lexer.trivia_builder.mark_no_side_effects_comments_applied(comments);
+            self.attach_annotation_comments(comments.0, comments.1.get(), node);
         }
     }
 
-    fn set_pure_on_call_or_new_expr(&mut self, node: Node) -> bool {
-        let inner = self.get_inner_expression(node);
-        match self.flat.tag(inner) {
-            Tag::CallExpression => {
-                let mut data = self.flat.data(inner);
-                data.call_expression.pure = true;
-                self.flat.patch_data(inner, data);
-                true
-            }
-            Tag::NewExpression => {
-                let mut data = self.flat.data(inner);
-                data.new_expression.pure = true;
-                self.flat.patch_data(inner, data);
-                true
-            }
-            Tag::StaticMemberExpression
-            | Tag::ComputedMemberExpression
-            | Tag::PrivateFieldExpression => {
-                if let Some(obj) = self.flat_first_child(inner) {
-                    self.set_pure_on_call_or_new_expr(obj)
-                } else {
-                    false
+    /// Mark the call or `new` that a pure annotation before `expr` refers to.
+    fn set_pure_on_call_or_new_expr(&mut self, node: Node, primary: Node) -> Option<Node> {
+        let mut node = node;
+        let mut in_primary = false;
+        loop {
+            in_primary |= node == primary;
+            match self.flat.tag(node) {
+                Tag::CallExpression => {
+                    let mut data = self.flat.data(node);
+                    data.call_expression.pure = true;
+                    self.flat.patch_data(node, data);
+                    return Some(node);
                 }
-            }
-            Tag::ChainExpression => {
-                if self.flat.subtree_size(inner) <= 1 {
-                    return false;
+                Tag::NewExpression => {
+                    let mut data = self.flat.data(node);
+                    data.new_expression.pure = true;
+                    self.flat.patch_data(node, data);
+                    return Some(node);
                 }
-                let child = Node(inner.0 - 1);
-                match self.flat.tag(child) {
-                    Tag::CallExpression => {
-                        let mut data = self.flat.data(child);
-                        data.call_expression.pure = true;
-                        self.flat.patch_data(child, data);
-                        true
+                Tag::StaticMemberExpression
+                | Tag::ComputedMemberExpression
+                | Tag::PrivateFieldExpression
+                    if !in_primary =>
+                {
+                    node = self.flat_first_child(node)?;
+                }
+                Tag::ChainExpression => {
+                    if self.flat.subtree_size(node) <= 1 {
+                        return None;
                     }
-                    Tag::StaticMemberExpression
-                    | Tag::ComputedMemberExpression
-                    | Tag::PrivateFieldExpression => {
-                        if let Some(obj) = self.flat_first_child(child) {
-                            self.set_pure_on_call_or_new_expr(obj)
-                        } else {
-                            false
+                    let child = Node(node.0 - 1);
+                    match self.flat.tag(child) {
+                        Tag::CallExpression => {
+                            let mut data = self.flat.data(child);
+                            data.call_expression.pure = true;
+                            self.flat.patch_data(child, data);
+                            return Some(child);
                         }
-                    }
-                    Tag::TsNonNullExpression => {
-                        if self.flat.subtree_size(child) > 1 {
-                            self.set_pure_on_call_or_new_expr(Node(child.0 - 1))
-                        } else {
-                            false
+                        Tag::StaticMemberExpression
+                        | Tag::ComputedMemberExpression
+                        | Tag::PrivateFieldExpression
+                            if !in_primary =>
+                        {
+                            node = self.flat_first_child(child)?;
                         }
+                        Tag::TsNonNullExpression => {
+                            if self.flat.subtree_size(child) <= 1 {
+                                return None;
+                            }
+                            node = Node(child.0 - 1);
+                        }
+                        _ => return None,
                     }
-                    _ => false,
                 }
+                Tag::ParenthesizedExpression
+                | Tag::TsAsExpression
+                | Tag::TsSatisfiesExpression
+                | Tag::TsInstantiationExpression
+                | Tag::TsNonNullExpression => {
+                    node = self.flat_first_child(node)?;
+                }
+                Tag::TsTypeAssertion => {
+                    if self.flat.subtree_size(node) <= 1 {
+                        return None;
+                    }
+                    node = Node(node.0 - 1);
+                }
+                _ => return None,
             }
-            _ => false,
         }
     }
 
-    pub(crate) fn set_pure_on_function_expr(&mut self, node: Node) -> bool {
+    pub(crate) fn set_pure_on_function_expr(&mut self, node: Node) -> Option<Node> {
         match self.flat.tag(node) {
             Tag::Function => {
                 let mut data = self.flat.data(node);
                 // SAFETY: `node` has tag `Tag::Function`.
                 unsafe { data.function.flags.set_pure(true) };
                 self.flat.patch_data(node, data);
-                true
+                Some(node)
             }
             Tag::ArrowFunctionExpression => {
                 let mut data = self.flat.data(node);
                 // SAFETY: `node` has tag `Tag::ArrowFunctionExpression`.
                 unsafe { data.arrow_function_expression.flags.set_pure(true) };
                 self.flat.patch_data(node, data);
-                true
+                Some(node)
             }
-            _ => false,
+            _ => None,
         }
     }
 
@@ -2033,6 +2056,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         cover_element_head: bool,
     ) -> Node {
         let operator = map_assignment_operator(self.cur_kind());
+        if matches!(
+            self.flat.tag(lhs),
+            Tag::TsAsExpression | Tag::TsSatisfiesExpression | Tag::TsTypeAssertion
+        ) && self.flat.start(lhs) == start
+        {
+            self.error(diagnostics::invalid_assignment(self.flat.span(lhs)));
+        }
         let is_destructuring_literal =
             matches!(self.flat.tag(lhs), Tag::ObjectExpression | Tag::ArrayExpression);
         if let Some(span) = left_parenthesized_span
@@ -2050,7 +2080,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             && operator == AssignmentOperator::Assign
             && self.fatal_error.is_none();
         let errs_before_cover = self.errors.len();
-        let _left = self.cover_assignment_target(lhs, lhs_checkpoint);
+        let left = self.cover_assignment_target(lhs, lhs_checkpoint);
+        if left_parenthesized_span.is_some() && self.lexer.trivia_builder.unassigned_comments != 0 {
+            self.attach_parenthesized_target_comments(start, left);
+        }
         if defer_cover_errors {
             if let Some(fatal) = &self.fatal_error
                 && let Some(cp) = lhs_checkpoint

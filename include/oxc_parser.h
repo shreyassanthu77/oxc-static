@@ -54,18 +54,26 @@ typedef struct OxcStr {
 
 typedef struct OxcJSStr {
     const uint8_t *ptr;
+#if defined(OXC_32BIT)
     uint32_t len;
-    bool has_lone_surrogate;
+    uint32_t flags;
+#else
+    uint64_t len_and_flags; /* lower 32 bits = length, upper 32 bits = lone surrogate flag */
+#endif
 } OxcJSStr;
 
 typedef struct OxcOptJSStr {
-    const uint8_t *ptr;
+    const uint8_t *ptr; /* NULL when Option<JSStr> is None */
+#if defined(OXC_32BIT)
     uint32_t len;
-    uint8_t has_lone_surrogate; /* 0 = false, 1 = true, 2 = None (ptr/len uninitialized) */
+    uint32_t flags;
+#else
+    uint64_t len_and_flags;
+#endif
 } OxcOptJSStr;
 
 static inline bool oxc_opt_js_str_is_some(OxcOptJSStr s) {
-    return s.has_lone_surrogate != 2;
+    return s.ptr != NULL;
 }
 
 typedef struct OxcIdent {
@@ -581,6 +589,7 @@ OXC_ENUM_BEGIN(OxcCommentContent, uint8_t) {
     OXC_COMMENT_CONTENT_TURBOPACK = 11,
     OXC_COMMENT_CONTENT_COVERAGE_IGNORE_FILE = 12,
     OXC_COMMENT_CONTENT_PROPERTY_KEY = 13,
+    OXC_COMMENT_CONTENT_NO_INLINE = 14,
 } OXC_ENUM_END(OxcCommentContent);
 
 OXC_ENUM_BEGIN(OxcCommentKind, uint8_t) {
@@ -1733,8 +1742,8 @@ struct OxcClassStringDisjunction {
 
 struct OxcComment {
     OxcSpan span;
-    uint32_t node_id;
     uint32_t attached_to;
+    uint32_t node_id;
     OxcCommentPlacement placement;
     OxcCommentKind kind;
     OxcCommentPosition position;
@@ -3085,6 +3094,7 @@ struct OxcProgram {
     OxcHashbang hashbang;
     struct { const OxcDirective *ptr; uint32_t len; uint32_t cap; const void *alloc; } directives;
     struct { const OxcStatement *ptr; uint32_t len; uint32_t cap; const void *alloc; } body;
+    uint32_t * next_node_id;
     OxcSourceType source_type;
 };
 
@@ -4420,8 +4430,8 @@ _Static_assert(offsetof(OxcClassStringDisjunction, body) == 8, "OxcClassStringDi
 _Static_assert(offsetof(OxcClassStringDisjunction, strings) == 32, "OxcClassStringDisjunction.strings offset mismatch");
 _Static_assert(sizeof(OxcComment) == 24, "OxcComment size mismatch");
 _Static_assert(offsetof(OxcComment, span) == 0, "OxcComment.span offset mismatch");
-_Static_assert(offsetof(OxcComment, node_id) == 8, "OxcComment.node_id offset mismatch");
-_Static_assert(offsetof(OxcComment, attached_to) == 12, "OxcComment.attached_to offset mismatch");
+_Static_assert(offsetof(OxcComment, attached_to) == 8, "OxcComment.attached_to offset mismatch");
+_Static_assert(offsetof(OxcComment, node_id) == 12, "OxcComment.node_id offset mismatch");
 _Static_assert(offsetof(OxcComment, placement) == 16, "OxcComment.placement offset mismatch");
 _Static_assert(offsetof(OxcComment, kind) == 17, "OxcComment.kind offset mismatch");
 _Static_assert(offsetof(OxcComment, position) == 18, "OxcComment.position offset mismatch");
@@ -4863,7 +4873,7 @@ _Static_assert(offsetof(OxcSourceType, language) == 0, "OxcSourceType.language o
 _Static_assert(offsetof(OxcSourceType, module_kind) == 1, "OxcSourceType.module_kind offset mismatch");
 _Static_assert(offsetof(OxcSourceType, variant) == 2, "OxcSourceType.variant offset mismatch");
 _Static_assert(offsetof(OxcSourceType, extension) == 3, "OxcSourceType.extension offset mismatch");
-_Static_assert(sizeof(OxcProgram) == 144, "OxcProgram size mismatch");
+_Static_assert(sizeof(OxcProgram) == 152, "OxcProgram size mismatch");
 _Static_assert(offsetof(OxcProgram, span) == 0, "OxcProgram.span offset mismatch");
 _Static_assert(offsetof(OxcProgram, node_id) == 8, "OxcProgram.node_id offset mismatch");
 _Static_assert(offsetof(OxcProgram, scope_id) == 12, "OxcProgram.scope_id offset mismatch");
@@ -4872,7 +4882,8 @@ _Static_assert(offsetof(OxcProgram, comments) == 32, "OxcProgram.comments offset
 _Static_assert(offsetof(OxcProgram, hashbang) == 56, "OxcProgram.hashbang offset mismatch");
 _Static_assert(offsetof(OxcProgram, directives) == 88, "OxcProgram.directives offset mismatch");
 _Static_assert(offsetof(OxcProgram, body) == 112, "OxcProgram.body offset mismatch");
-_Static_assert(offsetof(OxcProgram, source_type) == 136, "OxcProgram.source_type offset mismatch");
+_Static_assert(offsetof(OxcProgram, next_node_id) == 136, "OxcProgram.next_node_id offset mismatch");
+_Static_assert(offsetof(OxcProgram, source_type) == 144, "OxcProgram.source_type offset mismatch");
 _Static_assert(sizeof(OxcPropertyDefinition) == 88, "OxcPropertyDefinition size mismatch");
 _Static_assert(offsetof(OxcPropertyDefinition, span) == 0, "OxcPropertyDefinition.span offset mismatch");
 _Static_assert(offsetof(OxcPropertyDefinition, node_id) == 8, "OxcPropertyDefinition.node_id offset mismatch");
@@ -5620,8 +5631,8 @@ _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcClassStringDisjunction, bo
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcClassStringDisjunction, strings) == 24, "OxcClassStringDisjunction.strings 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcComment) == 24, "OxcComment 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, span) == 0, "OxcComment.span 32-bit offset mismatch");
-_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, node_id) == 8, "OxcComment.node_id 32-bit offset mismatch");
-_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, attached_to) == 12, "OxcComment.attached_to 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, attached_to) == 8, "OxcComment.attached_to 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, node_id) == 12, "OxcComment.node_id 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, placement) == 16, "OxcComment.placement 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, kind) == 17, "OxcComment.kind 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcComment, position) == 18, "OxcComment.position 32-bit offset mismatch");
@@ -6063,7 +6074,7 @@ _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcSourceType, language) == 0
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcSourceType, module_kind) == 1, "OxcSourceType.module_kind 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcSourceType, variant) == 2, "OxcSourceType.variant 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcSourceType, extension) == 3, "OxcSourceType.extension 32-bit offset mismatch");
-_Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcProgram) == 96, "OxcProgram 32-bit size mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcProgram) == 100, "OxcProgram 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, span) == 0, "OxcProgram.span 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, node_id) == 8, "OxcProgram.node_id 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, scope_id) == 12, "OxcProgram.scope_id 32-bit offset mismatch");
@@ -6072,7 +6083,8 @@ _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, comments) == 24, 
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, hashbang) == 40, "OxcProgram.hashbang 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, directives) == 60, "OxcProgram.directives 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, body) == 76, "OxcProgram.body 32-bit offset mismatch");
-_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, source_type) == 92, "OxcProgram.source_type 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, next_node_id) == 92, "OxcProgram.next_node_id 32-bit offset mismatch");
+_Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcProgram, source_type) == 96, "OxcProgram.source_type 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || sizeof(OxcPropertyDefinition) == 56, "OxcPropertyDefinition 32-bit size mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcPropertyDefinition, span) == 0, "OxcPropertyDefinition.span 32-bit offset mismatch");
 _Static_assert(_Alignof(uint64_t) != 8 || offsetof(OxcPropertyDefinition, node_id) == 8, "OxcPropertyDefinition.node_id 32-bit offset mismatch");

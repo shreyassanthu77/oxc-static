@@ -533,6 +533,7 @@ pub const CommentContent = enum(u8) {
     turbopack = 11,
     coverage_ignore_file = 12,
     property_key = 13,
+    no_inline = 14,
 
     const ffizz = .{ .c_macro = "OXC_FLAT_ENUM_COMMENT_CONTENT", .c_case = .upper, .rust_case = .pascal };
 };

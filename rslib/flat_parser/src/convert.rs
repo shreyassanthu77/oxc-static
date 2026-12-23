@@ -128,6 +128,7 @@ pub const fn comment_content(value: ast::CommentContent) -> types::CommentConten
         ast::CommentContent::Turbopack => types::CommentContent::Turbopack,
         ast::CommentContent::CoverageIgnoreFile => types::CommentContent::CoverageIgnoreFile,
         ast::CommentContent::PropertyKey => types::CommentContent::PropertyKey,
+        ast::CommentContent::NoInline => types::CommentContent::NoInline,
     }
 }
 

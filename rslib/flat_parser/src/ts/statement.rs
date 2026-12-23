@@ -90,7 +90,35 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     pub(crate) fn parse_ts_enum_member(&mut self) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
-        let _id = self.parse_ts_enum_member_name();
+        let id = self.parse_ts_enum_member_name();
+        let name = match self.flat.tag(id) {
+            Tag::IdentifierName => None,
+            Tag::StringLiteral => self.flat.utf8_text(id),
+            Tag::ComputedKey => {
+                let inner = Node(id.0 - 1);
+                match self.flat.tag(inner) {
+                    Tag::StringLiteral => self.flat.utf8_text(inner),
+                    Tag::TemplateLiteral => {
+                        let element = Node(inner.0 - 1);
+                        self.flat.template_element_cooked(element)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(name) = name
+            && matches!(name.as_bytes().first(), Some(b'0'..=b'9' | b'-'))
+        {
+            use oxc_ecmascript::StringToNumber;
+            use oxc_syntax::number::ToJsString;
+            let number = name.string_to_number();
+            if number.is_finite() && number.to_js_compact_str() == name {
+                self.error(diagnostics::enum_member_cannot_have_numeric_name(
+                    self.flat.span(id),
+                ));
+            }
+        }
         let has_initializer = if self.eat(Kind::Eq) {
             let _ = self.parse_assignment_expression_or_higher();
             true
@@ -306,9 +334,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     ) -> Node {
         let start = self.cur_start();
         if self.eat_if_next(|next| next.kind().is_binding_identifier() && !next.is_on_new_line()) {
-            let decl = self.context_remove(Context::Await, |p| {
-                p.parse_ts_interface_declaration(start, &Modifiers::empty())
-            });
+            let decl = self.parse_ts_interface_declaration(start, &Modifiers::empty());
             if stmt_ctx.is_single_statement() {
                 self.error(diagnostics::declaration_single_statement(self.flat.span(decl)));
             }
@@ -323,6 +349,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         modifiers: &Modifiers,
     ) -> Node {
         let mark = self.flat.mark();
+        let saved_ctx = self.ctx;
+        if self.ctx.has_top_level() {
+            self.ctx = self.ctx.and_await(false);
+        }
         let _id = self.parse_ts_type_binding_identifier("Interface");
         let type_parameters = self.parse_ts_type_parameters_with_variance();
         if let Some(type_parameters) = type_parameters {
@@ -348,7 +378,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                     }
                     if duplicate_extends {
                         let cp = self.flat.checkpoint(0);
+                        let comment_cp = self.comment_checkpoint();
                         let _ = self.parse_ts_interface_extends_clause();
+                        self.discard_comments(comment_cp);
                         self.flat.rewind(cp);
                     } else {
                         let extends_mark = self.flat.mark();
@@ -373,7 +405,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                         self.error(diagnostics::implements_clause_in_ts(kw_span));
                     }
                     let cp = self.flat.checkpoint(0);
+                    let comment_cp = self.comment_checkpoint();
                     let _ = self.parse_ts_implements_clause();
+                    self.discard_comments(comment_cp);
                     self.flat.rewind(cp);
                     if implements_kw_span.is_none() {
                         implements_kw_span = Some(kw_span);
@@ -384,6 +418,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
 
         let _body = self.parse_ts_interface_body();
+        self.ctx = saved_ctx;
         self.verify_modifiers(
             modifiers,
             ModifierKinds::new([ModifierKind::Declare]),
@@ -481,8 +516,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     fn parse_invalid_ts_interface_heritage_type_name(&mut self) -> Node {
         let cp = self.flat.checkpoint(0);
+        let comment_cp = self.comment_checkpoint();
         let expression = self.parse_assignment_expression_or_higher();
         let expression_span = self.flat.span(expression);
+        self.discard_comments(comment_cp);
         self.flat.rewind(cp);
         self.error(diagnostics::interface_extend(expression_span));
         self.flat.leaf(Tag::ThisExpression, SPAN, ZERO).expect("flat buffer fits")
@@ -622,7 +659,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
         let has_body = if self.at(Kind::LCurly) {
             // External module body (`declare module "x" {}`); `import`/`export` are allowed here.
-            let _ = self.parse_ts_module_block(/* in_ts_namespace_body */ false);
+            let _ = self.parse_ts_module_block(StatementContext::TSModule);
             true
         } else {
             self.asi();
@@ -684,6 +721,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 let cp = self.flat.checkpoint(0);
                 let template = self.parse_template_literal(false);
                 let span = self.flat.span(template);
+                self.orphan_comments(span);
                 self.flat.rewind(cp);
                 self.error(diagnostics::ts_import_attribute_value_must_be_string_literal(span));
                 // Recover with a placeholder since attribute values can only be string literals.
@@ -752,13 +790,13 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
     }
 
-    fn parse_ts_module_block(&mut self, in_ts_namespace_body: bool) -> Node {
+    fn parse_ts_module_block(&mut self, stmt_ctx: StatementContext) -> Node {
         let mark = self.flat.mark();
         let start = self.cur_start();
         self.expect(Kind::LCurly);
         // Remove TopLevel context for module block
         let (has_directives, has_use_strict) = self.context_remove(Context::TopLevel, |p| {
-            p.parse_directives_and_statements(in_ts_namespace_body)
+            p.parse_directives_and_statements(stmt_ctx)
         });
         self.expect(Kind::RCurly);
         let mut data = ZERO;
@@ -800,7 +838,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         } else {
             // Internal namespace body — validate each statement inline as it is parsed
             // (see `check_namespace_body_statement`), avoiding a second pass over the body.
-            let _ = self.parse_ts_module_block(/* in_ts_namespace_body */ true);
+            let _ = self.parse_ts_module_block(StatementContext::TSNamespace);
         }
         self.verify_modifiers(
             modifiers,
@@ -821,7 +859,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let keyword_start = self.cur_start();
         self.expect(Kind::Global);
 
-        let _body = self.parse_ts_module_block(/* in_ts_namespace_body */ false);
+        let _body = self.parse_ts_module_block(StatementContext::TSModule);
 
         self.verify_modifiers(
             modifiers,

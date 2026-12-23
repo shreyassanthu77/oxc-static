@@ -23,6 +23,12 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         if self.ctx.intersects(Context::Await | Context::Yield) {
             return self.context_remove(Context::Await | Context::Yield, Self::parse_ts_type);
         }
+        if self.at(Kind::Ident) {
+            let mark = self.flat.mark();
+            let start = self.cur_start();
+            let ident = self.parse_identifier_leaf(Tag::IdentifierReference);
+            return self.parse_ts_type_from_identifier(mark, start, ident);
+        }
         if self.is_start_of_function_type_or_constructor_type() {
             return self.parse_function_or_constructor_type();
         }
@@ -95,6 +101,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             if let Some(this_param_span) = this_param_span {
                 // type Foo = new (this: number) => any;
                 self.error(diagnostics::ts_constructor_this_parameter(this_param_span));
+                self.unassign_comments(this_param_span);
             }
             let mut data = ZERO;
             data.ts_constructor_type.is_abstract = r#abstract;
@@ -876,12 +883,23 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             .expect("flat buffer fits")
     }
 
+    fn type_predicate_identifier(&mut self, kind: Kind, ident: Node) {
+        if !kind.is_binding_identifier() {
+            self.error(diagnostics::identifier_reserved_word(
+                self.flat.span(ident),
+                kind.to_str(),
+            ));
+        }
+    }
+
     fn parse_asserts_type_predicate(&mut self, asserts_start: u32) -> Node {
         let mark = self.flat.mark();
-        if self.at(Kind::This) {
+        let kind = self.cur_kind();
+        if kind == Kind::This {
             let _ = self.parse_this_type_node();
         } else {
-            let _ = self.parse_known_identifier_name();
+            let ident = self.parse_known_identifier_name();
+            self.type_predicate_identifier(kind, ident);
         }
         if self.eat(Kind::Is) {
             let type_mark = self.flat.mark();
@@ -915,8 +933,16 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     fn parse_ts_implement_name(&mut self) -> Node {
-        let mark = self.flat.mark();
         let start = self.cur_start();
+        let kind = self.cur_kind();
+        if !kind.is_identifier_reference(false, false) {
+            if matches!(kind, Kind::This | Kind::True | Kind::False | Kind::Null) {
+                self.error(diagnostics::class_implements(self.cur_token().span()));
+            } else {
+                return self.unexpected_node();
+            }
+        }
+        let mark = self.flat.mark();
         let _type_name = self.parse_ts_type_name();
         let type_parameters = self.try_parse_type_arguments();
         let mut data = ZERO;
@@ -978,7 +1004,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let opening_span = self.cur_token().span();
             debug_assert!(self.at(Kind::LAngle));
             self.advance(Kind::LAngle);
-            let (count, _) = self.parse_delimited_list(
+            let (count, trailing_comma) = self.parse_delimited_list(
                 Kind::RAngle,
                 Kind::Comma,
                 opening_span,
@@ -990,6 +1016,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let span = self.end_span(start);
             if count == 0 {
                 self.error(diagnostics::ts_empty_type_argument_list(span));
+            } else if let Some(comma) = trailing_comma {
+                self.error(diagnostics::trailing_comma_not_allowed(Span::sized(comma, 1)));
             }
             if !self.is_ts {
                 self.error(diagnostics::type_arguments_in_ts(span));
@@ -1054,7 +1082,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let opening_span = self.cur_token().span();
             debug_assert!(self.at(Kind::LAngle));
             self.advance(Kind::LAngle);
-            let (count, _) = self.parse_delimited_list(
+            let (count, trailing_comma) = self.parse_delimited_list(
                 Kind::RAngle,
                 Kind::Comma,
                 opening_span,
@@ -1066,6 +1094,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             let span = self.end_span(start);
             if count == 0 {
                 self.error(diagnostics::ts_empty_type_argument_list(span));
+            } else if let Some(comma) = trailing_comma {
+                self.error(diagnostics::trailing_comma_not_allowed(Span::sized(comma, 1)));
             }
             return Some(
                 self.flat
@@ -1155,7 +1185,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let opening_span = self.cur_token().span();
         debug_assert!(self.at(Kind::LAngle));
         self.advance(Kind::LAngle);
-        let (count, _) = self.parse_delimited_list(
+        let (count, trailing_comma) = self.parse_delimited_list(
             Kind::RAngle,
             Kind::Comma,
             opening_span,
@@ -1179,6 +1209,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let span = self.end_span(start);
         if count == 0 {
             self.error(diagnostics::ts_empty_type_argument_list(span));
+        } else if let Some(comma) = trailing_comma {
+            self.error(diagnostics::trailing_comma_not_allowed(Span::sized(comma, 1)));
         }
         Some(
             self.flat
@@ -1566,8 +1598,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             // Fallback to parsing a `TSType`, to obtain a good span for the diagnostic.
             // It's possible for `parse_ts_type` to produce an invalid span. Fallback to the current token span if so.
             let cp = self.flat.checkpoint(0);
+            let comment_cp = self.comment_checkpoint();
             let ty = self.parse_ts_type();
             let mut span = self.flat.span(ty);
+            self.discard_comments(comment_cp);
             self.flat.rewind(cp);
             if span.end <= span.start {
                 span = self.cur_token().span();
@@ -1693,7 +1727,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 // Skip the spread and parse the expression to recover
                 self.bump_any();
                 let cp = self.flat.checkpoint(0);
+                let comment_cp = self.comment_checkpoint();
                 let _ = self.parse_assignment_expression_or_higher();
+                self.discard_comments(comment_cp);
                 self.flat.rewind(cp);
                 continue;
             }
@@ -1707,7 +1743,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 // Parse as computed to recover
                 self.bump_any();
                 let cp = self.flat.checkpoint(0);
+                let comment_cp = self.comment_checkpoint();
                 let _ = self.parse_assignment_expression_or_higher();
+                self.discard_comments(comment_cp);
                 self.flat.rewind(cp);
                 self.expect(Kind::RBrack);
                 self.expect(Kind::Colon);
@@ -1797,20 +1835,28 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     /// Returns `false` (without consuming anything) when the current token is
     /// not followed by `is` on the same line.
     fn parse_type_predicate_prefix(&mut self) -> bool {
-        if !self.cur_kind().is_identifier_name() {
+        if self.cur_kind() == Kind::Typeof || !self.cur_kind().is_identifier_name() {
             return false;
         }
         let next = self.lexer.peek_token();
         if next.kind() != Kind::Is || next.is_on_new_line() {
             return false;
         }
-        if self.at(Kind::This) {
+        let kind = self.cur_kind();
+        if kind == Kind::This {
             let _ = self.parse_this_type_node();
         } else {
-            let _ = self.parse_known_identifier_name();
+            let ident = self.parse_known_identifier_name();
+            self.type_predicate_identifier(kind, ident);
         }
         self.bump_any(); // bump `is`
         true
+    }
+
+    fn parse_signature_parameters(&mut self) -> (Option<Node>, Node) {
+        self.context_remove(Context::Await, |p| {
+            p.parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature)
+        })
     }
 
     pub(super) fn parse_signature_member(
@@ -1821,17 +1867,20 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         let mark = self.flat.mark();
         let _type_parameters = self.parse_ts_type_parameters();
         if kind == CallOrConstructorSignature::Constructor {
-            let (this_param_span, _params) = self.parse_formal_parameters_discard_this(
-                FunctionKind::Declaration,
-                FormalParameterKind::Signature,
-            );
+            let (this_param_span, _params) = self
+                .context_remove(Context::Await, |p| {
+                    p.parse_formal_parameters_discard_this(
+                        FunctionKind::Declaration,
+                        FormalParameterKind::Signature,
+                    )
+                });
             if let Some(this_param_span) = this_param_span {
                 // interface Foo { new(this: number): Foo }
                 self.error(diagnostics::ts_constructor_this_parameter(this_param_span));
+                self.unassign_comments(this_param_span);
             }
         } else {
-            let (_this_param, _params) = self
-                .parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature);
+            let (_this_param, _params) = self.parse_signature_parameters();
         }
         let return_type = self.parse_ts_return_type_annotation();
         self.parse_type_member_semicolon();
@@ -1865,8 +1914,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
         let mark = self.flat.mark();
         let (_key, _computed) = self.parse_property_name();
-        let (this_param, params) =
-            self.parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature);
+        let (this_param, params) = self.parse_signature_parameters();
         let return_type = self.parse_ts_return_type_annotation();
         self.parse_type_member_semicolon();
 
@@ -1948,8 +1996,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             );
 
             let _type_parameters = self.parse_ts_type_parameters();
-            let (_this_param, _params) = self
-                .parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature);
+            let (_this_param, _params) = self.parse_signature_parameters();
             let _return_type = self.parse_ts_return_type_annotation();
             self.parse_type_member_semicolon();
             let mut data = ZERO;
@@ -2014,7 +2061,9 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 }
                 parameter_count += 1;
                 let cp = self.flat.checkpoint(0);
+                let comment_cp = self.comment_checkpoint();
                 let _ = self.parse_ts_index_signature_name();
+                self.discard_comments(comment_cp);
                 self.flat.rewind(cp);
             }
             (parameter, param_type_annotation)
@@ -2076,20 +2125,10 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     /// Emits `TsIndexSignatureName` (with just the identifier's span) followed by
     /// its `TsTypeAnnotation` sibling.
     fn parse_ts_index_signature_name(&mut self) -> (Node, Option<Node>) {
-        self.check_identifier(self.cur_kind(), self.ctx);
-        let (name_span, name): (Span, &'a str) = if self.cur_kind().is_identifier_name() {
-            let token = self.cur_token();
-            let s = if token.escaped() { self.cur_string() } else { self.token_source(&token) };
-            self.advance(Kind::Ident);
-            (token.span(), s)
-        } else {
-            self.set_unexpected();
-            (Span::empty(self.cur_start()), "")
-        };
-        let node = self
-            .flat
-            .push_text(Tag::TsIndexSignatureName, name_span, name, 0)
-            .expect("flat buffer fits");
+        let node = self.parse_binding_identifier();
+        if self.flat.tag(node) == Tag::BindingIdentifier {
+            self.flat.patch_tag(node, Tag::TsIndexSignatureName);
+        }
         if self.at(Kind::Question) {
             self.error(diagnostics::index_signature_question_mark(self.cur_token().span()));
             self.bump_any();
