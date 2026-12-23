@@ -28,7 +28,7 @@ use crate::{
 pub unsafe extern "C" fn oxc_flat_from_program(program: *const Program<'_>) -> Buffer {
     let program = unsafe { &*program };
     let mut builder = Builder {
-        source: Some(program.source_text.as_bytes()),
+        source: Some(program.source_text),
         owners: program
             .comments
             .iter()
@@ -59,12 +59,12 @@ struct Builder<'a> {
     end_bits: Vec<u64>,
     bytes: Vec<u8>,
     atoms: AtomInterner,
-    source: Option<&'a [u8]>,
+    source: Option<&'a str>,
     // First child index of each open subtree. Never patch an emitted node.
     stack: Vec<usize>,
     has_return_stack: Vec<bool>,
     last_body_has_return: bool,
-    // Only keep actual IDs referenced by comments. Parser-only trees have none.
+    // Only keep actual IDs referenced by comments.
     owners: BTreeMap<NodeId, Option<types::Node>>,
 }
 
@@ -222,16 +222,18 @@ impl<'a> Visit<'a> for Builder<'a> {
     // Match `oxc_flat_parser`: emit `TsIndexSignatureName` (with just the identifier's span)
     // followed by its `TsTypeAnnotation` sibling.
     fn visit_ts_index_signature_name(&mut self, it: &TSIndexSignatureName<'a>) {
-        let mut name_end = it.type_annotation.span.start;
-        if let Some(src) = self.source {
-            let start = it.span.start as usize;
-            let mut end = (name_end as usize).min(src.len());
-            while end > start && src[end - 1].is_ascii_whitespace() {
-                end -= 1;
-            }
-            name_end = end as u32;
-        }
-        let name_span = Span::new(it.span.start, name_end.max(it.span.start));
+        // Use the source spelling (including Unicode escapes). The AST's
+        // name span also covers trivia, an optional `?` and the annotation.
+        let start = it.span.start;
+        let end = it.type_annotation.span.start.max(start);
+        let name_end = self
+            .source
+            .and_then(|src| src.get(start as usize..end as usize))
+            .and_then(|prefix| {
+                prefix.find(|c: char| matches!(c, '/' | '?' | '\u{feff}') || c.is_whitespace())
+            })
+            .map_or(end, |offset| start + offset as u32);
+        let name_span = Span::new(start, name_end);
         let kind = AstKind::TSIndexSignatureName(self.alloc(it));
         self.enter_node(kind);
         let first = self.stack.pop().unwrap();
@@ -751,7 +753,7 @@ impl Builder<'_> {
         let plain = match self.source {
             Some(source) if width_matches => {
                 let start = span.start as usize + prefix;
-                source.get(start..start + value.len()) == Some(value)
+                source.as_bytes().get(start..start + value.len()) == Some(value)
             }
             Some(_) => false,
             None => width_matches && value.is_ascii(),
