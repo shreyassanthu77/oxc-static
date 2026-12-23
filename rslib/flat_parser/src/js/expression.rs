@@ -2071,16 +2071,19 @@ impl<'a, C: Config> ParserImpl<'a, C> {
             // `({}) = x;`, `([]) = x;` (with `preserve_parens: false`)
             return self.fatal_error_node(diagnostics::invalid_assignment(span));
         }
-        // A destructuring pattern target is only valid with `=`, not a compound operator.
-        if operator != AssignmentOperator::Assign && is_destructuring_literal {
-            self.error(diagnostics::assignment_is_not_simple(self.flat.span(lhs)));
-        }
+        // Cover conversion rewinds and reparses the literal, discarding diagnostics.
+        // Save its span before the rewind and report the compound operator afterwards.
+        let compound_pattern = (operator != AssignmentOperator::Assign && is_destructuring_literal)
+            .then(|| self.flat.span(lhs));
         let defer_cover_errors = cover_element_head
             && is_destructuring_literal
             && operator == AssignmentOperator::Assign
             && self.fatal_error.is_none();
         let errs_before_cover = self.errors.len();
         let left = self.cover_assignment_target(lhs, lhs_checkpoint);
+        if let Some(span) = compound_pattern {
+            self.error(diagnostics::assignment_is_not_simple(span));
+        }
         if left_parenthesized_span.is_some() && self.lexer.trivia_builder.unassigned_comments != 0 {
             self.attach_parenthesized_target_comments(start, left);
         }

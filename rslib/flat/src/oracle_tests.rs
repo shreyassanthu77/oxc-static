@@ -2799,6 +2799,9 @@ fn oracle_parser_semantics_0164() {
         ("ts", ts, "export { a \\u0061s b } from 'm';"),
         ("ts", ts, "export { type as \\u0061s as } from 'm';"),
         // Optional chaining / TS assertion assignment changes
+        ("js", mjs, "([x] += y);"),
+        ("js", mjs, "({x} /= y);"),
+        ("ts", ts, "({ export a, b: c = 2 } /= syn[...(funcc (...obj) => y);"),
         ("ts", ts, "a as T = b;"),
         ("ts", ts, "a satisfies T = b;"),
         ("ts", ts, "a<T> = b;"),
