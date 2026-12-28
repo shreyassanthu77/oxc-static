@@ -1543,7 +1543,8 @@ impl<'a, C: Config> ParserImpl<'a, C> {
 
     fn parse_parenthesized_type(&mut self) -> Node {
         let mark = self.flat.mark();
-        let start = self.cur_start();
+        let opening = self.cur_token();
+        let start = opening.start();
         self.bump_any(); // bump `(`
         let ty = self.parse_ts_type();
         self.expect(Kind::RParen);
@@ -1552,6 +1553,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
                 .close(mark, Tag::TsParenthesizedType, self.end_span(start), ZERO)
                 .expect("flat buffer fits")
         } else {
+            self.record_stripped_parens(opening, ty);
             ty
         }
     }
@@ -1854,7 +1856,7 @@ impl<'a, C: Config> ParserImpl<'a, C> {
     }
 
     fn parse_signature_parameters(&mut self) -> (Option<Node>, Node) {
-        self.context_remove(Context::Await, |p| {
+        self.context_remove(Context::Await | Context::Yield, |p| {
             p.parse_formal_parameters(FunctionKind::Declaration, FormalParameterKind::Signature)
         })
     }

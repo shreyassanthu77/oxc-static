@@ -411,7 +411,9 @@ pub const SymbolFlags = packed struct(u32) {
     ambient: bool = false,
     function_expression: bool = false,
     async_or_generator_function: bool = false,
-    _pad0: u13 = 0,
+    function_overload_signature: bool = false,
+    if_statement_function: bool = false,
+    _pad0: u11 = 0,
 };
 
 pub const AccessorProperty = extern struct {

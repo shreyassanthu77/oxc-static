@@ -203,6 +203,8 @@ typedef uint32_t OxcSymbolFlags;
 #define OXC_SYMBOL_FLAGS_AMBIENT ((uint32_t)(1u << 16))
 #define OXC_SYMBOL_FLAGS_FUNCTION_EXPRESSION ((uint32_t)(1u << 17))
 #define OXC_SYMBOL_FLAGS_ASYNC_OR_GENERATOR_FUNCTION ((uint32_t)(1u << 18))
+#define OXC_SYMBOL_FLAGS_FUNCTION_OVERLOAD_SIGNATURE ((uint32_t)(1u << 19))
+#define OXC_SYMBOL_FLAGS_IF_STATEMENT_FUNCTION ((uint32_t)(1u << 20))
 
 /* --- Forward declarations --- */
 

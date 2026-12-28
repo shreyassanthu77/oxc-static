@@ -10,8 +10,11 @@ use std::ops::Range;
 use oxc_ast::ast::{Comment, CommentContent, CommentPlacement};
 use oxc_span::Span;
 use oxc_syntax::{identifier::is_white_space, line_terminator::is_line_terminator, node::NodeId};
+use rustc_hash::FxHashMap;
 
-use crate::{Node, ParserConfig as Config, ParserImpl, Tag, flat_builder::FlatBuilder};
+use crate::{
+    Node, ParserConfig as Config, ParserImpl, Tag, flat_builder::FlatBuilder, lexer::Token,
+};
 
 // Even in a full u32-sized buffer, the last possible index can only be Program.
 pub(crate) const PROGRAM_OWNER: NodeId = NodeId::new(u32::MAX as usize - 1);
@@ -232,16 +235,26 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         node
     }
 
+    /// Record the outer span of grouping parentheses omitted from the flat tree.
+    #[inline]
+    pub(crate) fn record_stripped_parens(&mut self, opening: Token, node: Node) {
+        if opening.follows_comment() || self.cur_token().follows_comment() {
+            self.state.stripped_parens.insert(node, self.end_span(opening.start()));
+        }
+    }
+
     /// Assign all remaining comments by walking the final flat syntax tree.
     pub(crate) fn attach_remaining_comments(&mut self, program: Node) {
         let trivia = &mut self.lexer.trivia_builder;
         if trivia.unassigned_comments == 0 {
             return;
         }
+        let stripped_parens =
+            if self.options.preserve_parens { None } else { Some(&self.state.stripped_parens) };
         FlatWalker {
             comments: &mut trivia.comments,
             source_text: self.source_text,
-            allow_paren_before_comma: !self.options.preserve_parens,
+            stripped_parens,
         }
         .walk(&self.flat, program);
         trivia.unassigned_comments = 0;
@@ -297,7 +310,11 @@ impl Frame {
         }
     }
 
-    fn next_child(&mut self, flat: &FlatBuilder) -> Option<(Self, Span)> {
+    fn next_child(
+        &mut self,
+        flat: &FlatBuilder,
+        stripped_parens: Option<&FxHashMap<Node, Span>>,
+    ) -> Option<(Self, Span)> {
         while self.cursor > self.first {
             self.cursor -= 1;
             let node = Node(self.cursor);
@@ -340,6 +357,14 @@ impl Frame {
                     self.cursor = prev.0;
                 }
             }
+            if tag == Tag::TsTypeAnnotation && node.0 > flat.subtree_start(node) {
+                let type_node = Node(node.0 - 1);
+                if flat.span(node) == flat.span(type_node)
+                    && let Some(group) = stripped_parens.and_then(|spans| spans.get(&type_node))
+                {
+                    span = *group;
+                }
+            }
             return Some((child, span));
         }
         None
@@ -349,7 +374,8 @@ impl Frame {
 struct FlatWalker<'w> {
     comments: &'w mut [Comment],
     source_text: &'w str,
-    allow_paren_before_comma: bool,
+    /// Outermost grouping parentheses omitted from the flat tree, if enabled.
+    stripped_parens: Option<&'w FxHashMap<Node, Span>>,
 }
 
 impl FlatWalker<'_> {
@@ -370,7 +396,7 @@ impl FlatWalker<'_> {
                 frames.pop();
                 continue;
             }
-            let Some((mut child, mut span)) = frame.next_child(flat) else {
+            let Some((mut child, mut span)) = frame.next_child(flat, self.stripped_parens) else {
                 let from = if frame.owner == program { 0 } else { start };
                 self.assign_gap(frame, None, from, &mut end);
                 frames.pop();
@@ -432,17 +458,41 @@ impl FlatWalker<'_> {
             return;
         }
         let first = *end;
-        let (follows_start, follows_end) = if preceding.is_some() {
-            self.follows_range(first, after - 1, from)
+        let last = after - 1;
+        // Comments inside stripped parentheses belong to that operand. Only comments
+        // between the groups can switch sides based on a comma or line break.
+        let parens = |id| self.stripped_parens.and_then(|spans| spans.get(&id));
+        let (follows_start, follows_end) = if let Some(id) = preceding {
+            let mut first_comment = first;
+            let mut preceding_end = from;
+            if let Some(span) = parens(id) {
+                preceding_end = span.end;
+                while first_comment <= last
+                    && self.comments[first_comment].span.start < preceding_end
+                {
+                    first_comment += 1;
+                }
+            }
+            self.follows_range(first_comment, last, preceding_end)
         } else {
             (first, first)
         };
-        let (precedes_start, after_end) = if let Some((_, start)) = frame.following {
-            self.precedes_range(first, after - 1, start)
+        let (precedes_start, after_end) = if let Some((id, mut start)) = frame.following {
+            let mut after_end = after;
+            if let Some(span) = parens(id) {
+                start = span.start;
+                while after_end > first && self.comments[after_end - 1].span.end > start {
+                    after_end -= 1;
+                }
+            }
+            self.precedes_range(first, after_end, start)
         } else {
             (usize::MAX, after)
         };
-        let trailing_end = if precedes_start < follows_end {
+        let trailing_end = if preceding.is_some()
+            && frame.following.is_some()
+            && precedes_start < follows_end
+        {
             trailing_prefix_end(self.comments, follows_start..after_end)
         } else {
             0
@@ -470,7 +520,9 @@ impl FlatWalker<'_> {
         last_comment: usize,
         preceding_end: u32,
     ) -> (usize, usize) {
-        if self.comments[first_comment].span.start < preceding_end {
+        if first_comment > last_comment
+            || self.comments[first_comment].span.start < preceding_end
+        {
             return (first_comment, first_comment);
         }
         let mut follows_start = first_comment;
@@ -492,7 +544,7 @@ impl FlatWalker<'_> {
                     break;
                 }
             } else {
-                match classify_gap_before_comment(gap, self.allow_paren_before_comma) {
+                match classify_gap_before_comment(gap, self.stripped_parens.is_some()) {
                     GapKind::Whitespace => {
                         follows_end = index + 1;
                     }
@@ -514,10 +566,9 @@ impl FlatWalker<'_> {
     fn precedes_range(
         &self,
         first_comment: usize,
-        last_comment: usize,
+        mut after_end: usize,
         following_start: u32,
     ) -> (usize, usize) {
-        let mut after_end = last_comment + 1;
         while after_end < self.comments.len()
             && self.comments[after_end].span.start < following_start
         {
