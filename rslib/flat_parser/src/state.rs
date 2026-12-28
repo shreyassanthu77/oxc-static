@@ -79,6 +79,10 @@ pub struct ParserState<'a> {
     /// Used to determine if a statement needs to be stored for potential reparsing
     /// in unambiguous mode.
     pub encountered_await_identifier: bool,
+
+    /// Outermost grouping parentheses omitted from the flat tree, keyed by the inner node.
+    /// Used to attach comments inside them to the operand.
+    pub stripped_parens: FxHashMap<Node, Span>,
 }
 
 impl<'a> ParserState<'a> {
@@ -97,6 +101,7 @@ impl<'a> ParserState<'a> {
             in_cover_element_head: false,
             statement_checkpoints: Vec::new(),
             encountered_await_identifier: false,
+            stripped_parens: FxHashMap::default(),
         }
     }
 }

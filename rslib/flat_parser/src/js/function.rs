@@ -560,6 +560,38 @@ impl<'a, C: Config> ParserImpl<'a, C> {
         }
         if body.is_none() {
             self.check_signature_parameters(params);
+            // Only class members allow parameter decorators, and only on implementations.
+            if matches!(func_kind, FunctionKind::ClassMethod | FunctionKind::Constructor) {
+                for param in self.direct_children(params) {
+                    let has_decorators = match self.flat.tag(param) {
+                        Tag::FormalParameter => {
+                            unsafe { self.flat.data(param).formal_parameter.flags.has_decorators() }
+                        }
+                        Tag::FormalParameterRest => {
+                            unsafe { self.flat.data(param).formal_parameter_rest.has_decorators }
+                        }
+                        _ => false,
+                    };
+                    if has_decorators
+                        && let Some(list) = self
+                            .direct_children(param)
+                            .into_iter()
+                            .find(|&child| self.flat.tag(child) == Tag::DecoratorList)
+                    {
+                        let first = self.flat.subtree_start(list);
+                        let mut cur = list.0;
+                        let mut spans = Vec::new();
+                        while cur > first {
+                            let child = Node(cur - 1);
+                            spans.push(self.flat.span(child));
+                            cur -= self.flat.subtree_size(child);
+                        }
+                        for span in spans.into_iter().rev() {
+                            self.error(diagnostics::decorators_are_not_valid_here(span));
+                        }
+                    }
+                }
+            }
         }
         let function_type = match func_kind {
             FunctionKind::Declaration | FunctionKind::DefaultExport => {

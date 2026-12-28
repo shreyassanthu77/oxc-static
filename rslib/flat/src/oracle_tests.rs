@@ -2849,3 +2849,73 @@ fn oracle_parser_semantics_0164() {
         check_program(label, source, source_type);
     }
 }
+
+#[test]
+fn oracle_parser_0165() {
+    let mjs = SourceType::mjs();
+    let ts = SourceType::ts();
+    let tsx = SourceType::tsx();
+
+    // Comments inside and around stripped grouping parentheses (preserve_parens false).
+    let comment_cases: &[(&str, SourceType, &str)] = &[
+        ("js", mjs, "f((a) /* c */, b);"),
+        ("js", mjs, "f(a /* c */, (b));"),
+        ("js", mjs, "[(a) /* c */, b];"),
+        ("js", mjs, "[(a, /* c */ b), c];"),
+        ("js", mjs, "f(/* a */ (x) /* b */, y);"),
+        ("js", mjs, "f((/* a */ x /* b */), y);"),
+        ("js", mjs, "f((x), /* b */ (y));"),
+        ("js", mjs, "((a) /* c */, b);"),
+        ("js", mjs, "[(a) /* c */];"),
+        ("js", mjs, "({ a: (b) /* c */, d: e });"),
+        ("js", mjs, "f(((a)) /* c */, b);"),
+        ("js", mjs, "f(/* outer */ ((a)) /* c */, b);"),
+        ("js", mjs, "f((a) /* c */\n, b);"),
+        ("js", mjs, "f((a /* c */), /* d */ b);"),
+        ("ts", ts, "f((a) /* c */, b);"),
+        ("ts", ts, "function f(x: unknown): x is (/* a */ string /* b */) { return true; }"),
+        ("ts", ts, "const f = (x: unknown): x is (/* a */ string) => true;"),
+        ("ts", ts, "function f(x: unknown): asserts x is (/* a */ string) {}"),
+        ("ts", ts, "function f(x: unknown): x is (string) /* c */ { return true; }"),
+        ("ts", ts, "type T = (/* a */ string /* b */);"),
+        ("ts", ts, "type T = ((/* a */ string));"),
+        ("tsx", tsx, "const x = <C p={(/* a */ 1)} />;"),
+    ];
+    for &(label, source_type, source) in comment_cases {
+        check_program(label, source, source_type);
+        check_program_with_options(label, source, source_type, false, DiagnosticCheck::Exact);
+    }
+
+    let cases: &[(&str, SourceType, &str)] = &[
+        // `declare` clears the Await context.
+        ("ts", ts, "declare const x = await;"),
+        ("ts", ts, "declare const x = await y;"),
+        ("ts", ts, "declare namespace N { const x = await y; }"),
+        ("ts", ts, "declare module 'm' { const x = await y; }"),
+        ("ts", ts, "declare class C { [await]: number }"),
+        ("ts", ts, "declare function f(): typeof await;"),
+        ("ts", SourceType::d_ts(), "declare const x = await y;"),
+        // Parameter decorators are invalid on class method overload / signature members.
+        ("ts", ts, "class C { m(@dec x: number); }"),
+        ("ts", ts, "class C { constructor(@dec x: number); }"),
+        ("ts", ts, "class C { m(@dec ...x: number[]); }"),
+        ("ts", ts, "abstract class C { abstract m(@dec x: number); }"),
+        ("ts", ts, "declare class C { m(@dec x: number); }"),
+        ("ts", ts, "class C { m(@dec x: number) {} }"),
+        ("ts", ts, "class C { /* a */ @dec /* b */ m(@e /* c */ x: number); }"),
+        ("js", mjs, "class C { m(@dec x); }"),
+        // `yield` is allowed in signature parameter names inside a generator.
+        ("ts", ts, "function* g() { type F = (yield: number) => void; }"),
+        ("ts", ts, "function* g() { interface I { m(yield: number): void; } }"),
+        ("ts", ts, "function* g() { type C = new (yield: number) => void; }"),
+        ("ts", ts, "function* g() { type A = { m(yield: number): void }; }"),
+        ("ts", ts, "function* g() { type F = (await: number) => void; }"),
+        ("ts", ts, "type F = (yield: number) => void;"),
+        // Hex escape parsing in identifiers.
+        ("js", mjs, r"const \u0061 = 1; const b = \u0062c;"),
+        ("js", mjs, r"const \uXYZ = 1;"),
+    ];
+    for &(label, source_type, source) in cases {
+        check_program(label, source, source_type);
+    }
+}
